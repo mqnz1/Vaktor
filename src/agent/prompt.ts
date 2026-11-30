@@ -68,7 +68,7 @@ function protocolBlock(
 ): string {
   const tools = extraTools && extraTools.length > 0 ? [...TOOLS, ...extraTools] : TOOLS;
   return [
-    '## FERRAMENTAS DISPON�?VEIS',
+    '## FERRAMENTAS DISPONÍVEIS',
     formatToolCatalog(allowedTools, tools),
     '',
     '## FORMATO DE TOOL CALL',

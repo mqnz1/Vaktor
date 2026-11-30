@@ -64,7 +64,7 @@ const MAX_LOGS = 300;
 const MAX_PAGE_ELEMENTS = 200;
 
 function truncate(value: string, max: number): string {
-  return value.length <= max ? value : `${value.slice(0, max - 1)}â€¦`;
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
 function candidateBrowserPaths(): string[] {

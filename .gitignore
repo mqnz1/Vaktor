@@ -13,6 +13,10 @@ opencode.exe
 *.db-journal
 *.bin
 settings.ini
+
+# Contexto local do usuário (gerado/editado na máquina)
+RESOURCES.md
+docs/RESOURCES.md
 .vaktor/logs/
 .vaktor/memoria/sessions/*
 !.vaktor/memoria/sessions/.gitkeep

@@ -11,7 +11,7 @@ import { initGlobalSession, closeGlobalSession } from '../database/session.js';
 import { syncCustomProviderRegistry } from '../providers/custom.js';
 
 export async function main(): Promise<void> {
-  // Inicializa a sessǜo global e o banco de dados
+  // Inicializa a sessão global e o banco de dados
   const session = await initGlobalSession();
   syncCustomProviderRegistry();
 

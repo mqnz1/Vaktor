@@ -71,7 +71,7 @@ function providerCarriesParams(id: string, provider: ProviderId): boolean {
       return false;
     case 'vyceai':
       // OpenAI-compatible: suporta reasoning_effort em modelos o1/o3/gpt-4-turbo.
-      // Por enquanto, scratchpad Ǹ uniforme para cobertura geral.
+      // Por enquanto, scratchpad é uniforme para cobertura geral.
       return false;
     default:
       // Provedores customizados: scratchpad cobre sem assumir parâmetros.

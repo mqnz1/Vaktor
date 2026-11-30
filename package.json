@@ -10,6 +10,14 @@
   "engines": {
     "node": ">=26.4.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mqnz1/Vaktor.git"
+  },
+  "homepage": "https://github.com/mqnz1/Vaktor#readme",
+  "bugs": {
+    "url": "https://github.com/mqnz1/Vaktor/issues"
+  },
   "scripts": {
     "build": "npm run build:node && npm run build:tui && npm run electron:build",
     "build:node": "tsc -p tsconfig.json",
@@ -110,7 +118,7 @@
     "puter",
     "tui"
   ],
-  "author": "",
+  "author": "mqnz1 <mqnz1@users.noreply.github.com>",
   "license": "ISC",
   "dependencies": {
     "@heyputer/puter.js": "^2.6.4",

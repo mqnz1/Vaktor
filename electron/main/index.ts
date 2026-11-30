@@ -164,7 +164,7 @@ async function refreshUpdateInfo(): Promise<UpdateInfo | null> {
     const next = await checkForUpdate(app.getVersion());
     if (next) updateInfo = next;
   } catch {
-    // MantǸm o ǧltimo aviso conhecido em caso de falha transit��ria de rede.
+    // Mantém o último aviso conhecido em caso de falha transitória de rede.
   }
   sendInfo();
   return updateInfo;
