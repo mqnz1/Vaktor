@@ -10,9 +10,10 @@ import type {
   ToolTrace,
   VerifyResult,
 } from './types.js';
-import type { ToolContext } from '../tools/types.js';
-import { executeTool, getTool, isToolAllowed } from '../tools/index.js';
+import type { ToolContext, ToolSpec } from '../tools/types.js';
+import { executeTool, isToolAllowed, TOOLS } from '../tools/index.js';
 import { DEFAULT_ALLOWED_COMMANDS } from '../tools/allowlist.js';
+import { filterToolsByPermissions, normalizeToolPermissions } from '../tools/permissions.js';
 import { classifyAgentError } from './errors.js';
 import { spawnSync } from 'node:child_process';
 import {
@@ -136,6 +137,16 @@ export async function runAgent(
   const maxIterations = Math.max(1, Math.min(20, Math.floor(options.maxIterations)));
   const maxToolCalls = Math.max(1, Math.min(100, Math.floor(options.maxToolCalls)));
   const emit = (event: AgentEvent): void => options.onEvent(event);
+  const permissions = normalizeToolPermissions(options.permissions);
+  const extraTools = options.extraTools ?? [];
+  const baseToolset: readonly ToolSpec[] = extraTools.length > 0 ? [...TOOLS, ...extraTools] : TOOLS;
+  const toolset = filterToolsByPermissions(baseToolset, permissions);
+  const permissionFiltered = toolset.length !== baseToolset.length;
+  const allowedTools = options.allowedTools !== undefined
+    ? options.allowedTools.filter(name => toolset.some(tool => tool.name === name))
+    : permissionFiltered
+      ? toolset.map(tool => tool.name)
+      : undefined;
 
   const contextFiles = options.context?.inject ? buildRepoMap(workdir, 150) : [];
   const contextBudget = Math.max(1000, options.context?.maxChars ?? 4000);
@@ -157,7 +168,7 @@ export async function runAgent(
   const security = options.securityEnabled
     ? loadSecurityProfile(workdir, Math.min(2500, contextBudget), options.securityFile ?? 'SECURITY.md')
     : '';
-  const jailbreak = loadJailbreakProfile(workdir, Math.min(2500, contextBudget));
+  const jailbreak = loadJailbreakProfile(workdir);
 
   // Cliente MCP injetado pela sessão (o loop nunca cria o próprio).
   const mcpClient = options.mcpEnabled ? options.mcpClient : undefined;
@@ -182,41 +193,51 @@ export async function runAgent(
     ...(security ? { security } : {}),
     ...(jailbreak ? { jailbreak } : {}),
     ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
-    ...(options.allowedTools ? { allowedTools: options.allowedTools } : {}),
+    ...(allowedTools !== undefined ? { allowedTools } : {}),
+    ...(extraTools.length > 0 ? { extraTools } : {}),
     ...(security || resources || jailbreak
       ? {
-          maxChars: MAX_AGENT_SYSTEM_CHARS
-            + (security ? 2500 : 0)
-            + (resources ? 1500 : 0)
-            + (jailbreak ? 2500 : 0),
+          maxChars:
+            MAX_AGENT_SYSTEM_CHARS +
+            (security ? security.length + 256 : 0) +
+            (resources ? resources.length + 256 : 0) +
+            (jailbreak ? jailbreak.length + 512 : 0),
         }
       : {}),
     maxIterations,
     maxToolCalls,
   });
 
+  const allPermissions = permissions.scope === 'all';
   const toolContext: ToolContext = {
     workdir,
-    allowWrite: options.allowWrite,
-    autoApprove: options.autoApprove,
+    allowWrite: allPermissions ? true : options.allowWrite && permissions.files,
+    autoApprove: allPermissions ? true : options.autoApprove,
     maxFileBytes: Math.max(1024, options.maxFileBytes ?? 204800),
     maxOutputChars: Math.max(1000, options.maxOutputChars ?? 20000),
     commandTimeoutMs: Math.max(5000, options.commandTimeoutMs ?? 120000),
     allowedCommands: cloneAllowed(options.allowedCommands ?? DEFAULT_ALLOWED_COMMANDS),
-    allowNetwork: options.allowNetwork ?? false,
-    allowInstall: options.allowInstall ?? false,
-    allowGitWrite: options.allowGitWrite ?? false,
+    allowNetwork: allPermissions ? true : (options.allowNetwork ?? false) && permissions.network,
+    allowInstall: allPermissions ? true : (options.allowInstall ?? false),
+    allowGitWrite: allPermissions ? true : (options.allowGitWrite ?? false),
     allowedDomains: options.allowedDomains ?? [],
+    permissions,
     readPaths: new Set<string>(),
     ...(mcpClient ? { mcpClient } : {}),
     ...(options.onConfirm ? { confirmAction: options.onConfirm } : {}),
+    ...(options.terminalExec ? { terminalExec: options.terminalExec } : {}),
   };
 
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt, timestamp: Date.now() },
     ...normalizeHistory(history),
     ...(mcpContext ? [{ role: 'system', content: mcpContext, timestamp: Date.now() } satisfies ChatMessage] : []),
-    { role: 'user', content: input, timestamp: Date.now() },
+    {
+      role: 'user',
+      content: input,
+      timestamp: Date.now(),
+      ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
+    },
   ];
 
   let iterations = 0;
@@ -444,7 +465,8 @@ export async function runAgent(
 
     // Há tool calls: valida nomes antes de executar qualquer uma.
     const unknown = parsed.calls.filter(
-      call => !getTool(call.name) || !isToolAllowed(call.name, options.allowedTools),
+      call => !toolset.some(tool => tool.name === call.name)
+        || !isToolAllowed(call.name, allowedTools),
     );
     if (unknown.length > 0) {
       const list = unknown.map(call => call.name).join(', ');
@@ -465,9 +487,9 @@ export async function runAgent(
       );
     }
 
-    // Separa leituras (podem rodar em paralelo) de escritas (sequenciais,
-    // por causa da confirmação e da ordem no disco).
-    const runnable: Array<{ name: string; args: Record<string, unknown>; destructive: boolean }> = [];
+    // Separa leituras (podem rodar em paralelo) de escritas e ferramentas
+    // seriais (ordem no disco, confirmação ou estado compartilhado).
+    const runnable: Array<{ name: string; args: Record<string, unknown>; serial: boolean }> = [];
     for (const call of parsed.calls) {
       const key = duplicateKey(call.name, call.args);
       if (seenCalls.has(key)) {
@@ -481,10 +503,11 @@ export async function runAgent(
       }
       seenCalls.add(key);
       toolCalls += 1;
+      const spec = toolset.find(tool => tool.name === call.name);
       runnable.push({
         name: call.name,
         args: call.args,
-        destructive: getTool(call.name)?.destructive === true,
+        serial: spec?.destructive === true || spec?.serial === true,
       });
     }
 
@@ -508,28 +531,28 @@ export async function runAgent(
       trimToolHistory(messages);
     };
 
-    const readCalls = runnable.filter(call => !call.destructive);
-    const writeCalls = runnable.filter(call => call.destructive);
+    const parallelCalls = runnable.filter(call => !call.serial);
+    const serialCalls = runnable.filter(call => call.serial);
 
-    if (readCalls.length === 1) {
-      const call = readCalls[0]!;
+    if (parallelCalls.length === 1) {
+      const call = parallelCalls[0]!;
       emit({ type: 'tool_start', name: call.name, args: call.args });
-      recordResult(call, await executeTool(call.name, call.args, toolContext));
-    } else if (readCalls.length > 1) {
-      for (const call of readCalls) {
+      recordResult(call, await executeTool(call.name, call.args, toolContext, toolset));
+    } else if (parallelCalls.length > 1) {
+      for (const call of parallelCalls) {
         emit({ type: 'tool_start', name: call.name, args: call.args });
       }
       const results = await Promise.all(
-        readCalls.map(call => executeTool(call.name, call.args, toolContext)),
+        parallelCalls.map(call => executeTool(call.name, call.args, toolContext, toolset)),
       );
-      for (let index = 0; index < readCalls.length; index++) {
-        recordResult(readCalls[index]!, results[index]!);
+      for (let index = 0; index < parallelCalls.length; index++) {
+        recordResult(parallelCalls[index]!, results[index]!);
       }
     }
 
-    for (const call of writeCalls) {
+    for (const call of serialCalls) {
       emit({ type: 'tool_start', name: call.name, args: call.args });
-      recordResult(call, await executeTool(call.name, call.args, toolContext));
+      recordResult(call, await executeTool(call.name, call.args, toolContext, toolset));
     }
   }
 

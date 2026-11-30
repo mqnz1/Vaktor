@@ -13,15 +13,22 @@ const ROOT = resolve(__dirname, '..', '..');
 
 // Carrega .env manualmente sem depender de dotenv no runtime
 function loadEnvFile(): void {
-  const envPath = resolve(ROOT, '.env');
-  const keyPath = resolve(ROOT, '.key');
-
-  const filePath = existsSync(envPath) ? envPath : existsSync(keyPath) ? keyPath : null;
+  const explicit = process.env.VAKTOR_ENV_FILE?.trim();
+  const externalRoot = process.env.VAKTOR_ROOT?.trim();
+  const candidates = explicit
+    ? [explicit]
+    : [
+        ...(externalRoot ? [resolve(externalRoot, '.env'), resolve(externalRoot, '.key')] : []),
+        resolve(ROOT, '.env'),
+        resolve(ROOT, '.key'),
+      ];
+  const filePath = candidates.find(candidate => existsSync(candidate)) ?? null;
 
   if (!filePath) return;
 
   const raw = readFileSync(filePath, 'utf-8');
   const fileEnv = new Map<string, string>();
+  const override = process.env.VAKTOR_ENV_OVERRIDE === '1';
 
   // Duplicatas no arquivo: a última ocorrência vence. Variáveis já
   // definidas no ambiente do processo continuam tendo prioridade.
@@ -38,7 +45,7 @@ function loadEnvFile(): void {
   }
 
   for (const [key, value] of fileEnv) {
-    if (!(key in process.env)) {
+    if (override || !(key in process.env)) {
       process.env[key] = value;
     }
   }
@@ -253,25 +260,19 @@ export function loadConfig(): AppConfig {
     getEnv('APINEX_API_KEY') ||
     getEnv('DEEPAI_CODE_API_KEY') ||
     getEnv('DEEPAI_API_KEY') ||
-    getEnv('VYCEAI_API_KEY') ||
-    getEnv('NOTION_API_KEY') ||
-    getEnv('NOTION_COOKIE') ||
-    getEnv('NOTION_TOKEN_V2');
+    getEnv('VYCEAI_API_KEY');
 
-  // Pelo menos uma chave deve existir
+  const warnings: string[] = [];
+
+  // Nenhuma chave configurada não impede a inicialização: o provedor só
+  // exige a chave quando um modelo que precisa dela for realmente usado.
   if (!puterKey && !anthropicKey && !openaiKey && !anyProviderKey) {
-    throw new Error(
-      '\n╔════════════════════════════════════════════════╗\n' +
-      '║  Nenhuma chave de API encontrada               ║\n' +
-      '║                                                ║\n' +
-      '║  Crie um arquivo .env com base no .env.example ║\n' +
-      '║  e preencha ao menos uma chave (ex.: ECHO_API_ ║\n' +
-      '║  KEY, GEMINI_API_KEY ou PUTER_API_KEY)         ║\n' +
-      '╚════════════════════════════════════════════════╝\n'
+    warnings.push(
+      'Nenhuma chave de API configurada ainda — o app abre normalmente. ' +
+      'Adicione uma chave nas configurações quando for usar um modelo que exija uma.',
     );
   }
 
-  const warnings: string[] = [];
   const agent = buildAgentConfig(warnings);
 
   // GEMINI_MODEL escolhe o modelo inicial do Gemini quando DEFAULT_MODEL

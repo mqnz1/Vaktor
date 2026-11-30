@@ -1,6 +1,8 @@
 # Dependencias e build
 node_modules/
 dist/
+release/
+output/
 opencode.exe
 
 # Estado local

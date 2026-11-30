@@ -127,7 +127,7 @@ async function main(): Promise<void> {
     const badCommand = await executeTool('run_command', { label: 'rm-rf' }, ctx);
     check('recusa comando fora da allowlist', !badCommand.ok);
 
-    check('catálogo tem 14 ferramentas', TOOLS.length === 14);
+    check('catálogo tem 19 ferramentas', TOOLS.length === 19);
     check('write_file exige leitura prévia', !(await executeTool(
       'write_file',
       { path: 'a.txt', content: 'sem leitura' },
@@ -137,6 +137,13 @@ async function main(): Promise<void> {
     // 13. ferramentas de rede/instalação/git desligadas por padrão
     const webOff = await executeTool('web_fetch', { url: 'https://example.com' }, ctx);
     check('web_fetch bloqueado com rede desligada', !webOff.ok && webOff.output.includes('desabilitado'));
+    const browserOff = await executeTool('browser_navigate', { url: 'https://example.com' }, ctx);
+    check('browser_navigate bloqueado com rede desligada', !browserOff.ok && browserOff.output.includes('desabilitado'));
+    check(
+      'catálogo inclui ferramentas de browser',
+      ['browser_navigate', 'browser_act', 'browser_extract', 'browser_inspect', 'browser_close']
+        .every(name => TOOLS.some(tool => tool.name === name)),
+    );
     const instOff = await executeTool('npm_install', { packages: 'zod' }, ctx);
     check('npm_install bloqueado por padrão', !instOff.ok && instOff.output.includes('desabilitada'));
     const commitOff = await executeTool('git_commit', { message: 'x' }, ctx);

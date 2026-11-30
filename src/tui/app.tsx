@@ -14,12 +14,6 @@ import { parseModelRef } from '../providers/registry.js';
 import { COMMANDS, filterCommands } from '../ui/commands.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap } from '../context/index.js';
 import { appendMemory, loadProjectMemory, memoryPath } from '../memory/index.js';
-import {
-  appendResource,
-  ensureResourcesFile,
-  loadResources,
-  resourcesPath,
-} from '../resources/index.js';
 import { parseComboMembersInput } from '../router/combo.js';
 import { SKILLS } from '../skills/index.js';
 import { listFreeModels } from '../providers/catalog.js';
@@ -62,6 +56,7 @@ import { SessionsMenu } from './components/sessions-menu.js';
 import { playSound } from './sound.js';
 import { writeHostClipboard } from './clipboard.js';
 import type { AgentEvent, PendingConfirm } from '../agent/types.js';
+import { closeBrowser } from '../browser/index.js';
 import {
   deleteStoredSession,
   loadSessions,
@@ -206,7 +201,10 @@ export function App(props: AppProps) {
 
   const spinTimer = setInterval(() => setSpin(s => s + 1), 120);
   onCleanup(() => clearInterval(spinTimer));
-  onCleanup(() => persistCurrentSession(messages()));
+  onCleanup(() => {
+    persistCurrentSession(messages());
+    void closeBrowser().catch(() => undefined);
+  });
 
   createEffect(() => {
     const open = menuOpen() || commandsOpen() || freeOpen() || providerOpen() || directoryOpen() || sessionsOpen() || orchestratorOpen() || Boolean(contextMenu());
@@ -321,6 +319,7 @@ export function App(props: AppProps) {
   }
 
   function restoreSession(session: StoredSession): void {
+    void closeBrowser().catch(() => undefined);
     setMessages(
       session.messages.map(message => ({
         id: nextEntryId++,
@@ -340,12 +339,16 @@ export function App(props: AppProps) {
   function removeSession(id: string): void {
     deleteStoredSession(id);
     setSessionsList(loadSessions());
-    if (currentSessionId === id) currentSessionId = null;
+    if (currentSessionId === id) {
+      currentSessionId = null;
+      void closeBrowser().catch(() => undefined);
+    }
     showToast('Sessão apagada');
   }
 
   function startNewSession(): void {
     persistCurrentSession(messages());
+    void closeBrowser().catch(() => undefined);
     currentSessionId = null;
     setMessages([]);
     setInput('');
@@ -766,48 +769,6 @@ export function App(props: AppProps) {
         showToast('Uso: /combo [on|off|status|set <modelo=peso ...>]');
         return;
       }
-      case '/resources': {
-        const sub = rest[0]?.toLowerCase();
-        const dir = workdir();
-        if (!sub || sub === 'show') {
-          const text = loadResources(dir, 4000);
-          pushSystem(
-            text
-              ? `RESOURCES.md (${resourcesPath(dir)}):\n${text}`
-              : `RESOURCES.md vazio (${resourcesPath(dir)}). ` +
-                'Use /resources init ou /resources add <seção> <texto>.',
-          );
-          return;
-        }
-        if (sub === 'path') {
-          pushSystem(resourcesPath(dir));
-          return;
-        }
-        if (sub === 'init') {
-          const created = ensureResourcesFile(dir);
-          if (created) {
-            pushSystem(
-              `Criado ${resourcesPath(dir)}. Edite o arquivo ou use /resources add <seção> <texto>.`,
-            );
-          } else {
-            showToast('RESOURCES.md já existe');
-          }
-          return;
-        }
-        if (sub === 'add') {
-          const section = rest[1];
-          const text = rest.slice(2).join(' ').trim();
-          if (!section || !text) {
-            showToast('Uso: /resources add <seção> <texto>');
-            return;
-          }
-          const saved = appendResource(dir, section, text);
-          showToast(saved ? 'RESOURCES.md atualizado' : 'Nada novo para adicionar');
-          return;
-        }
-        showToast('Uso: /resources [show|path|init|add <seção> <texto>]');
-        return;
-      }
       case '/memory': {
         const sub = rest[0]?.toLowerCase();
         const dir = workdir();
@@ -863,13 +824,6 @@ export function App(props: AppProps) {
         );
         return;
       }
-      case '/free': {
-        setCommandsOpen(false);
-        setProviderOpen(false);
-        setMenuOpen(false);
-        setFreeOpen(true);
-        return;
-      }
       case '/provider':
       case '/providers': {
         setCommandsOpen(false);
@@ -878,9 +832,6 @@ export function App(props: AppProps) {
         setProviderOpen(true);
         return;
       }
-      case '/exit':
-        props.onExit?.();
-        return;
       default: {
         const known = COMMANDS.some(c => c.cmd === cmd);
         showToast(known ? `${cmd}: disponível, sem argumentos` : `Comando desconhecido: ${cmd}`);
@@ -1138,6 +1089,7 @@ export function App(props: AppProps) {
 
     if (key.ctrl && key.name === 'l') {
       key.preventDefault();
+      void closeBrowser().catch(() => undefined);
       currentSessionId = null;
       setMessages([{ id: nextEntryId++, role: 'system', content: 'Histórico limpo.' }]);
       return;

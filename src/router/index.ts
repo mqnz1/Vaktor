@@ -22,8 +22,6 @@ import { loadZroCatalog } from '../providers/zro.js';
 import { loadUnoRouterCatalog } from '../providers/unorouter.js';
 import { loadNightRouterCatalog, nightRouterPrimaryKey } from '../providers/nightrouter.js';
 import { loadGeminiCatalog } from '../providers/gemini.js';
-import { loadNotionCatalog, notionDynamicEnabled } from '../providers/notion.js';
-import { loadNotionWebCatalog, notionWebEnabled } from '../providers/notionWeb.js';
 import { dispatchToProvider } from '../providers/adapter.js';
 import { hasCustomProviderCredential } from '../providers/custom.js';
 import {
@@ -94,26 +92,31 @@ const FALLBACK_CHAIN = [
   'k-exaone-2.5:free',
 ];
 
-// Provedores grátis confirmados na auditoria. Notion/Notion Web ficam
-// de fora por dependerem de cookie; OpenCode/APInex/Requesty/FTA/Harbor/
-// Qoder/DeepAI ficaram sem cota ou com erro de acesso.
+// Provedores grátis confirmados na auditoria; OpenCode/APInex/Requesty/FTA/
+// Harbor/Qoder/DeepAI ficaram sem cota ou com erro de acesso.
 const PREFERRED_FREE_PROVIDERS = new Set<ProviderId>([
   'qronos',
   'unorouter',
   'kilo',
 ]);
 
+// Provedores que já trazem mensagem própria de credencial ausente ou que
+// podem obter chave internamente (Echo/cookie). Não reescrevemos o erro.
+const MISSING_KEY_HINT_EXCLUDE = new Set<ProviderId>([
+  'proxygatellm',
+  'gemini',
+  'echo',
+  'deepai',
+  'vyceai',
+]);
+
 function providerHasCredential(provider: ProviderId): boolean {
   if (provider.startsWith('custom:')) return hasCustomProviderCredential(provider);
-  if (provider === 'notion_web') {
-    return Boolean(process.env['NOTION_COOKIE'] || process.env['NOTION_TOKEN_V2']);
-  }
   const prefix = PROVIDER_ENV_KEYS[provider];
   if (!prefix) return false;
   if (prefix === 'GROQ') {
     return Boolean(process.env['GROQ_API_KEY'] || process.env['PROXYGATELLM_API_KEY']);
   }
-  if (prefix === 'NOTION') return Boolean(process.env['NOTION_API_KEY']);
   return Boolean(process.env[`${prefix}_API_KEY`] || process.env[prefix]);
 }
 
@@ -222,25 +225,6 @@ export class AIRouter {
 
     const geminiApiKey = process.env['GEMINI_API_KEY']?.trim() ?? '';
     if (geminiApiKey) await loadGeminiCatalog(geminiApiKey);
-
-    const notionApiKey = process.env['NOTION_API_KEY']?.trim() ?? '';
-    if (notionApiKey) {
-      const count = await loadNotionCatalog(notionApiKey);
-      if (count === 0 && notionDynamicEnabled()) {
-        this.warnings.push(
-          'Notion AI: nenhum agente acessível; a API de agentes exige plano Business/Enterprise com "View sessions and interact with agents" e um Custom Agent compartilhado.',
-        );
-      }
-    }
-
-    if (notionWebEnabled()) {
-      const count = await loadNotionWebCatalog();
-      if (count === 0) {
-        this.warnings.push(
-          'Notion AI Web: não foi possível carregar o catálogo de modelos; verifique se o cookie está válido (Firefox logado ou NOTION_COOKIE/NOTION_TOKEN_V2) ou use NOTION_COOKIE_AUTO=false para silenciar.',
-        );
-      }
-    }
   }
 
   setOnStateChange(cb: (state: RouterState) => void): void {
@@ -657,6 +641,10 @@ export class AIRouter {
   // Insere/atualiza as instruções persistentes (JAILBREAK.md) no system prompt.
   // Vale para todas as conversas, em qualquer modelo escolhido pelo roteador.
   private applyJailbreakProfile(messages: ChatMessage[]): ChatMessage[] {
+    const alreadyApplied = messages.some(
+      message => message.role === 'system' && message.content.includes(JAILBREAK_MARKER),
+    );
+    if (alreadyApplied) return messages;
     const profile = loadJailbreakProfile(this.state.workdir);
     const block = buildJailbreakBlock(profile);
     if (!block) return messages;
@@ -769,6 +757,16 @@ export class AIRouter {
       /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|fetch failed|network|timeout/i.test(msg);
   }
 
+  private missingKeyMessage(provider: ProviderId, model: string): string {
+    const label = PROVIDER_LABELS[provider] ?? provider;
+    const prefix = PROVIDER_ENV_KEYS[provider];
+    const envHint = prefix ? `${prefix}_API_KEY` : 'a chave do provedor';
+    return (
+      `O modelo ${this.getModelName(model)} exige uma chave de API do provedor ${label}. ` +
+      `Abra as configurações e preencha ${envHint}.`
+    );
+  }
+
   // Ponto único de chamada aos provedores (delegado ao adapter unificado)
   private async dispatch(
     model: string,
@@ -779,16 +777,26 @@ export class AIRouter {
     callOpts?: ProviderCallOpts,
     providerOverride?: ProviderId,
   ): Promise<RouterResponse> {
-    return dispatchToProvider({
-      model,
-      messages,
-      thinking,
-      maxTokens: maxTokens ?? this.config.maxTokensPerRequest,
-      temperature,
-      ...(providerOverride ? { providerOverride } : {}),
-      opts: callOpts,
-      onNotice: notice => this.onNotification?.(notice, 'info'),
-    });
+    const provider = providerOverride ?? this.getProviderId(model);
+    try {
+      return await dispatchToProvider({
+        model,
+        messages,
+        thinking,
+        maxTokens: maxTokens ?? this.config.maxTokensPerRequest,
+        temperature,
+        ...(providerOverride ? { providerOverride } : {}),
+        opts: callOpts,
+        onNotice: notice => this.onNotification?.(notice, 'info'),
+      });
+    } catch (error) {
+      // Sem credencial para o provedor, troca o erro cru (401 etc.) por uma
+      // instrução clara — a chave só é pedida quando o modelo é usado.
+      if (!providerHasCredential(provider) && !MISSING_KEY_HINT_EXCLUDE.has(provider)) {
+        throw new Error(this.missingKeyMessage(provider, model));
+      }
+      throw error;
+    }
   }
 
   // Executa o plano de thinking (um ou dois passes), com retry de parâmetro
@@ -905,7 +913,7 @@ export class AIRouter {
   async send(
     messages: ChatMessage[],
     skipCache = false,
-    streaming: Pick<CompleteOptions, 'signal' | 'onToken' | 'onReasoningToken' | 'onAgentEvent'> = {},
+    streaming: Pick<CompleteOptions, 'signal' | 'onToken' | 'onReasoningToken' | 'onAgentEvent' | 'permissions'> = {},
   ): Promise<RouterResponse> {
     const agentMode = this.state.appMode === 'code' && this.config.agent.enabled;
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
@@ -927,14 +935,15 @@ export class AIRouter {
     const withSkills = this.applySkills(truncated, lastUserMsg);
     const withResources = this.applyResourcesProfile(withSkills);
     const withSecurity = this.applySecurityProfile(withResources);
-    const withJailbreak = this.applyJailbreakProfile(withSecurity);
-    return this.complete(withJailbreak, { bypassCache: skipCache, ...streaming });
+    return this.complete(withSecurity, { bypassCache: skipCache, ...streaming });
   }
 
   /**
    * Ponto único de chamada aos provedores. NÃO aplica skills nem truncamento:
    * `send()` faz isso antes de chamar. O agente monta o próprio system prompt
-   * e chama `complete()` com bypassCache e thinking desligado.
+   * e chama `complete()` com bypassCache e thinking desligado. As instruções
+   * persistentes (JAILBREAK.md) são aplicadas aqui em todo caminho não-agente,
+   * inclusive resumos/compactação e chamadas diretas de `complete()`.
    */
   async complete(
     incoming: ChatMessage[],
@@ -946,8 +955,12 @@ export class AIRouter {
     const agentMode = options.agentMode
       ?? (this.state.appMode === 'code' && this.config.agent.enabled);
     if (agentMode) {
-      const lastUserMsg = [...incoming].reverse().find(m => m.role === 'user')?.content ?? '';
-      if (!lastUserMsg.trim()) {
+      const lastUser = [...incoming].reverse().find(m => m.role === 'user');
+      const lastUserMsg = lastUser?.content ?? '';
+      const images = options.images && options.images.length > 0
+        ? options.images
+        : (lastUser?.images ?? []);
+      if (!lastUserMsg.trim() && images.length === 0) {
         return {
           text: '(sem mensagem do usuário para o agente)',
           model: this.state.activeModel,
@@ -1012,6 +1025,10 @@ export class AIRouter {
           incoming.filter(m => m.role !== 'user'),
           agentComplete,
           {
+            ...(options.extraTools ? { extraTools: options.extraTools } : {}),
+            ...(options.terminalExec ? { terminalExec: options.terminalExec } : {}),
+            ...(options.permissions ? { permissions: options.permissions } : {}),
+            ...(images.length > 0 ? { images } : {}),
             workdir: this.state.workdir,
             maxIterations: options.maxIterations ?? this.config.agent.maxIterations,
             maxToolCalls: options.maxToolCalls ?? this.config.agent.maxToolCalls,
@@ -1120,9 +1137,10 @@ export class AIRouter {
     }
 
     // === MODE CHAT: NORMAL LLM ===
-    const messages = this.config.runtimeContext
+    const baseMessages = this.config.runtimeContext
       ? withRuntimeContext(incoming, new Date(), this.state.workdir)
       : incoming;
+    const messages = this.applyJailbreakProfile(baseMessages);
     const bypassCache = options.bypassCache === true;
     const useThinking = options.thinking ?? this.state.thinkingEnabled;
     const maxTokens = options.maxTokens ?? this.config.maxTokensPerRequest;
@@ -1384,7 +1402,7 @@ export class AIRouter {
     if (candidates.length === 0) {
       throw new Error(
         'Combo: nenhum modelo cabe no orçamento restante. ' +
-        'Aumente CREDIT_BUDGET_USD/COMBO_BUDGET_USD ou use modelos grátis com /free.'
+        'Aumente CREDIT_BUDGET_USD/COMBO_BUDGET_USD ou use modelos grátis com /models free.'
       );
     }
 
@@ -1428,7 +1446,7 @@ export class AIRouter {
     if (this.creditManager.isOverBudget()) {
       throw new Error(
         'Orçamento de créditos esgotado; o Combo não ultrapassa o limite. ' +
-        'Aumente CREDIT_BUDGET_USD ou use modelos grátis com /free.'
+        'Aumente CREDIT_BUDGET_USD ou use modelos grátis com /models free.'
       );
     }
 

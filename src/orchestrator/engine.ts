@@ -55,7 +55,21 @@ const DEFAULT_CONTEXT_BUDGET = 24_000;
 const SESSION_BUDGET_SHARE = 0.4;
 const DEFAULT_MAX_TASKS = 8;
 
-const READ_ONLY_TOOLS = ['list_dir', 'read_file', 'search', 'git_status', 'git_diff'];
+const BROWSER_AGENT_TOOLS = [
+  'browser_navigate',
+  'browser_act',
+  'browser_extract',
+  'browser_inspect',
+  'browser_close',
+];
+const READ_ONLY_TOOLS = [
+  'list_dir',
+  'read_file',
+  'search',
+  'git_status',
+  'git_diff',
+  ...BROWSER_AGENT_TOOLS,
+];
 const WRITE_TOOLS = [
   'list_dir',
   'read_file',
@@ -65,6 +79,7 @@ const WRITE_TOOLS = [
   'run_command',
   'git_status',
   'git_diff',
+  ...BROWSER_AGENT_TOOLS,
 ];
 
 const LEADER_PROMPT = [

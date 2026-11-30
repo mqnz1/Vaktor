@@ -43,6 +43,8 @@ function main(): void {
   check('read_file vira Read', toolVerb('read_file') === 'Read');
   check('write_file vira Edit', toolVerb('write_file') === 'Edit');
   check('run_command vira Bash', toolVerb('run_command') === 'Bash');
+  check('browser_navigate vira Navigate', toolVerb('browser_navigate') === 'Navigate');
+  check('browser_act vira Interact', toolVerb('browser_act') === 'Interact');
   check('ferramenta desconhecida mantém o nome', toolVerb('coisa_nova') === 'coisa_nova');
 
   // 2. rótulo com alvo extraído dos args
@@ -61,6 +63,14 @@ function main(): void {
   check(
     'Fetch(https://example.com)',
     toolLabel('web_fetch', { url: 'https://example.com' }) === 'Fetch(https://example.com)',
+  );
+  check(
+    'Navigate(http://localhost:3000)',
+    toolLabel('browser_navigate', { url: 'http://localhost:3000' }) === 'Navigate(http://localhost:3000)',
+  );
+  check(
+    'Interact(click #entrar)',
+    toolLabel('browser_act', { action: 'click', selector: '#entrar' }) === 'Interact(click #entrar)',
   );
   check(
     'MCP(github.create_issue)',
@@ -172,7 +182,6 @@ function main(): void {
   check('filtrar por /mo acha /mode e /models',
     filterCommands('/mo').map(c => c.cmd).join(',') === '/mode,/models');
   check('filtro sem barra é vazio', filterCommands('oi').length === 0);
-  check('lista de comandos contém /exit', COMMANDS.some(c => c.cmd === '/exit'));
   check('lista de comandos contém /new', COMMANDS.some(c => c.cmd === '/new'));
 
   // Confirmação de escrita: encolhe em tela baixa.

@@ -5,7 +5,7 @@
 // quem é o usuário, o que ele pretende construir e as restrições do
 // ambiente. É injetado no system prompt do chat e do agente para que
 // qualquer modelo escolhido pelo roteador já comece com esse contexto.
-// O arquivo só é criado por ação explícita (`/resources init`).
+// O arquivo só é criado manualmente; nunca é sobrescrito.
 // =============================================================
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -24,7 +24,7 @@ const SCAFFOLD = `# RESOURCES
 
 > Contexto persistente do usuário. O Vaktor injeta este arquivo no
 > system prompt para que qualquer modelo saiba quem você é e o que
-> pretende. Use \`/resources add <seção> <texto>\` para atualizar.
+> pretende. Edite este arquivo para atualizar.
 
 ## Sobre o usuário
 - (quem é você, experiência, idioma e preferências de resposta)

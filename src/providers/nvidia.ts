@@ -17,6 +17,7 @@
 // =============================================================
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -109,7 +110,7 @@ export async function sendToNvidia(
     .join('\n\n');
   const conversation = messages
     .filter(m => m.role === 'user' || m.role === 'assistant')
-    .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+    .map(m => ({ role: m.role as 'user' | 'assistant', content: openAiContent(m) }));
 
   const body: Record<string, unknown> = {
     model: modelId,

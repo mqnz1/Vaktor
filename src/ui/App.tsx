@@ -204,7 +204,6 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
     const arg = parts[1] ?? '';
     const rest = cmd.trim().slice(name.length).trim();
 
-    if (lower === '/exit' || lower === '/sair') { process.exit(0); return true; }
     if (name === '/mode' || name === '/modo') {
       const requested = arg === 'chat' || arg === 'code' || arg === 'codigo' || arg === 'código'
         ? arg

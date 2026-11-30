@@ -3,7 +3,7 @@
 // descoberta de modelos gratuitos.
 //
 // Fonte única para o menu da TUI, para o roteamento e para comandos
-// como `/models`, `/free` e `/context`. A classificação é derivada de
+// como `/models` e `/context`. A classificação é derivada de
 // id/nome/descrição para não exigir editar os 330 modelos à mão.
 // =============================================================
 import type { ModelStatus } from '../types/index.js';

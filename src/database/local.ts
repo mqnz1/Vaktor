@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, networkInterfaces } from 'node:os';
 import { execSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
 export interface SessionRecord {
   id: string;
@@ -12,6 +13,48 @@ export interface SessionRecord {
   guid: string;
   hwid: string;
   sessionData: string;
+}
+
+export interface ConversationRecord {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  model: string | null;
+  messageCount: number;
+}
+
+export interface StoredImageAttachment {
+  id: string;
+  name: string;
+  mediaType: string;
+  dataUrl: string;
+  size?: number;
+}
+
+export interface ConversationMessageRecord {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt: number;
+  model: string | null;
+  reasoning: string | null;
+  error: number;
+  kind: 'text' | 'command';
+  command: string | null;
+  exitCode: number | null;
+  durationMs: number | null;
+  images: StoredImageAttachment[];
+}
+
+export function resolveVaktorDataDir(): string {
+  const explicit = process.env.VAKTOR_DATA_DIR?.trim();
+  if (explicit) return resolve(explicit);
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA?.trim()) {
+    return join(process.env.LOCALAPPDATA.trim(), 'Vaktor');
+  }
+  return join(homedir(), '.local', 'share', 'vaktor');
 }
 
 let dbInstance: any = null;
@@ -37,12 +80,12 @@ export async function initializeDatabase(): Promise<any> {
     throw new Error('Could not initialize database: sql.js not found');
   }
 
-  const localDir = resolve(homedir(), '.local');
+  const localDir = resolveVaktorDataDir();
   if (!existsSync(localDir)) {
     mkdirSync(localDir, { recursive: true });
   }
 
-  dbPath = resolve(localDir, 'vaktor.db');
+  dbPath = resolve(localDir, 'local.db');
 
   // Tenta carregar banco existente, caso contrário cria um novo
   let data: any;
@@ -72,7 +115,42 @@ export async function initializeDatabase(): Promise<any> {
 
       CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(timestamp);
       CREATE INDEX IF NOT EXISTS idx_sessions_machineId ON sessions(machineId);
+
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        model TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at);
+
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        model TEXT,
+        reasoning TEXT,
+        error INTEGER DEFAULT 0,
+        kind TEXT DEFAULT 'text',
+        command TEXT,
+        exit_code INTEGER,
+        duration_ms INTEGER,
+        images TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_messages_conversation
+        ON conversation_messages(conversation_id, created_at);
     `);
+    // Migração para bancos criados antes do suporte a imagens.
+    try {
+      dbInstance.run('ALTER TABLE conversation_messages ADD COLUMN images TEXT');
+    } catch {
+      // coluna já existe
+    }
   } catch {
     // Tabelas podem já existir
   }
@@ -452,4 +530,210 @@ export function cleanupOldSessions(daysOld: number = 30): number {
     console.warn('Failed to cleanup old sessions:', err);
     return 0;
   }
+}
+
+export function createConversation(title: string, model: string | null = null): ConversationRecord {
+  const db = getDatabase();
+  const now = Date.now();
+  const record: ConversationRecord = {
+    id: randomUUID(),
+    title: (title.trim() || 'Nova conversa').slice(0, 80),
+    createdAt: now,
+    updatedAt: now,
+    model,
+    messageCount: 0,
+  };
+  db.run(
+    'INSERT INTO conversations (id, title, created_at, updated_at, model) VALUES (?, ?, ?, ?, ?)',
+    [record.id, record.title, record.createdAt, record.updatedAt, record.model],
+  );
+  saveDatabase();
+  return record;
+}
+
+export function listConversations(limit = 60): ConversationRecord[] {
+  const db = getDatabase();
+  const rows: ConversationRecord[] = [];
+  try {
+    const stmt = db.prepare(`
+      SELECT c.id, c.title, c.created_at, c.updated_at, c.model,
+             (SELECT COUNT(*) FROM conversation_messages m WHERE m.conversation_id = c.id) AS message_count
+      FROM conversations c
+      ORDER BY c.updated_at DESC
+      LIMIT ?
+    `);
+    stmt.bind([Math.max(1, Math.min(200, limit))]);
+    while (stmt.step()) {
+      const row = stmt.getAsObject() as Record<string, unknown>;
+      rows.push({
+        id: String(row.id),
+        title: String(row.title ?? 'Nova conversa'),
+        createdAt: Number(row.created_at ?? 0),
+        updatedAt: Number(row.updated_at ?? 0),
+        model: row.model === null || row.model === undefined ? null : String(row.model),
+        messageCount: Number(row.message_count ?? 0),
+      });
+    }
+    stmt.free();
+  } catch (error) {
+    console.warn('Failed to list conversations:', error);
+  }
+  return rows;
+}
+
+function parseStoredImages(raw: unknown): StoredImageAttachment[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+      .map(item => ({
+        id: typeof item['id'] === 'string' ? item['id'] : randomUUID(),
+        name: typeof item['name'] === 'string' ? item['name'] : 'imagem',
+        mediaType: typeof item['mediaType'] === 'string' ? item['mediaType'] : 'image/png',
+        dataUrl: typeof item['dataUrl'] === 'string' ? item['dataUrl'] : '',
+        ...(typeof item['size'] === 'number' ? { size: item['size'] } : {}),
+      }))
+      .filter(item => item.dataUrl.startsWith('data:image/'));
+  } catch {
+    return [];
+  }
+}
+
+export function getConversationMessages(conversationId: string): ConversationMessageRecord[] {
+  const db = getDatabase();
+  const messages: ConversationMessageRecord[] = [];
+  try {
+    const stmt = db.prepare(`
+      SELECT id, conversation_id, role, content, created_at, model, reasoning, error,
+             kind, command, exit_code, duration_ms, images
+      FROM conversation_messages
+      WHERE conversation_id = ?
+      ORDER BY created_at ASC, rowid ASC
+    `);
+    stmt.bind([conversationId]);
+    while (stmt.step()) {
+      const row = stmt.getAsObject() as Record<string, unknown>;
+      const role = row.role === 'assistant' || row.role === 'system' ? row.role : 'user';
+      messages.push({
+        id: String(row.id),
+        conversationId: String(row.conversation_id),
+        role,
+        content: String(row.content ?? ''),
+        createdAt: Number(row.created_at ?? Date.now()),
+        model: row.model === null || row.model === undefined ? null : String(row.model),
+        reasoning: row.reasoning === null || row.reasoning === undefined ? null : String(row.reasoning),
+        error: Number(row.error ?? 0),
+        kind: row.kind === 'command' ? 'command' : 'text',
+        command: row.command === null || row.command === undefined ? null : String(row.command),
+        exitCode: row.exit_code === null || row.exit_code === undefined ? null : Number(row.exit_code),
+        durationMs: row.duration_ms === null || row.duration_ms === undefined ? null : Number(row.duration_ms),
+        images: parseStoredImages(row.images),
+      });
+    }
+    stmt.free();
+  } catch (error) {
+    console.warn('Failed to load conversation messages:', error);
+  }
+  return messages;
+}
+
+export function appendConversationMessage(input: {
+  id?: string;
+  conversationId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt?: number;
+  model?: string | null;
+  reasoning?: string | null;
+  error?: boolean;
+  kind?: 'text' | 'command';
+  command?: string | null;
+  exitCode?: number | null;
+  durationMs?: number | null;
+  images?: StoredImageAttachment[];
+}): void {
+  const db = getDatabase();
+  const now = input.createdAt ?? Date.now();
+  const id = input.id ?? randomUUID();
+  db.run(
+    `INSERT INTO conversation_messages
+      (id, conversation_id, role, content, created_at, model, reasoning, error, kind, command, exit_code, duration_ms, images)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.conversationId,
+      input.role,
+      input.content.slice(0, 500_000),
+      now,
+      input.model ?? null,
+      input.reasoning ?? null,
+      input.error ? 1 : 0,
+      input.kind ?? 'text',
+      input.command ?? null,
+      input.exitCode ?? null,
+      input.durationMs ?? null,
+      input.images && input.images.length > 0 ? JSON.stringify(input.images) : null,
+    ],
+  );
+  db.run('UPDATE conversations SET updated_at = ?, model = COALESCE(?, model) WHERE id = ?', [
+    now,
+    input.model ?? null,
+    input.conversationId,
+  ]);
+  saveDatabase();
+}
+
+export function truncateConversationFromMessage(
+  conversationId: string,
+  messageId: string,
+): boolean {
+  const db = getDatabase();
+  try {
+    const stmt = db.prepare(
+      'SELECT rowid FROM conversation_messages WHERE conversation_id = ? AND id = ? LIMIT 1',
+    );
+    stmt.bind([conversationId, messageId]);
+    const found = stmt.step();
+    const row = found ? stmt.getAsObject() as Record<string, unknown> : null;
+    stmt.free();
+    if (!row) return false;
+
+    const rowid = Number(row.rowid);
+    if (!Number.isFinite(rowid)) return false;
+
+    db.run('DELETE FROM conversation_messages WHERE conversation_id = ? AND rowid >= ?', [
+      conversationId,
+      rowid,
+    ]);
+    db.run('UPDATE conversations SET updated_at = ? WHERE id = ?', [Date.now(), conversationId]);
+    saveDatabase();
+    return true;
+  } catch (error) {
+    console.warn('Failed to revert conversation:', error);
+    return false;
+  }
+}
+
+export function renameConversation(conversationId: string, title: string): void {
+  const db = getDatabase();
+  db.run('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?', [
+    title.trim().slice(0, 80) || 'Nova conversa',
+    Date.now(),
+    conversationId,
+  ]);
+  saveDatabase();
+}
+
+export function deleteConversation(conversationId: string): void {
+  const db = getDatabase();
+  db.run('DELETE FROM conversation_messages WHERE conversation_id = ?', [conversationId]);
+  db.run('DELETE FROM conversations WHERE id = ?', [conversationId]);
+  saveDatabase();
+}
+
+export function getLatestConversation(): ConversationRecord | null {
+  return listConversations(1)[0] ?? null;
 }

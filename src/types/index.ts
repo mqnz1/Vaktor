@@ -5,6 +5,7 @@ import type { ProviderId, ThinkingConfig, ThinkingMode } from '../thinking/index
 import type { McpServerConfig } from '../mcp/types.js';
 import type { ComboConfig } from '../router/combo.js';
 import type { AgentEvent } from '../agent/types.js';
+import type { TerminalExec, ToolSpec } from '../tools/types.js';
 
 export type ChatRole = 'user' | 'assistant' | 'system' | 'tool';
 
@@ -18,6 +19,13 @@ export interface ReasoningPart {
   metadata?: Record<string, unknown>;
 }
 
+export interface ChatImage {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  /** Data URL completa (data:image/png;base64,...). */
+  dataUrl: string;
+  name?: string;
+}
+
 export interface ChatMessage {
   role: ChatRole;
   content: string;
@@ -26,6 +34,8 @@ export interface ChatMessage {
   reasoning?: string;
   reasoningParts?: ReasoningPart[];
   image?: Record<string, unknown>; // Bloco de imagem (para visão)
+  /** Imagens anexadas pelo usuário (multimodal). */
+  images?: ChatImage[];
 }
 
 // Comando que o agente pode executar. A allowlist nunca é montada a partir
@@ -78,7 +88,7 @@ export interface ModelInfo {
   id: string;
   name: string;
   provider: 'puter' | 'agentrouter' | 'anthropic' | 'openai' | 'google' | 'requesty' | 'kilo' | 'fta' | 'proxygatellm'
-| 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'notion' | 'notion_web' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter';
+| 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter';
   costPer1kTokensInput: number;   // USD
   costPer1kTokensOutput: number;  // USD
   contextWindow: number;
@@ -207,6 +217,14 @@ export interface CompleteOptions {
   onAgentEvent?: (event: AgentEvent) => void;
   /** Função de confirmação para ações irreversíveis do agente. */
   confirmFn?: (pending: any) => Promise<boolean>;
+  /** Ferramentas adicionais fornecidas pela interface (ex.: terminal_exec). */
+  extraTools?: readonly ToolSpec[];
+  /** Executor do PTY interativo, com aprovação obrigatória na UI. */
+  terminalExec?: TerminalExec;
+  /** Permissões escolhidas pelo usuário (Ctrl+O). */
+  permissions?: import('../tools/permissions.js').ToolPermissions;
+  /** Imagens anexadas à mensagem atual (multimodal). */
+  images?: import('./index.js').ChatImage[];
 }
 
 export interface RouterResponse {

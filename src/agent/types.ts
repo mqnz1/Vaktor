@@ -9,6 +9,8 @@ import type {
 } from '../types/index.js';
 import type { ProviderId } from '../thinking/index.js';
 import type { McpClient } from '../mcp/client.js';
+import type { TerminalExec, ToolSpec } from '../tools/types.js';
+import type { ToolPermissions } from '../tools/permissions.js';
 
 // Ação que exige confirmação do usuário antes de acontecer. Vale tanto para
 // escrita de arquivo (kind create/overwrite/patch) quanto para ações
@@ -144,4 +146,10 @@ export interface AgentOptions {
   isOverBudget?: () => boolean;
   verifyRunner?: (attempt: number) => Promise<VerifyResult>;
   estimateCost?: (messages: ChatMessage[]) => number;
+  extraTools?: readonly ToolSpec[];
+  terminalExec?: TerminalExec;
+  /** Permissões do usuário (Ctrl+O). Ausente = comportamento legado. */
+  permissions?: ToolPermissions;
+  /** Imagens anexadas à mensagem atual (multimodal). */
+  images?: import('../types/index.js').ChatImage[];
 }

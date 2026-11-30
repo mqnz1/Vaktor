@@ -10,7 +10,6 @@ export interface PromptCommand {
 export const COMMANDS: PromptCommand[] = [
   { cmd: '/mode', desc: 'Alternar chat/código' },
   { cmd: '/models', desc: 'Selecionar modelo (/models free lista grátis)' },
-  { cmd: '/free', desc: 'Provedores grátis e seleção de modelos' },
   { cmd: '/provider', desc: 'Cadastrar provider customizado (API compatível)' },
   { cmd: '/combo', desc: 'Combo ponderado (on/off/status/set)' },
   { cmd: '/orquestrator', desc: 'Orquestrador de agentes (planner + workers)' },
@@ -23,8 +22,6 @@ export const COMMANDS: PromptCommand[] = [
   { cmd: '/agent', desc: 'Agente manual (on/off)' },
   { cmd: '/context', desc: 'Mapa do repositório' },
   { cmd: '/memory', desc: 'Memória do projeto (show/add/path)' },
-  { cmd: '/resources', desc: 'Contexto do usuário (RESOURCES.md)' },
-  { cmd: '/exit', desc: 'Sair' },
 ];
 
 export function filterCommands(value: string): PromptCommand[] {

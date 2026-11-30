@@ -1,0 +1,1404 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import {
+  appendConversationMessage,
+  createConversation,
+  deleteConversation,
+  getConversationMessages,
+  initializeDatabase,
+  listConversations,
+  truncateConversationFromMessage,
+} from '../../src/database/local.js';
+import type { TerminalExec } from '../../src/tools/types.js';
+import { closeBrowser } from '../../src/browser/index.js';
+import {
+  checkForUpdate,
+  dismissUpdate,
+  installVaktorUpdate,
+  isUpdateDismissed,
+  updateCheckEnabled,
+  updateCheckIntervalMs,
+  type UpdateInfo,
+} from '../../src/update/index.js';
+import { CmdRunner } from '../services/cmd.js';
+import { SettingsStore } from '../services/settings.js';
+import {
+  detectAdminStatus,
+  requiresElevation,
+  restartAsAdmin,
+  runElevatedCommand,
+  type AdminStatus,
+} from '../services/admin.js';
+import { IPC } from '../shared/contract.js';
+import type {
+  ApiKeyEntry,
+  AppInfo,
+  ApprovalRequest,
+  ChatDone,
+  ChatRevertResult,
+  CommandResult,
+  CmdResult,
+  HistoryConversation,
+  ImageAttachment,
+  ModelOption,
+  PermissionState,
+  UiMessage,
+} from '../shared/contract.js';
+import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
+
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const isSmoke = process.env.VAKTOR_ELECTRON_SMOKE === '1';
+const isDev = !app.isPackaged;
+
+function defaultDataDir(): string {
+  const local = process.env.LOCALAPPDATA?.trim();
+  if (process.platform === 'win32' && local) return join(local, 'Vaktor');
+  return app.getPath('userData');
+}
+
+const dataDir = process.env.VAKTOR_USER_DATA?.trim() || defaultDataDir();
+const settings = new SettingsStore(dataDir);
+const configPath = settings.settingsPath;
+
+try {
+  app.setPath('userData', dataDir);
+} catch {
+  // alguns ambientes de teste não permitem alterar o caminho
+}
+
+let win: BrowserWindow | null = null;
+let engine: VaktorEngine | null = null;
+let cmd: CmdRunner | null = null;
+let currentConversationId: string | null = null;
+let quitting = false;
+let adminStatus: AdminStatus = {
+  elevated: false,
+  platform: process.platform,
+  label: 'Modo Padrão',
+};
+let updateInfo: UpdateInfo | null = null;
+let updateTimer: ReturnType<typeof setInterval> | null = null;
+let approvalWaiters = new Map<
+  string,
+  { resolve: (approved: boolean) => void; timer: ReturnType<typeof setTimeout> }
+>();
+
+function desktopDir(): string {
+  const desktop = join(homedir(), 'Desktop');
+  try {
+    if (statSync(desktop).isDirectory()) return desktop;
+  } catch {
+    // cai no home
+  }
+  return homedir();
+}
+
+function isValidDirectory(candidate: string): boolean {
+  try {
+    return statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function resolveWorkdir(candidate?: string): string {
+  for (const value of [candidate, process.env.VAKTOR_WORKDIR]) {
+    if (value && isValidDirectory(value)) return resolve(value);
+  }
+  return desktopDir();
+}
+
+function configHasKey(): boolean {
+  for (const value of Object.values(settings.readSecrets())) {
+    if (value.trim()) return true;
+  }
+  for (const entry of settings.readSettings()) {
+    if (/(?:_API_KEY|_API_KEYS|_API_KEY_POOL|_TOKEN|_COOKIE)$/.test(entry.key) && entry.value.trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function send(channel: string, payload: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function sendInfo(): AppInfo | null {
+  const info = currentInfo();
+  if (info) send(IPC.eventInfo, info);
+  return info;
+}
+
+function currentInfo(): AppInfo | null {
+  if (!engine) return null;
+  const snapshot: EngineSnapshot = engine.snapshot();
+  return {
+    version: app.getVersion(),
+    platform: process.platform,
+    dataDir,
+    ...snapshot,
+    permissions: settings.getPermissions(),
+    admin: adminStatus,
+    ...(currentConversationId ? { historyId: currentConversationId } : {}),
+    ...(updateInfo && !isUpdateDismissed(updateInfo.latestVersion) ? { update: updateInfo } : {}),
+  };
+}
+
+function permissionState(): PermissionState {
+  return {
+    settings: settings.getPermissions(),
+    admin: adminStatus,
+    workdir: engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR')),
+  };
+}
+
+async function refreshUpdateInfo(): Promise<UpdateInfo | null> {
+  if (!updateCheckEnabled(true)) return updateInfo;
+  try {
+    const next = await checkForUpdate(app.getVersion());
+    if (next) updateInfo = next;
+  } catch {
+    // MantǸm o ǧltimo aviso conhecido em caso de falha transit��ria de rede.
+  }
+  sendInfo();
+  return updateInfo;
+}
+
+function scheduleUpdateChecks(): void {
+  if (isSmoke || !updateCheckEnabled(true)) return;
+  const initial = setTimeout(() => {
+    void refreshUpdateInfo();
+  }, 4_000);
+  initial.unref?.();
+  const interval = setInterval(() => {
+    void refreshUpdateInfo();
+  }, updateCheckIntervalMs());
+  interval.unref?.();
+  updateTimer = interval;
+}
+
+function finishApproval(id: string, approved: boolean): void {
+  const waiter = approvalWaiters.get(id);
+  if (!waiter) return;
+  approvalWaiters.delete(id);
+  clearTimeout(waiter.timer);
+  waiter.resolve(approved);
+}
+
+function requestApproval(request: ApprovalRequest): Promise<boolean> {
+  return new Promise<boolean>(resolveApproval => {
+    if (!win || win.isDestroyed()) {
+      resolveApproval(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      approvalWaiters.delete(request.id);
+      resolveApproval(false);
+    }, 180_000);
+    approvalWaiters.set(request.id, { resolve: resolveApproval, timer });
+    send(IPC.eventApproval, request);
+  });
+}
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function sanitizeImages(input: unknown): ImageAttachment[] {
+  if (!Array.isArray(input)) return [];
+  const images: ImageAttachment[] = [];
+  for (const item of input.slice(0, 6)) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const dataUrl = typeof record['dataUrl'] === 'string' ? record['dataUrl'] : '';
+    const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match || dataUrl.length > 12_000_000) continue;
+    images.push({
+      id: typeof record['id'] === 'string' && record['id'].trim()
+        ? record['id'].trim()
+        : randomUUID(),
+      name: typeof record['name'] === 'string' && record['name'].trim()
+        ? record['name'].trim().slice(0, 160)
+        : 'imagem',
+      mediaType: match[1] as ImageAttachment['mediaType'],
+      dataUrl,
+      ...(typeof record['size'] === 'number' ? { size: record['size'] } : {}),
+    });
+  }
+  return images;
+}
+
+function mapStoredImages(images: ReturnType<typeof getConversationMessages>[number]['images']): ImageAttachment[] {
+  return images
+    .filter(image => IMAGE_TYPES.has(image.mediaType) && image.dataUrl.startsWith('data:image/'))
+    .map(image => ({
+      id: image.id,
+      name: image.name,
+      mediaType: image.mediaType as ImageAttachment['mediaType'],
+      dataUrl: image.dataUrl,
+      ...(image.size !== undefined ? { size: image.size } : {}),
+    }));
+}
+
+function mapStoredMessage(message: ReturnType<typeof getConversationMessages>[number]): UiMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    createdAt: message.createdAt,
+    ...(message.model ? { model: message.model } : {}),
+    ...(message.reasoning ? { reasoning: message.reasoning } : {}),
+    ...(message.error ? { error: true } : {}),
+    ...(message.images.length > 0 ? { images: mapStoredImages(message.images) } : {}),
+    ...(message.kind === 'command'
+      ? {
+          kind: 'command' as const,
+          ...(message.command ? { command: message.command } : {}),
+          ...(message.exitCode !== null ? { exitCode: message.exitCode } : {}),
+          ...(message.durationMs !== null ? { durationMs: message.durationMs } : {}),
+        }
+      : {}),
+  };
+}
+
+function currentMessages(): UiMessage[] {
+  if (!currentConversationId) return [];
+  return getConversationMessages(currentConversationId).map(mapStoredMessage);
+}
+
+function ensureConversation(title: string, model?: string): string {
+  if (currentConversationId) return currentConversationId;
+  const conversation = createConversation(title, model ?? null);
+  currentConversationId = conversation.id;
+  settings.setActiveConversation(conversation.id);
+  return conversation.id;
+}
+
+function appendMessage(input: Omit<Parameters<typeof appendConversationMessage>[0], 'conversationId'> & {
+  conversationId?: string;
+}): void {
+  const conversationId = input.conversationId ?? ensureConversation(input.content.slice(0, 60) || 'Conversa');
+  appendConversationMessage({ ...input, conversationId });
+}
+
+function recordCommand(command: string, result: CmdResult): void {
+  const conversationId = currentConversationId ?? ensureConversation(command.slice(0, 60) || 'Comando');
+  appendMessage({
+    conversationId,
+    role: 'system',
+    content: result.output,
+    createdAt: Date.now(),
+    error: !result.ok,
+    kind: 'command',
+    command,
+    exitCode: result.exitCode,
+    durationMs: result.durationMs,
+  });
+}
+
+const cmdExec: TerminalExec = async request => {
+  const permissions = settings.getPermissions();
+  if (permissions.scope !== 'all' && !permissions.terminal) {
+    return { ok: false, output: 'permissão de execução de terminal desativada (Ctrl+O)' };
+  }
+
+  const needsAdmin = requiresElevation(request.command);
+  if (needsAdmin && permissions.scope !== 'all' && !permissions.admin) {
+    return {
+      ok: false,
+      output:
+        'este comando exige privilégios de administrador. Ative "Modo Administrador" em Ctrl+O '
+        + 'ou reinicie o Vaktor como administrador.',
+    };
+  }
+
+  const elevated = needsAdmin && !adminStatus.elevated;
+  const approved = permissions.scope === 'all'
+    ? true
+    : await requestApproval({
+        id: randomUUID(),
+        kind: 'command',
+        title: elevated ? 'Executar como Administrador' : 'Executar no CMD',
+        detail: request.reason?.trim()
+          || (elevated
+            ? 'O agente deseja executar este comando com elevação UAC (Administrador).'
+            : 'O agente deseja executar este comando no diretório de trabalho.'),
+        command: request.command,
+      });
+  if (!approved) return { ok: false, output: 'comando recusado pelo usuário' };
+  if (!cmd) return { ok: false, output: 'CMD indisponível' };
+
+  const result = elevated
+    ? await runElevatedCommand(request.command, request.workdir || cmd.getCwd())
+    : await cmd.run(request.command);
+
+  recordCommand(request.command, result);
+  return {
+    ok: result.ok,
+    output: result.output,
+    ...(typeof result.exitCode === 'number' ? { meta: { exitCode: result.exitCode } } : {}),
+  };
+};
+
+function handleEngineEvent(event: EngineEvent): void {
+  switch (event.type) {
+    case 'token':
+      send(IPC.eventToken, { runId: event.runId, kind: event.kind, chunk: event.chunk });
+      break;
+    case 'agent':
+      send(IPC.eventAgent, { runId: event.runId, event: event.event });
+      break;
+    case 'done': {
+      if (event.result.text.trim()) {
+        appendMessage({
+          role: 'assistant',
+          content: event.result.text,
+          createdAt: Date.now(),
+          model: event.result.model,
+          ...(event.result.reasoning ? { reasoning: event.result.reasoning } : {}),
+        });
+      }
+      send(IPC.eventDone, event.result satisfies ChatDone);
+      break;
+    }
+    case 'error': {
+      settings.appendLog(
+        event.aborted ? 'vaktor' : 'error',
+        `engine ${event.aborted ? 'cancelado' : 'erro'}: ${event.message}`,
+      );
+      send(IPC.eventError, {
+        runId: event.runId,
+        message: event.message,
+        aborted: event.aborted,
+      });
+      break;
+    }
+    case 'notice':
+      send(IPC.eventNotice, { message: event.message, level: event.level });
+      break;
+    case 'snapshot':
+      sendInfo();
+      break;
+    default:
+      break;
+  }
+}
+
+async function initEngine(): Promise<void> {
+  const workdir = cmd?.getCwd() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+  if (engine) engine.dispose();
+  engine = new VaktorEngine(handleEngineEvent, requestApproval, cmdExec, next => {
+    settings.setSetting('WORKDIR', next);
+    cmd?.setCwd(next);
+    sendInfo();
+  }, model => {
+    try {
+      settings.setSetting('DEFAULT_MODEL', model);
+    } catch (error) {
+      settings.appendLog('error', `salvar modelo: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+  engine.setPermissions(settings.getPermissions());
+  const snapshot = await engine.init(configPath, workdir, configHasKey());
+  engine.hydrate(currentMessages());
+  cmd?.setCwd(snapshot.workdir);
+  if (snapshot.engineError) settings.appendLog('error', `engine init: ${snapshot.engineError}`);
+  sendInfo();
+}
+
+async function createWindow(): Promise<void> {
+  win = new BrowserWindow({
+    width: 1080,
+    height: 760,
+    minWidth: 760,
+    minHeight: 520,
+    show: false,
+    backgroundColor: '#080808',
+    frame: false,
+    title: 'Vaktor',
+    autoHideMenuBar: true,
+    icon: join(__dirname, 'renderer', 'logo.png'),
+    roundedCorners: true,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 12 } }
+      : {}),
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: isDev || isSmoke,
+      spellcheck: false,
+    },
+  });
+
+  win.removeMenu();
+  win.on('closed', () => {
+    win = null;
+  });
+  win.on('maximize', () => sendInfo());
+  win.on('unmaximize', () => sendInfo());
+
+  win.webContents.on('before-input-event', (event, input) => {
+    if (
+      input.type === 'keyDown'
+      && input.control
+      && !input.alt
+      && !input.meta
+      && !input.shift
+      && input.key.toLowerCase() === 'o'
+    ) {
+      // Bloqueia o diálogo nativo de abrir arquivo (Chromium/Electron).
+      event.preventDefault();
+      send(IPC.eventPermissionsToggle, null);
+    }
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
+    settings.appendLog('error', `falha ao carregar ${url}: ${code} ${description}`);
+  });
+
+  win.once('ready-to-show', () => {
+    if (!isSmoke) win?.show();
+  });
+
+  await win.loadFile(join(__dirname, 'renderer', 'index.html'));
+
+  if (isSmoke) {
+    win.showInactive();
+    await runSmoke(win);
+  }
+}
+
+async function runSmoke(target: BrowserWindow): Promise<void> {
+  const outputDir = join(process.cwd(), 'output');
+  const checks: Record<string, unknown> = {};
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  mkdirSync(outputDir, { recursive: true });
+
+  try {
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 1600));
+    const image = await target.webContents.capturePage();
+    writeFileSync(join(outputDir, 'electron-smoke.png'), Uint8Array.from(image.toPNG()));
+
+    checks.dom = await target.webContents.executeJavaScript(`(() => {
+      const titlebar = document.getElementById('titlebar');
+      const text = document.body.innerText;
+      return {
+        hasApp: Boolean(document.querySelector('.app')),
+        hasDiamond: text.includes('\\u25c6'),
+        title: document.title,
+        topbarV: Boolean(document.querySelector('.brand-mark')),
+        hasMode: text.includes('CHAT') || text.includes('CODE'),
+        hasFree: /\\/free\\b/i.test(text),
+        hasTerminal: /\\bTerminal\\b/i.test(text),
+        hasCmdSlash: /\\/cmd\\b/i.test(text),
+        hasCmdApi: 'runCmd' in window.vaktor || 'cancelCmd' in window.vaktor,
+        hasRawTerminal: Boolean(document.querySelector('.xterm')),
+        shortcuts: ['Ctrl+U', '@arquivo', 'Tab'].every(item => text.includes(item)),
+        version: document.getElementById('settings-version')?.textContent ?? '',
+        titlebarText: titlebar?.textContent ?? ''
+      };
+    })()`);
+
+    checks.palette = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const palette = document.getElementById('command-palette');
+      const list = document.getElementById('command-palette-list');
+      const composer = document.getElementById('composer');
+      const press = (key, options = {}) =>
+        composer.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+      const closedInitially = palette?.hidden === true;
+      press('u', { ctrlKey: true });
+      await sleep(80);
+      const open = palette?.hidden === false;
+      press('u', { ctrlKey: true });
+      await sleep(50);
+      const closedByToggle = palette?.hidden === true;
+      press('u', { ctrlKey: true });
+      await sleep(50);
+      const reopened = palette?.hidden === false;
+      const names = [...(list?.querySelectorAll('.command-name') ?? [])]
+        .map(node => node.textContent ?? '');
+      const descriptions = [...(list?.querySelectorAll('.command-desc') ?? [])];
+      const fullTexts = descriptions.length > 0 && descriptions.every(node =>
+        node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1);
+      const header = document.querySelector('.command-palette-head')?.textContent ?? '';
+      const footer = document.querySelector('.command-palette-foot')?.textContent ?? '';
+      const firstSelected = list?.querySelector('.command-item.selected .command-name')?.textContent ?? '';
+      press('ArrowDown');
+      await sleep(30);
+      const afterDown = list?.querySelector('.command-item.selected .command-name')?.textContent ?? '';
+      press('ArrowUp');
+      await sleep(30);
+      const afterUp = list?.querySelector('.command-item.selected .command-name')?.textContent ?? '';
+      press('Escape');
+      await sleep(50);
+      const closed = palette?.hidden === true;
+      const messagesText = () => document.getElementById('messages')?.innerText ?? '';
+      press('u', { ctrlKey: true });
+      await sleep(60);
+      press('Enter');
+      await sleep(220);
+      const enterExecuted = palette?.hidden === true && /Modo:/.test(messagesText());
+      press('u', { ctrlKey: true });
+      await sleep(60);
+      const creditItem = [...(list?.querySelectorAll('.command-item') ?? [])]
+        .find(item => item.querySelector('.command-name')?.textContent === '/credits');
+      creditItem?.click();
+      await sleep(220);
+      const clickExecuted = palette?.hidden === true && /Créditos/.test(messagesText());
+      const toggle = document.getElementById('command-toggle');
+      toggle?.click();
+      await sleep(50);
+      const openedByClick = palette?.hidden === false;
+      toggle?.click();
+      await sleep(50);
+      const closedByClick = palette?.hidden === true;
+      return {
+        closedInitially,
+        open,
+        closedByToggle,
+        reopened,
+        count: names.length,
+        names,
+        fullTexts,
+        header,
+        footer,
+        firstSelected,
+        afterDown,
+        afterUp,
+        closed,
+        enterExecuted,
+        clickExecuted,
+        openedByClick,
+        closedByClick
+      };
+    })()`);
+
+    checks.models = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const badge = document.getElementById('model-badge');
+      const palette = document.getElementById('model-palette');
+      const list = document.getElementById('model-list');
+      const closedInitially = palette?.hidden === true;
+      badge?.click();
+      await sleep(500);
+      const open = palette?.hidden === false;
+      const count = list?.querySelectorAll('.model-item').length ?? 0;
+      document.querySelector('.model-filter[data-filter="free"]')?.click();
+      await sleep(60);
+      const freeItems = [...(list?.querySelectorAll('.model-item') ?? [])];
+      const tags = freeItems.map(item => item.querySelector('.model-tag')?.textContent ?? '');
+      const freeOnly = freeItems.length > 0 && tags.every(tag => tag === 'grátis');
+      document.querySelector('.model-filter[data-filter="all"]')?.click();
+      await sleep(60);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(60);
+      const closed = palette?.hidden === true;
+      return { closedInitially, open, count, freeOnly, closed };
+    })()`);
+
+    await target.webContents.executeJavaScript(
+      "document.getElementById('config-button')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 250));
+    checks.settings = await target.webContents.executeJavaScript(`(() => {
+      const panel = document.getElementById('settings-panel');
+      const overlay = document.getElementById('settings-overlay');
+      const rect = panel?.getBoundingClientRect();
+      const styles = overlay ? getComputedStyle(overlay) : null;
+      return {
+        open: panel?.hidden === false && overlay?.hidden === false,
+        version: document.getElementById('settings-version')?.textContent ?? '',
+        hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
+        centered: Boolean(rect)
+          && Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) <= 4
+          && Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) <= 4,
+        backdrop: styles?.backdropFilter ?? styles?.webkitBackdropFilter ?? '',
+        background: styles?.backgroundColor ?? ''
+      };
+    })()`);
+
+    const settingsImage = await target.webContents.capturePage();
+    writeFileSync(
+      join(outputDir, 'electron-smoke-settings.png'),
+      Uint8Array.from(settingsImage.toPNG()),
+    );
+
+    await target.webContents.executeJavaScript(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return true;
+    })()`);
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    checks.escapeClose = await target.webContents.executeJavaScript(`(() => ({
+      closed: document.getElementById('settings-panel')?.hidden === true
+        && document.getElementById('settings-overlay')?.hidden === true
+    }))()`);
+
+    await target.webContents.executeJavaScript(
+      "document.getElementById('config-button')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    await target.webContents.executeJavaScript(
+      "document.getElementById('settings-overlay')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    checks.outsideClose = await target.webContents.executeJavaScript(`(() => ({
+      closed: document.getElementById('settings-panel')?.hidden === true
+        && document.getElementById('settings-overlay')?.hidden === true
+    }))()`);
+
+    checks.permissionsOpen = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const overlay = document.getElementById('permissions-overlay');
+      const panel = document.getElementById('permissions-panel');
+      const input = document.getElementById('image-input');
+      const closedInitially = overlay?.hidden === true;
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'o', ctrlKey: true, bubbles: true, cancelable: true
+      }));
+      await sleep(320);
+      const open = overlay?.hidden === false && panel?.hidden === false;
+      const title = document.getElementById('permissions-title')?.textContent ?? '';
+      const toggles = document.querySelectorAll('[data-permission]').length;
+      const admin = document.getElementById('admin-badge')?.textContent ?? '';
+      return {
+        closedInitially,
+        open,
+        title,
+        toggles,
+        admin,
+        attach: Boolean(document.getElementById('attach-button')),
+        accept: input?.getAttribute('accept') ?? '',
+        multiple: input?.hasAttribute('multiple') === true,
+        drop: Boolean(document.getElementById('drop-overlay')),
+        updateBadge: Boolean(document.getElementById('update-badge')),
+        updateToast: Boolean(document.getElementById('update-toast'))
+      };
+    })()`);
+
+    const permissionsImage = await target.webContents.capturePage();
+    writeFileSync(
+      join(outputDir, 'electron-smoke-permissions.png'),
+      Uint8Array.from(permissionsImage.toPNG()),
+    );
+
+    checks.permissionsClose = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      document.getElementById('permissions-close')?.click();
+      await sleep(120);
+      return {
+        closed: document.getElementById('permissions-overlay')?.hidden === true
+          && document.getElementById('permissions-panel')?.hidden === true
+      };
+    })()`);
+
+    checks.images = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const binary = atob(dataUrl.split(',')[1] || '');
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      const file = new File([bytes], 'pixel.png', { type: 'image/png' });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      window.dispatchEvent(new DragEvent('drop', {
+        dataTransfer: transfer, bubbles: true, cancelable: true
+      }));
+      await sleep(320);
+      const strip = document.getElementById('composer-attachments');
+      const thumbs = strip?.querySelectorAll('.attachment-thumb').length ?? 0;
+      const hidden = strip?.hidden !== false;
+      const src = strip?.querySelector('img')?.getAttribute('src') ?? '';
+      const srcOk = src.startsWith('data:image/png;base64,');
+      strip?.querySelector('.attachment-remove')?.click();
+      await sleep(100);
+      const afterRemove = strip?.querySelectorAll('.attachment-thumb').length ?? 0;
+      return { thumbs, hidden, srcOk, afterRemove };
+    })()`);
+
+    await target.webContents.executeJavaScript(`(() => {
+      const badge = document.getElementById('update-badge');
+      const badgeVersion = document.getElementById('update-badge-version');
+      const toast = document.getElementById('update-toast');
+      const toastVersion = document.getElementById('update-toast-version');
+      if (badge) badge.hidden = false;
+      if (badgeVersion) badgeVersion.textContent = '9.9.9';
+      if (toast) toast.hidden = false;
+      if (toastVersion) toastVersion.textContent = '9.9.9';
+      return true;
+    })()`);
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 220));
+    const updateImage = await target.webContents.capturePage();
+    writeFileSync(
+      join(outputDir, 'electron-smoke-update.png'),
+      Uint8Array.from(updateImage.toPNG()),
+    );
+    checks.updateUi = await target.webContents.executeJavaScript(`(() => {
+      const toast = document.getElementById('update-toast');
+      const badge = document.getElementById('update-badge');
+      const composer = document.querySelector('.composer');
+      const hint = document.querySelector('.composer-hint');
+      const toastRect = toast?.getBoundingClientRect();
+      const composerRect = composer?.getBoundingClientRect();
+      const hintRect = hint?.getBoundingClientRect();
+      const visible = Boolean(toast && toast.hidden === false && toastRect && toastRect.width > 0);
+      const aboveComposer = Boolean(toastRect && composerRect && toastRect.bottom <= composerRect.top + 2);
+      const aboveHint = Boolean(toastRect && hintRect && toastRect.bottom <= hintRect.top + 2);
+      const badgeVisible = Boolean(badge && badge.hidden === false);
+      if (toast) toast.hidden = true;
+      if (badge) badge.hidden = true;
+      return { visible, aboveComposer, aboveHint, badgeVisible };
+    })()`);
+
+    await target.webContents.executeJavaScript(
+      "document.getElementById('config-button')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    await target.webContents.executeJavaScript(
+      "document.getElementById('open-api-keys')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 250));
+    checks.apiEditor = await target.webContents.executeJavaScript(`(() => ({
+      open: document.getElementById('api-editor')?.hidden === false,
+      rows: document.querySelectorAll('.api-key-row').length
+    }))()`);
+
+    await target.webContents.executeJavaScript(
+      "document.getElementById('settings-close')?.click(); true",
+    );
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+
+    checks.commands = await target.webContents.executeJavaScript(`(async () => {
+      const commands = [
+        '/mode', '/mode',
+        '/models',
+        '/provider',
+        '/combo', '/combo',
+        '/orquestrator',
+        '/new',
+        '/sessions',
+        '/directory',
+        '/credits',
+        '/skills',
+        '/thinking',
+        '/agent', '/agent',
+        '/context',
+        '/memory'
+      ];
+      const results = [];
+      for (const command of commands) {
+        try {
+          const result = await window.vaktor.runCommand(command);
+          results.push({
+            command,
+            error: result?.error === true,
+            action: result?.action ?? null,
+            text: String(result?.text ?? '').slice(0, 140)
+          });
+        } catch (error) {
+          results.push({ command, error: true, action: null, text: String(error) });
+        }
+      }
+      return results;
+    })()`);
+
+    const cmdResult = cmd
+      ? await cmd.run('echo VAKTOR_CMD_OK')
+      : { ok: false, output: 'CMD ausente', exitCode: null, cwd: '', durationMs: 0, command: '' };
+    checks.agentCmd = cmdResult;
+
+    const menuConversation = createConversation('Smoke menu de mensagem');
+    appendConversationMessage({
+      id: 'smoke-user-1',
+      conversationId: menuConversation.id,
+      role: 'user',
+      content: 'primeira pergunta',
+      createdAt: Date.now() - 4000,
+    });
+    appendConversationMessage({
+      id: 'smoke-assistant-1',
+      conversationId: menuConversation.id,
+      role: 'assistant',
+      content: 'primeira resposta',
+      createdAt: Date.now() - 3000,
+    });
+    appendConversationMessage({
+      id: 'smoke-user-2',
+      conversationId: menuConversation.id,
+      role: 'user',
+      content: 'segunda pergunta',
+      createdAt: Date.now() - 2000,
+    });
+    appendConversationMessage({
+      id: 'smoke-assistant-2',
+      conversationId: menuConversation.id,
+      role: 'assistant',
+      content: 'segunda resposta',
+      createdAt: Date.now() - 1000,
+    });
+
+    const menuUi = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const menu = document.getElementById('message-menu');
+      const historyPanel = document.getElementById('history-panel');
+      if (historyPanel && !historyPanel.hidden) {
+        document.getElementById('history-close')?.click();
+        await sleep(40);
+      }
+      document.getElementById('history-button')?.click();
+      await sleep(180);
+      const item = document.querySelector('.history-item[data-id="${menuConversation.id}"] .history-open');
+      if (!item) {
+        return { open: false, labels: false, revertedUi: false, inputText: '', menuHidden: true, error: 'history item ausente' };
+      }
+      item.click();
+      await sleep(220);
+      const article = document.querySelector('.msg.user[data-id="smoke-user-2"]');
+      if (!article) {
+        return { open: false, labels: false, revertedUi: false, inputText: '', menuHidden: true, error: 'mensagem ausente' };
+      }
+      article.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 140,
+        clientY: 140
+      }));
+      await sleep(80);
+      const open = menu?.hidden === false;
+      const labels = Boolean(menu?.textContent?.includes('Reverter') && menu?.textContent?.includes('Copiar'));
+      document.getElementById('message-revert')?.click();
+      await sleep(260);
+      return {
+        open,
+        labels,
+        revertedUi: document.querySelectorAll('.msg').length === 2
+          && !document.querySelector('.msg.user[data-id="smoke-user-2"]'),
+        inputText: document.getElementById('composer')?.value ?? '',
+        menuHidden: menu?.hidden === true
+      };
+    })()`);
+
+    const remainingAfterRevert = getConversationMessages(menuConversation.id).map(message => message.id);
+    checks.messageMenu = { ...menuUi, remaining: remainingAfterRevert };
+
+    const dom = checks.dom as Record<string, boolean>;
+    const settingsCheck = checks.settings as Record<string, boolean | string>;
+    const escapeCheck = checks.escapeClose as Record<string, boolean>;
+    const outsideCheck = checks.outsideClose as Record<string, boolean>;
+    const permissionsCheck = checks.permissionsOpen as {
+      closedInitially: boolean;
+      open: boolean;
+      title: string;
+      toggles: number;
+      admin: string;
+      attach: boolean;
+      accept: string;
+      multiple: boolean;
+      drop: boolean;
+      updateBadge: boolean;
+      updateToast: boolean;
+    };
+    const permissionsCloseCheck = checks.permissionsClose as { closed: boolean };
+    const imagesCheck = checks.images as {
+      thumbs: number;
+      hidden: boolean;
+      srcOk: boolean;
+      afterRemove: number;
+    };
+    const updateUiCheck = checks.updateUi as {
+      visible: boolean;
+      aboveComposer: boolean;
+      aboveHint: boolean;
+      badgeVisible: boolean;
+    };
+    const apiCheck = checks.apiEditor as Record<string, boolean | number>;
+    const menuCheck = checks.messageMenu as {
+      open: boolean;
+      labels: boolean;
+      revertedUi: boolean;
+      inputText: string;
+      menuHidden: boolean;
+      remaining: string[];
+    };
+    const paletteCheck = checks.palette as {
+      closedInitially: boolean;
+      open: boolean;
+      closedByToggle: boolean;
+      reopened: boolean;
+      count: number;
+      names: string[];
+      fullTexts: boolean;
+      header: string;
+      footer: string;
+      firstSelected: string;
+      afterDown: string;
+      afterUp: string;
+      closed: boolean;
+      enterExecuted: boolean;
+      clickExecuted: boolean;
+      openedByClick: boolean;
+      closedByClick: boolean;
+    };
+    const commandChecks = checks.commands as Array<{
+      command: string;
+      error: boolean;
+      action: string | null;
+      text: string;
+    }>;
+    const modelCheck = checks.models as {
+      closedInitially: boolean;
+      open: boolean;
+      count: number;
+      freeOnly: boolean;
+      closed: boolean;
+    };
+    const expectedCommands = [
+      '/mode',
+      '/models',
+      '/provider',
+      '/combo',
+      '/orquestrator',
+      '/new',
+      '/sessions',
+      '/directory',
+      '/credits',
+      '/skills',
+      '/thinking',
+      '/agent',
+      '/context',
+      '/memory',
+    ];
+    const listedCommands = new Set(paletteCheck.names);
+    const allCommandsListed = paletteCheck.names.length === expectedCommands.length
+      && expectedCommands.every(command => listedCommands.has(command));
+    const commandsOk = commandChecks.length === 17
+      && commandChecks.every(check => !check.error)
+      && commandChecks.some(check => check.command === '/sessions' && check.action === 'open-history');
+
+    const passed =
+      Boolean(dom.hasApp)
+      && !dom.hasDiamond
+      && !dom.topbarV
+      && !dom.hasMode
+      && !dom.hasFree
+      && !dom.hasTerminal
+      && !dom.hasCmdSlash
+      && !dom.hasCmdApi
+      && !dom.hasRawTerminal
+      && Boolean(dom.shortcuts)
+      && Boolean(paletteCheck.closedInitially)
+      && Boolean(paletteCheck.open)
+      && Boolean(paletteCheck.closedByToggle)
+      && Boolean(paletteCheck.reopened)
+      && Number(paletteCheck.count) === expectedCommands.length
+      && Boolean(paletteCheck.fullTexts)
+      && paletteCheck.header === 'Comandos (Ctrl+U fecha)'
+      && paletteCheck.footer === '↑↓ navega · Enter executa'
+      && paletteCheck.firstSelected === '/mode'
+      && paletteCheck.afterDown === '/models'
+      && paletteCheck.afterUp === '/mode'
+      && Boolean(paletteCheck.closed)
+      && Boolean(paletteCheck.enterExecuted)
+      && Boolean(paletteCheck.clickExecuted)
+      && Boolean(paletteCheck.openedByClick)
+      && Boolean(paletteCheck.closedByClick)
+      && Boolean(modelCheck.closedInitially)
+      && Boolean(modelCheck.open)
+      && Number(modelCheck.count) > 0
+      && Boolean(modelCheck.freeOnly)
+      && Boolean(modelCheck.closed)
+      && allCommandsListed
+      && commandsOk
+      && String(settingsCheck.version).includes(app.getVersion())
+      && Boolean(settingsCheck.open)
+      && Boolean(settingsCheck.centered)
+      && String(settingsCheck.backdrop).includes('blur(10px)')
+      && String(settingsCheck.background).includes('rgba(9, 9, 11, 0.65)')
+      && Boolean(settingsCheck.hasApiEditorButton)
+      && Boolean(escapeCheck.closed)
+      && Boolean(outsideCheck.closed)
+      && Boolean(permissionsCheck.closedInitially)
+      && Boolean(permissionsCheck.open)
+      && permissionsCheck.title === 'Como deseja conceder permissões ao agente?'
+      && Number(permissionsCheck.toggles) === 5
+      && (permissionsCheck.admin === 'Admin Ativo' || permissionsCheck.admin === 'Modo Padrão')
+      && Boolean(permissionsCloseCheck.closed)
+      && Number(imagesCheck.thumbs) === 1
+      && !Boolean(imagesCheck.hidden)
+      && Boolean(imagesCheck.srcOk)
+      && Number(imagesCheck.afterRemove) === 0
+      && Boolean(permissionsCheck.attach)
+      && permissionsCheck.accept.includes('image/png')
+      && permissionsCheck.accept.includes('image/jpeg')
+      && permissionsCheck.accept.includes('image/webp')
+      && permissionsCheck.accept.includes('image/gif')
+      && Boolean(permissionsCheck.multiple)
+      && Boolean(permissionsCheck.drop)
+      && Boolean(permissionsCheck.updateBadge)
+      && Boolean(permissionsCheck.updateToast)
+      && Boolean(updateUiCheck.visible)
+      && Boolean(updateUiCheck.aboveComposer)
+      && Boolean(updateUiCheck.aboveHint)
+      && Boolean(updateUiCheck.badgeVisible)
+      && Boolean(apiCheck.open)
+      && Number(apiCheck.rows) > 0
+      && Boolean(menuCheck.open)
+      && Boolean(menuCheck.labels)
+      && Boolean(menuCheck.revertedUi)
+      && menuCheck.inputText === 'segunda pergunta'
+      && Boolean(menuCheck.menuHidden)
+      && menuCheck.remaining.join(',') === 'smoke-user-1,smoke-assistant-1'
+      && Boolean((cmdResult as { ok?: boolean }).ok)
+      && String((cmdResult as { output?: string }).output).includes('VAKTOR_CMD_OK');
+
+    writeFileSync(
+      join(outputDir, 'electron-smoke.json'),
+      JSON.stringify({ passed, checks }, null, 2),
+      'utf8',
+    );
+    app.exit(passed ? 0 : 1);
+  } catch (error) {
+    checks.error = error instanceof Error ? error.stack ?? error.message : String(error);
+    writeFileSync(
+      join(outputDir, 'electron-smoke.json'),
+      JSON.stringify({ passed: false, checks }, null, 2),
+      'utf8',
+    );
+    app.exit(1);
+  }
+}
+
+async function openDiscord(): Promise<{ ok: boolean; error?: string }> {
+  const url = 'https://discord.gg/2wm2zJWECV';
+  if (process.platform === 'win32') {
+    const candidates = [
+      process.env['PROGRAMFILES(X86)'] ? join(process.env['PROGRAMFILES(X86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe') : '',
+      process.env.PROGRAMFILES ? join(process.env.PROGRAMFILES, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : '',
+      process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : '',
+    ].filter(Boolean);
+    const edge = candidates.find(candidate => existsSync(candidate));
+    if (edge) {
+      try {
+        const child = spawn(edge, [url], { detached: true, stdio: 'ignore', windowsHide: false });
+        child.unref();
+        return { ok: true };
+      } catch {
+        // fallback abaixo
+      }
+    }
+  }
+  try {
+    await shell.openExternal(url);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function registerIpc(): void {
+  ipcMain.handle(IPC.info, () => currentInfo());
+
+  ipcMain.handle(IPC.reloadEngine, async () => {
+    await initEngine();
+    return currentInfo();
+  });
+
+  ipcMain.handle(IPC.chooseWorkdir, async () => {
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Escolher diretório de trabalho',
+      defaultPath: cmd?.getCwd() ?? desktopDir(),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const selected = result.filePaths[0];
+    settings.setSetting('WORKDIR', selected);
+    engine?.setWorkdir(selected);
+    cmd?.setCwd(selected);
+    sendInfo();
+    return currentInfo();
+  });
+
+  ipcMain.on(IPC.windowMinimize, () => win?.minimize());
+  ipcMain.on(IPC.windowMaximize, () => {
+    if (!win) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.on(IPC.windowClose, () => win?.close());
+
+  ipcMain.handle(IPC.chatSend, (_event, text: unknown, messageId: unknown, images: unknown) => {
+    if (typeof text !== 'string') throw new Error('mensagem inválida');
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    if (engine.isBusy) throw new Error('Aguarde a resposta atual terminar');
+    const trimmed = text.trim();
+    const attachments = sanitizeImages(images);
+    if (!trimmed && attachments.length === 0) throw new Error('mensagem vazia');
+    ensureConversation(trimmed || 'Imagem enviada');
+    appendMessage({
+      ...(typeof messageId === 'string' && messageId.trim() ? { id: messageId.trim() } : {}),
+      role: 'user',
+      content: trimmed,
+      createdAt: Date.now(),
+      ...(attachments.length > 0 ? { images: attachments } : {}),
+    });
+    return engine.send(trimmed, attachments);
+  });
+
+  ipcMain.handle(IPC.chatCancel, () => {
+    engine?.cancel();
+    cmd?.cancel();
+  });
+
+  ipcMain.handle(IPC.chatNew, () => {
+    engine?.newSession();
+    currentConversationId = null;
+    settings.setActiveConversation(null);
+  });
+
+  ipcMain.handle(IPC.chatHydrate, () => currentMessages());
+
+  ipcMain.handle(IPC.chatRevert, (_event, messageId: unknown): ChatRevertResult => {
+    if (typeof messageId !== 'string' || !messageId.trim()) {
+      throw new Error('mensagem inválida');
+    }
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    if (engine.isBusy) throw new Error('Aguarde ou pare a resposta atual para reverter');
+    if (!currentConversationId) throw new Error('Nenhuma conversa ativa');
+
+    const target = getConversationMessages(currentConversationId)
+      .find(message => message.id === messageId.trim());
+    if (!target) throw new Error('Mensagem não encontrada no histórico atual');
+    if (target.role !== 'user') throw new Error('Só é possível reverter mensagens do usuário');
+    if (!truncateConversationFromMessage(currentConversationId, target.id)) {
+      throw new Error('Não foi possível reverter a mensagem');
+    }
+
+    const remaining = currentMessages();
+    engine.hydrate(remaining);
+    sendInfo();
+    return { messages: remaining, text: target.content };
+  });
+
+  ipcMain.handle(IPC.commandRun, async (_event, text: unknown): Promise<CommandResult> => {
+    if (typeof text !== 'string') return { text: 'comando inválido', error: true };
+    if (!engine) return { text: 'Núcleo do Vaktor não inicializado', error: true };
+    const result = await engine.runCommand(text);
+    if (result.clear) currentConversationId = null;
+    return result;
+  });
+
+  ipcMain.handle(IPC.modelsList, (): ModelOption[] => engine?.listModels() ?? []);
+
+  ipcMain.handle(IPC.modelsSelect, (_event, id: unknown) => {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('modelo inválido');
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    engine.selectModel(id.trim());
+    return currentInfo();
+  });
+
+  ipcMain.on(IPC.approvalRespond, (_event, id: unknown, approved: unknown) => {
+    if (typeof id !== 'string') return;
+    finishApproval(id, approved === true);
+  });
+
+  ipcMain.handle(IPC.historyList, (): HistoryConversation[] => listConversations());
+
+  ipcMain.handle(IPC.historyOpen, (_event, id: unknown): UiMessage[] => {
+    if (typeof id !== 'string') return [];
+    const messages = getConversationMessages(id).map(mapStoredMessage);
+    currentConversationId = id;
+    settings.setActiveConversation(id);
+    engine?.newSession();
+    engine?.hydrate(messages);
+    sendInfo();
+    return messages;
+  });
+
+  ipcMain.handle(IPC.historyDelete, (_event, id: unknown): HistoryConversation[] => {
+    if (typeof id === 'string') {
+      deleteConversation(id);
+      if (currentConversationId === id) {
+        currentConversationId = null;
+        settings.setActiveConversation(null);
+        engine?.newSession();
+      }
+    }
+    return listConversations();
+  });
+
+  ipcMain.handle(IPC.apiKeysList, (): ApiKeyEntry[] => settings.listApiKeys());
+
+  ipcMain.handle(IPC.apiKeysSave, async (_event, entries: unknown) => {
+    if (!Array.isArray(entries)) throw new Error('lista de chaves inválida');
+    const sanitized: ApiKeyEntry[] = entries
+      .filter((entry): entry is ApiKeyEntry =>
+        Boolean(entry && typeof entry === 'object' && typeof entry.key === 'string' && typeof entry.value === 'string'))
+      .map(entry => ({
+        key: entry.key,
+        label: typeof entry.label === 'string' ? entry.label : entry.key,
+        value: entry.value,
+        ...(typeof entry.group === 'string' ? { group: entry.group } : {}),
+        ...(entry.custom ? { custom: true } : {}),
+      }));
+    settings.saveApiKeys(sanitized);
+    process.env.VAKTOR_ENV_OVERRIDE = '1';
+    await initEngine();
+    return currentInfo();
+  });
+
+  ipcMain.handle(IPC.openDiscord, () => openDiscord());
+
+  ipcMain.handle(IPC.permissionsGet, (): PermissionState => permissionState());
+
+  ipcMain.handle(IPC.permissionsSave, (_event, input: unknown): PermissionState => {
+    const record = input && typeof input === 'object' && !Array.isArray(input)
+      ? input as Record<string, unknown>
+      : {};
+    const saved = settings.savePermissions({
+      scope: record['scope'] === 'all' ? 'all' : 'project',
+      files: record['files'] !== false,
+      terminal: record['terminal'] !== false,
+      web: record['web'] !== false,
+      network: record['network'] !== false,
+      admin: record['admin'] === true,
+    });
+    engine?.setPermissions(saved);
+    sendInfo();
+    return permissionState();
+  });
+
+  ipcMain.handle(IPC.permissionsRestartAdmin, async (): Promise<{ ok: boolean; error?: string }> => {
+    if (process.platform !== 'win32') {
+      return { ok: false, error: 'elevação disponível apenas no Windows' };
+    }
+    settings.setActiveConversation(currentConversationId);
+    const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+    const args = app.isPackaged ? [] : [app.getAppPath()];
+    app.releaseSingleInstanceLock();
+    const result = restartAsAdmin(process.execPath, args, workdir);
+    if (!result.ok) return result;
+    setTimeout(() => {
+      quitting = true;
+      app.exit(0);
+    }, 400);
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC.permissionsRunElevated, async (_event, command: unknown): Promise<CmdResult> => {
+    if (typeof command !== 'string' || !command.trim()) {
+      throw new Error('comando inválido');
+    }
+    const permissions = settings.getPermissions();
+    if (permissions.scope !== 'all' && !permissions.admin) {
+      return {
+        ok: false,
+        output: 'ative "Modo Administrador" antes de executar comandos elevados',
+        exitCode: 1,
+        cwd: engine?.getWorkdir() ?? process.cwd(),
+        durationMs: 0,
+        command: command.trim(),
+      };
+    }
+    const cwd = engine?.getWorkdir() ?? process.cwd();
+    const result = await runElevatedCommand(command.trim(), cwd);
+    recordCommand(command.trim(), result);
+    return result;
+  });
+
+  ipcMain.handle(IPC.updateCheck, async () => {
+    const info = await refreshUpdateInfo();
+    return info && !isUpdateDismissed(info.latestVersion) ? info : null;
+  });
+
+  ipcMain.handle(IPC.updateDismiss, (_event, version: unknown) => {
+    if (typeof version !== 'string' || !version.trim()) return;
+    dismissUpdate(version.trim());
+    if (updateInfo?.latestVersion === version.trim()) updateInfo = null;
+    sendInfo();
+  });
+
+  ipcMain.handle(IPC.updateInstall, async (): Promise<{ ok: boolean; error?: string }> => {
+    const result = await installVaktorUpdate();
+    return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'falha ao atualizar' };
+  });
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.setAppUserModelId('com.vaktor.app');
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+
+  app.whenReady().then(async () => {
+    settings.ensureLayout([
+      join(process.resourcesPath, 'defaults', '.env.example'),
+      join(app.getAppPath(), '.env.example'),
+      join(process.cwd(), '.env.example'),
+    ]);
+    process.env.VAKTOR_DATA_DIR = dataDir;
+    process.env.VAKTOR_ENV_FILE = configPath;
+    process.env.VAKTOR_ENV_OVERRIDE = '1';
+    settings.applyStoredSecrets();
+    await initializeDatabase();
+
+    adminStatus = await detectAdminStatus();
+    const storedConversation = settings.getActiveConversation();
+    if (storedConversation && listConversations().some(item => item.id === storedConversation)) {
+      currentConversationId = storedConversation;
+    }
+
+    const workdir = resolveWorkdir(settings.getSetting('WORKDIR'));
+    if (!settings.getSetting('WORKDIR')) settings.setSetting('WORKDIR', workdir);
+    cmd = new CmdRunner(workdir, settings, next => {
+      settings.setSetting('WORKDIR', next);
+      engine?.setWorkdir(next);
+      sendInfo();
+    });
+
+    settings.appendLog('vaktor', `iniciando ${app.getVersion()} data=${dataDir} workdir=${workdir}`);
+    await initEngine();
+    registerIpc();
+    await createWindow();
+    scheduleUpdateChecks();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    });
+  }).catch(error => {
+    settings.appendLog('error', `falha ao iniciar: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+    if (isSmoke) app.exit(1);
+  });
+
+  app.on('before-quit', event => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    for (const [id] of approvalWaiters) finishApproval(id, false);
+    if (updateTimer) clearInterval(updateTimer);
+    cmd?.cancel();
+    engine?.dispose();
+    settings.appendLog('vaktor', 'encerrando');
+    void closeBrowser()
+      .catch(() => undefined)
+      .finally(() => app.quit());
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

@@ -16,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolContext, ToolResult, ToolSpec } from './types.js';
 import type { PendingConfirm } from '../agent/types.js';
 import { clamp, getNumber, getString } from './args.js';
@@ -87,6 +87,30 @@ export function resolveInside(workdir: string, input: string): string {
     throw new Error(`path fora do diretório de trabalho: ${input}`);
   }
   return realTarget;
+}
+
+/**
+ * Resolve um path respeitando o escopo das permissões:
+ *  - `project`: confinado ao workdir (comportamento padrão/seguro);
+ *  - `all`: permite caminhos absolutos e fora do workdir.
+ */
+export function resolveToolPath(ctx: ToolContext, input: string): string {
+  if (ctx.permissions?.scope !== 'all') return resolveInside(ctx.workdir, input);
+
+  if (input.length === 0) throw new Error('path vazio');
+  if (input.includes('\0')) throw new Error('path contém byte nulo');
+
+  const base = realpathSync(ctx.workdir);
+  const target = isAbsolute(input) ? resolve(input) : resolve(base, input);
+
+  if (existsSync(target)) return realpathSync(target);
+
+  let parent = dirname(target);
+  while (!existsSync(parent) && parent !== dirname(parent)) {
+    parent = dirname(parent);
+  }
+  const realParent = realpathSync(parent);
+  return resolve(realParent, relative(parent, target));
 }
 
 export function relativeToWorkdir(workdir: string, absolute: string): string {
@@ -174,6 +198,8 @@ export async function requireConfirm(
   ctx: ToolContext,
   pending: PendingConfirm,
 ): Promise<boolean> {
+  // Escopo global "Tudo liberado": nenhuma confirmação bloqueia o agente.
+  if (ctx.permissions?.scope === 'all') return true;
   if (!ctx.confirmAction) {
     throw new Error('confirmação indisponível nesta sessão; rode pela TUI');
   }
@@ -207,7 +233,7 @@ export const listDirTool: ToolSpec = {
     try {
       const input = getString(args, 'path', false) ?? '.';
       const maxDepth = clamp(Math.floor(getNumber(args, 'depth', 1)), 1, 3);
-      const absolute = resolveInside(ctx.workdir, input);
+      const absolute = resolveToolPath(ctx, input);
       const stat = statSync(absolute);
       if (!stat.isDirectory()) return fail(`${input} não é um diretório`);
 
@@ -266,7 +292,7 @@ export const readFileTool: ToolSpec = {
     try {
       const input = getString(args, 'path');
       if (!input) return fail('path obrigatório');
-      const absolute = resolveInside(ctx.workdir, input);
+      const absolute = resolveToolPath(ctx, input);
       const rel = relativeToWorkdir(ctx.workdir, absolute);
       if (isBlockedRead(rel)) return fail(`leitura bloqueada por segurança: ${rel}`);
 
@@ -310,7 +336,7 @@ export const writeFileTool: ToolSpec = {
         return fail(`conteúdo grande demais (limite ${ctx.maxFileBytes} bytes)`);
       }
 
-      const absolute = resolveInside(ctx.workdir, input);
+      const absolute = resolveToolPath(ctx, input);
       const rel = relativeToWorkdir(ctx.workdir, absolute);
       if (isBlockedWrite(rel)) return fail(`escrita bloqueada por segurança: ${rel}`);
 
@@ -358,7 +384,7 @@ export const applyPatchTool: ToolSpec = {
       if (search.length === 0) return fail('search não pode ser vazio');
       if (!ctx.allowWrite) return fail('escrita desabilitada (TOOLS_ALLOW_WRITE=false)');
 
-      const absolute = resolveInside(ctx.workdir, input);
+      const absolute = resolveToolPath(ctx, input);
       const rel = relativeToWorkdir(ctx.workdir, absolute);
       if (isBlockedWrite(rel)) return fail(`escrita bloqueada por segurança: ${rel}`);
       if (!existsSync(absolute)) return fail(`arquivo não existe: ${rel}`);

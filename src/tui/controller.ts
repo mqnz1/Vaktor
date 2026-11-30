@@ -58,6 +58,8 @@ export interface TuiSendOpts {
   onReasoningToken?: (chunk: string) => void;
   /** Eventos do agente (ferramentas, verificação, reparo) em tempo real. */
   onAgentEvent?: (event: AgentEvent) => void;
+  /** Permissões do usuário (Ctrl+O) aplicadas à execução. */
+  permissions?: import('../tools/permissions.js').ToolPermissions;
 }
 
 export interface TuiController {
@@ -144,6 +146,7 @@ export class RouterController implements TuiController {
       ...(opts?.onToken ? { onToken: opts.onToken } : {}),
       ...(opts?.onReasoningToken ? { onReasoningToken: opts.onReasoningToken } : {}),
       ...(opts?.onAgentEvent ? { onAgentEvent: opts.onAgentEvent } : {}),
+      ...(opts?.permissions ? { permissions: opts.permissions } : {}),
     });
     return {
       text: res.text,

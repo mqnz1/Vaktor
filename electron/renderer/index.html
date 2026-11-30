@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vaktor</title>
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="titlebar" id="titlebar">
+        <div class="brand"><img class="brand-logo" src="./logo.png" alt="" draggable="false" />Vaktor</div>
+        <div class="titlebar-spacer"></div>
+        <div class="titlebar-actions">
+          <button class="update-badge" id="update-badge" type="button" title="Atualização disponível" hidden>
+            Atualização v<span id="update-badge-version"></span>
+          </button>
+          <span class="status-dot" id="status-dot" title="Estado"></span>
+          <button class="icon-button" id="history-button" type="button" title="Histórico" aria-label="Histórico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
+          </button>
+          <button class="icon-button" id="discord-button" type="button" title="Discord" aria-label="Discord">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.5 5.3A17.4 17.4 0 0 0 15.4 4l-.5 1a16 16 0 0 0-5.8 0L8.6 4a17.4 17.4 0 0 0-4.1 1.3C1.8 9.1 1.1 12.8 1.4 16.5a17.6 17.6 0 0 0 5.3 2.7l1.1-1.8c-.6-.2-1.2-.5-1.8-.9l.4-.3a12.5 12.5 0 0 0 11.2 0l.4.3c-.6.4-1.2.7-1.8.9l1.1 1.8a17.6 17.6 0 0 0 5.3-2.7c.4-4.3-.6-8-2.6-11.2ZM8.5 14.5c-1 0-1.9-.9-1.9-2s.8-2 1.9-2 1.9.9 1.9 2-.8 2-1.9 2Zm7 0c-1 0-1.9-.9-1.9-2s.8-2 1.9-2 1.9.9 1.9 2-.8 2-1.9 2Z"/></svg>
+          </button>
+          <button class="icon-button" id="config-button" type="button" title="Configurações" aria-label="Configurações">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.86a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.49h.09A1.7 1.7 0 0 0 10.12 3V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>
+          </button>
+          <button class="icon-button" id="new-chat-button" type="button" title="Nova conversa" aria-label="Nova conversa">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div class="window-controls">
+          <button class="icon-button" data-window="minimize" type="button" title="Minimizar" aria-label="Minimizar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 12h12"/></svg>
+          </button>
+          <button class="icon-button" data-window="maximize" type="button" title="Maximizar" aria-label="Maximizar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg>
+          </button>
+          <button class="icon-button close" data-window="close" type="button" title="Fechar" aria-label="Fechar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="chat-scroll" id="chat-scroll">
+        <div class="chat-inner">
+          <section class="intro" id="intro">
+            <img class="v-mark" id="v-mark" src="./logo.png" alt="Vaktor" draggable="false" />
+            <h1 class="intro-title" id="intro-title">Bom te ver.</h1>
+            <p class="intro-sub">Pergunte, escreva código ou peça para o agente agir no seu projeto.</p>
+            <div class="shortcut-grid">
+              <span><span class="shortcut-key">Ctrl+U</span> comandos</span>
+              <span><span class="shortcut-key">@arquivo</span> contexto</span>
+              <span><span class="shortcut-key">Tab</span> completar</span>
+            </div>
+          </section>
+          <section class="messages" id="messages" aria-live="polite"></section>
+        </div>
+      </main>
+
+      <aside class="side-panel" id="history-panel" hidden>
+        <div class="side-head">
+          <div>
+            <div class="panel-kicker">Conversas</div>
+            <h2>Histórico</h2>
+          </div>
+          <button class="icon-button" id="history-close" type="button" title="Fechar" aria-label="Fechar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+        <button class="button primary wide" id="history-new" type="button">Nova conversa</button>
+        <div class="history-list" id="history-list"></div>
+      </aside>
+
+      <div class="settings-overlay" id="settings-overlay" hidden>
+        <aside
+          class="settings-modal"
+          id="settings-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+          hidden
+        >
+        <div class="side-head">
+          <div>
+            <div class="panel-kicker">Vaktor</div>
+            <h2 id="settings-title">Configurações</h2>
+          </div>
+          <button class="icon-button" id="settings-close" type="button" title="Fechar" aria-label="Fechar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+
+        <div class="settings-main" id="settings-main">
+          <section class="settings-section">
+            <div class="settings-label">Diretório de trabalho</div>
+            <button class="settings-value" id="settings-workdir" type="button">Desktop</button>
+          </section>
+          <section class="settings-section">
+            <div class="settings-label">Dados do aplicativo</div>
+            <div class="settings-path" id="settings-data-dir">%LOCALAPPDATA%\Vaktor</div>
+          </section>
+          <button class="button wide" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
+          <button class="button wide" id="settings-discord" type="button">Discord</button>
+          <button class="button wide" id="settings-reload" type="button">Recarregar núcleo</button>
+          <div class="settings-version" id="settings-version">Version</div>
+        </div>
+
+        <div class="api-editor" id="api-editor" hidden>
+          <button class="back-button" id="api-back" type="button">Voltar</button>
+          <p class="settings-hint">As chaves ficam em <span id="api-data-dir">%LOCALAPPDATA%\Vaktor</span> e são protegidas pelo safeStorage quando disponível.</p>
+          <div class="api-key-list" id="api-key-list"></div>
+          <button class="button wide" id="api-key-add" type="button">Adicionar chave personalizada</button>
+          <button class="button primary wide" id="api-save" type="button">Salvar chaves</button>
+        </div>
+        </aside>
+      </div>
+
+      <div class="composer-shell">
+        <div class="command-palette" id="command-palette" hidden>
+          <div class="command-palette-head">Comandos (Ctrl+U fecha)</div>
+          <div class="command-palette-list" id="command-palette-list" role="listbox" aria-label="Comandos do Vaktor"></div>
+          <div class="command-palette-foot">↑↓ navega · Enter executa</div>
+        </div>
+        <div class="model-palette" id="model-palette" hidden>
+          <div class="model-palette-head">
+            <span>Modelos</span>
+            <span class="model-palette-count" id="model-palette-count"></span>
+          </div>
+          <div class="model-search-row">
+            <input
+              class="model-search"
+              id="model-search"
+              type="text"
+              placeholder="Buscar modelo ou provedor..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="model-filters" id="model-filters">
+            <button class="model-filter active" type="button" data-filter="all">Todos</button>
+            <button class="model-filter" type="button" data-filter="free">Grátis</button>
+            <button class="model-filter" type="button" data-filter="paid">Pagos</button>
+          </div>
+          <div class="model-list" id="model-list" role="listbox" aria-label="Modelos disponíveis"></div>
+          <div class="model-palette-foot">↑↓ navega · Enter seleciona · Esc fecha</div>
+        </div>
+        <div class="composer-attachments" id="composer-attachments" hidden></div>
+        <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+        <div class="composer">
+          <button class="attach-button" id="attach-button" type="button" title="Anexar imagem" aria-label="Anexar imagem">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <textarea
+            id="composer"
+            rows="1"
+            placeholder="Pergunte algo ou descreva uma tarefa no diretório ativo..."
+            spellcheck="false"
+            autocomplete="off"
+          ></textarea>
+          <button class="send-button" id="send-button" type="button" title="Enviar" aria-label="Enviar">
+            <svg id="send-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        </div>
+        <div class="composer-hint">
+          <button class="link-button" id="workdir-button" type="button" title="Escolher diretório de trabalho">Desktop</button>
+          <button class="model-badge placeholder" id="model-badge" type="button" title="Selecionar modelo" aria-label="Selecionar modelo" aria-haspopup="listbox">modelo</button>
+          <span class="spacer"></span>
+          <span><button class="link-button kbd-button" id="permissions-toggle" type="button" title="Permissões do agente (Ctrl+O)"><span class="kbd">Ctrl+O</span> Permissões</button></span>
+          <span><button class="link-button kbd-button" id="command-toggle" type="button" title="Abrir menu de comandos"><span class="kbd">Ctrl+U</span> comandos</button></span>
+        </div>
+        <div class="update-toast" id="update-toast" hidden>
+          <div class="update-toast-head">
+            <span class="update-toast-title">Atualização disponível</span>
+            <button class="icon-button" id="update-close" type="button" title="Dispensar aviso" aria-label="Dispensar aviso">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+            </button>
+          </div>
+          <p class="update-toast-text">O Vaktor <strong>v<span id="update-toast-version"></span></strong> está disponível.</p>
+          <div class="update-toast-actions">
+            <button class="button" id="update-later" type="button">Depois</button>
+            <button class="button primary" id="update-install" type="button">Atualizar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="approval-overlay" hidden>
+      <div class="panel" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+        <div class="panel-body">
+          <div class="panel-kicker" id="approval-kicker">Aprovação necessária</div>
+          <h2 class="panel-title" id="approval-title">Confirmar ação</h2>
+          <p class="panel-text" id="approval-detail"></p>
+          <pre class="panel-command" id="approval-command" hidden></pre>
+        </div>
+        <div class="panel-actions">
+          <button class="button" id="approval-deny" type="button">Recusar</button>
+          <button class="button primary" id="approval-approve" type="button">Aprovar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="message-menu" id="message-menu" role="menu" aria-label="Ações da mensagem" hidden>
+      <button class="message-menu-item" id="message-revert" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 14 4 9l5-5"></path>
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H10"></path>
+        </svg>
+        <span>Reverter</span>
+      </button>
+      <button class="message-menu-item" id="message-copy" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+          <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path>
+        </svg>
+        <span>Copiar</span>
+      </button>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <div class="drop-overlay" id="drop-overlay" hidden>
+      <div class="drop-card">
+        <div class="drop-icon">+</div>
+        <div>Solte a imagem para anexar</div>
+      </div>
+    </div>
+
+    <div class="permissions-overlay" id="permissions-overlay" hidden>
+      <div
+        class="permissions-modal"
+        id="permissions-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="permissions-title"
+      >
+        <div class="permissions-head">
+          <div>
+            <div class="panel-kicker">Permissões</div>
+            <h2 id="permissions-title">Como deseja conceder permissões ao agente?</h2>
+          </div>
+          <button class="icon-button" id="permissions-close" type="button" title="Fechar" aria-label="Fechar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+
+        <div class="permissions-body">
+          <div class="permission-scope" id="permission-scope">
+            <button class="scope-option" type="button" data-scope="all">
+              <span class="scope-title">Tudo liberado</span>
+              <span class="scope-desc">Global · O agente age fora do projeto e sem confirmações repetitivas.</span>
+            </button>
+            <button class="scope-option" type="button" data-scope="project">
+              <span class="scope-title">Somente neste projeto</span>
+              <span class="scope-desc">Restringe arquivos e comandos ao diretório ativo.</span>
+            </button>
+          </div>
+
+          <div class="permission-workdir" id="permission-workdir">Diretório ativo</div>
+
+          <div class="permission-list">
+            <label class="permission-row">
+              <span class="permission-copy">
+                <strong>Arquivos</strong>
+                <small>Ler, escrever e aplicar patches no projeto.</small>
+              </span>
+              <input type="checkbox" data-permission="files" />
+            </label>
+            <label class="permission-row">
+              <span class="permission-copy">
+                <strong>Terminal</strong>
+                <small>Executar comandos, git e instalações.</small>
+              </span>
+              <input type="checkbox" data-permission="terminal" />
+            </label>
+            <label class="permission-row">
+              <span class="permission-copy">
+                <strong>Web e navegador</strong>
+                <small>Pesquisar, abrir páginas e automatizar o navegador.</small>
+              </span>
+              <input type="checkbox" data-permission="web" />
+            </label>
+            <label class="permission-row">
+              <span class="permission-copy">
+                <strong>Rede e APIs externas</strong>
+                <small>Chamadas HTTP para serviços e integrações.</small>
+              </span>
+              <input type="checkbox" data-permission="network" />
+            </label>
+            <label class="permission-row">
+              <span class="permission-copy">
+                <strong>Administrador (UAC)</strong>
+                <small>Permitir comandos elevados e ações protegidas do Windows.</small>
+              </span>
+              <input type="checkbox" data-permission="admin" />
+            </label>
+          </div>
+
+          <div class="admin-card" id="admin-card">
+            <div class="admin-copy">
+              <span class="admin-badge" id="admin-badge">Modo Padrão</span>
+              <p id="admin-detail">Sem elevação. Comandos administrativos pedirão UAC quando permitidos.</p>
+            </div>
+            <button class="button" id="admin-restart" type="button">Reiniciar como Administrador</button>
+          </div>
+        </div>
+
+        <div class="permissions-actions">
+          <button class="button" id="permissions-cancel" type="button">Cancelar</button>
+          <button class="button primary" id="permissions-save" type="button">Salvar permissões</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

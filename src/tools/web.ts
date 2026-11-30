@@ -117,7 +117,7 @@ async function httpGet(raw: string, ctx: ToolContext): Promise<HttpResult> {
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'user-agent': 'Vaktor-Agent/2.0',
+          'user-agent': 'Vaktor-Agent/3.3',
           accept: 'text/html,application/json,text/plain,*/*',
         },
       });

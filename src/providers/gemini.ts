@@ -10,6 +10,7 @@
 // =============================================================
 import type { ChatMessage, RouterResponse, ModelInfo } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { geminiParts } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -180,6 +181,7 @@ export async function loadGeminiCatalog(
 interface GeminiPart {
   text?: string;
   thought?: boolean;
+  inline_data?: { mime_type: string; data: string };
 }
 
 interface GeminiContent {
@@ -205,7 +207,7 @@ function toContents(messages: ChatMessage[]): GeminiContent[] {
     contents.push({
       // O Gemini usa 'model'; 'tool' vira 'user' (mesma normalização dos demais).
       role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
+      parts: geminiParts(message) as unknown as GeminiPart[],
     });
   }
   return contents;

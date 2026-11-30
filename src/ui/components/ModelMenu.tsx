@@ -13,8 +13,6 @@ import { NVIDIA_MODELS } from '../../providers/nvidia.js';
 import { OPENCODE_MODELS, opencodeFamily } from '../../providers/opencode.js';
 import { HARBOR_MODELS } from '../../providers/harbor.js';
 import { GEMINI_MODELS } from '../../providers/gemini.js';
-import { NOTION_MODELS } from '../../providers/notion.js';
-import { NOTION_WEB_MODELS, notionWebEnabled } from '../../providers/notionWeb.js';
 import { ITERACOMPUTE_MODELS } from '../../providers/iteracompute.js';
 import { QODER_MODELS } from '../../providers/qoder.js';
 import { APINEX_MODELS } from '../../providers/apinex.js';
@@ -25,7 +23,7 @@ import { DEEPAI_MODELS } from '../../providers/deepai.js';
 import { PROVIDER_CATALOGS, PROVIDER_LABELS, qualifyModelId } from '../../providers/registry.js';
 
 type View = 'models' | 'providers';
-type Filter = 'all' | 'puter' | 'agentrouter' | 'openrouter' | 'requesty' | 'kilo' | 'fta' | 'gemini' | 'notion' | 'notion_web' | 'iteracompute' | 'qoder' | 'qronos' | 'zro' | 'unorouter' | 'apinex' | 'deepai' | 'proxygatellm' | 'echo' | 'nvidia' | 'opencode' | 'harbor';
+type Filter = 'all' | 'puter' | 'agentrouter' | 'openrouter' | 'requesty' | 'kilo' | 'fta' | 'gemini' | 'iteracompute' | 'qoder' | 'qronos' | 'zro' | 'unorouter' | 'apinex' | 'deepai' | 'proxygatellm' | 'echo' | 'nvidia' | 'opencode' | 'harbor';
 type ProviderFilter = Exclude<Filter, 'all'>;
 const VISIBLE = 18;
 
@@ -66,8 +64,6 @@ const PROVIDERS: Array<{
   { id: 'kilo', name: 'Kilo Code', envKey: 'KILO_API_KEY', note: '17 modelos free' },
   { id: 'fta', name: 'FreeTheAI', envKey: 'FTAI_API_KEY', note: 'Modelos free' },
   { id: 'gemini', name: 'Google Gemini', envKey: 'GEMINI_API_KEY', note: 'Catálogo da sua chave' },
-  { id: 'notion', name: 'Notion AI', envKey: 'NOTION_API_KEY', note: 'Agentes da sua conta' },
-  { id: 'notion_web', name: 'Notion AI (Web)', envKey: 'NOTION_COOKIE', note: 'Auto (Firefox) ou token_v2' },
   { id: 'proxygatellm', name: 'Groq', envKey: 'GROQ_API_KEY', note: 'Alto desempenho' },
   { id: 'echo', name: PROVIDER_LABELS.echo, envKey: 'ECHO_API_KEY', note: 'Anthropic · OpenAI · Gemini' },
   { id: 'nvidia', name: 'NVIDIA', envKey: 'NVIDIA_API_KEY', note: 'NIM' },
@@ -117,16 +113,6 @@ function buildModelsList(filter: Filter): MenuEntry[] {
   }
   if (filter === 'all' || filter === 'gemini') {
     sections.push({ label: '✦ Google Gemini ✦', provider: 'gemini', models: GEMINI_MODELS });
-  }
-  if (filter === 'all' || filter === 'notion') {
-    sections.push({ label: '✦ Notion AI ✦', provider: 'notion', models: NOTION_MODELS });
-  }
-  if (filter === 'all' || filter === 'notion_web') {
-    sections.push({
-      label: '✦ Notion AI (Web) ✦',
-      provider: 'notion_web',
-      models: NOTION_WEB_MODELS,
-    });
   }
   if (filter === 'all' || filter === 'echo') {
     const families = ['Anthropic', 'OpenAI', 'Gemini'] as const;
@@ -199,11 +185,9 @@ function buildModelsList(filter: Filter): MenuEntry[] {
 function buildProvidersList(): MenuEntry[] {
   return PROVIDERS.map(p => {
     const hasKey =
-      p.id === 'notion_web'
-        ? notionWebEnabled()
-        : p.id === 'deepai'
-          ? Boolean(process.env['DEEPAI_CODE_API_KEY'] || process.env['DEEPAI_API_KEY'])
-          : Boolean(process.env[p.envKey]);
+      p.id === 'deepai'
+        ? Boolean(process.env['DEEPAI_CODE_API_KEY'] || process.env['DEEPAI_API_KEY'])
+        : Boolean(process.env[p.envKey]);
     const count = PROVIDER_CATALOGS[p.id as ProviderId].length;
     return {
       id: p.id,

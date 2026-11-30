@@ -29,8 +29,6 @@ import { sendToNvidia } from './nvidia.js';
 import { sendToOpenCode } from './opencode.js';
 import { sendToHarbor } from './harbor.js';
 import { sendToGemini } from './gemini.js';
-import { sendToNotion } from './notion.js';
-import { sendToNotionWeb } from './notionWeb.js';
 import { sendToIteraCompute } from './iteracompute.js';
 import { sendToQoder } from './qoder.js';
 import { sendToApinex } from './apinex.js';
@@ -161,12 +159,6 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
       );
       return adaptOpenRouterResponse(response, modelId);
     }
-
-    case 'notion':
-      return sendToNotion(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
-
-    case 'notion_web':
-      return sendToNotionWeb(normalized, modelId, maxTokens, thinking, temperature, opts);
 
     case 'gemini':
       if (apiKey.length > 0) {

@@ -1,8 +1,8 @@
 {
   "name": "vaktor",
-  "version": "2.0.28",
+  "version": "3.3.31",
   "description": "Vaktor — AI router com gestão inteligente de créditos e fallback automático de modelos",
-  "main": "dist/index.js",
+  "main": "electron/dist/main.mjs",
   "bin": {
     "vaktor": "./dist/index.js"
   },
@@ -11,13 +11,19 @@
     "node": ">=26.4.0"
   },
   "scripts": {
-    "build": "npm run build:node && npm run build:tui",
+    "build": "npm run build:node && npm run build:tui && npm run electron:build",
     "build:node": "tsc -p tsconfig.json",
     "build:tui": "babel src/tui --out-dir dist/tui --extensions .ts,.tsx --source-maps",
-    "prepare": "npm run build",
+    "prepare": "npm run build:node && npm run build:tui",
     "start": "node --experimental-ffi dist/index.js",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json",
+    "electron:build": "node scripts/build-electron.mjs",
+    "electron:dev": "node scripts/build-electron.mjs --dev && electron .",
+    "electron:smoke": "node scripts/smoke-electron.mjs",
+    "electron:rebuild": "electron-builder install-app-deps",
+    "electron:dist": "npm run icon && npm run electron:build && electron-builder --win",
+    "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.electron-renderer.json",
     "smoke:thinking": "tsx src/thinking/smoke.ts",
     "smoke:tools": "tsx src/tools/smoke.ts",
     "smoke:context": "tsx src/context/smoke.ts",
@@ -38,6 +44,64 @@
     "smoke": "npm run smoke:thinking && npm run smoke:tools && npm run smoke:context && npm run smoke:memory && npm run smoke:security && npm run smoke:jailbreak && npm run smoke:ui && npm run smoke:orchestrator && npm run smoke:mcp && npm run smoke:agent && npm run smoke:providers && npm run smoke:combo && npm run smoke:database && npm run smoke:vision && npm run smoke:upload && npm run smoke:formatter && npm run smoke:tui",
     "export:dataset": "tsx scripts/export-dataset.ts"
   },
+  "build": {
+    "appId": "com.vaktor.app",
+    "productName": "Vaktor",
+    "copyright": "Copyright © 2026 Vaktor",
+    "directories": {
+      "output": "release/electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/dist/**/*",
+      "package.json",
+      "JAILBREAK.md",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": ".env.example",
+        "to": "defaults/.env.example"
+      }
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "npmRebuild": false,
+    "compression": "normal",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "portable": {
+      "artifactName": "Vaktor-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Vaktor",
+      "artifactName": "Vaktor-Setup-${version}.${ext}"
+    }
+  },
   "keywords": [
     "ai",
     "router",
@@ -57,6 +121,7 @@
     "dotenv": "^16.4.5",
     "ink": "^4.4.1",
     "ink-text-input": "^5.0.1",
+    "playwright-core": "^1.65.1",
     "react": "^18.2.0",
     "solid-js": "^1.9.12",
     "sql.js": "^1.8.0",
@@ -73,6 +138,9 @@
     "@types/sql.js": "^1.4.4",
     "babel-plugin-module-resolver": "^5.0.3",
     "babel-preset-solid": "^1.9.12",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.15.6",
     "typescript": "^5.4.5"
   }

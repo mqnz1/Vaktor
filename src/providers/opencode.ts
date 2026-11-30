@@ -14,6 +14,7 @@
 // =============================================================
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -182,7 +183,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 interface CallParts {
   systemPrompt: string;
-  conversation: Array<{ role: 'user' | 'assistant'; content: string }>;
+  conversation: Array<{ role: 'user' | 'assistant'; content: string | Array<Record<string, unknown>> }>;
 }
 
 async function readError(res: Response, label: string): Promise<Error> {
@@ -391,7 +392,7 @@ export async function sendToOpenCode(
       .join('\n\n'),
     conversation: messages
       .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      .map(m => ({ role: m.role as 'user' | 'assistant', content: openAiContent(m) })),
   };
 
   switch (entry.mode) {

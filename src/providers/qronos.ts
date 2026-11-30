@@ -157,7 +157,7 @@ export async function sendToQronos(
   const modelInfo = getQronosModelById(modelId);
   if (!modelInfo) {
     throw new Error(
-      `Model ${modelId} não está no free tier da Qronos AI. Use /free ou /models.`,
+      `Model ${modelId} não está no free tier da Qronos AI. Use /models.`,
     );
   }
   if (apiKey.trim().length === 0) {

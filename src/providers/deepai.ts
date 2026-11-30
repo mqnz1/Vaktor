@@ -19,6 +19,7 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -439,7 +440,7 @@ async function sendToDeepAICode(
     .join('\n\n');
   const conversation = messages
     .filter(message => message.role === 'user' || message.role === 'assistant')
-    .map(message => ({ role: message.role as 'user' | 'assistant', content: message.content }));
+    .map(message => ({ role: message.role as 'user' | 'assistant', content: openAiContent(message) }));
   const requestedMax = Math.max(1, Math.min(maxTokens, entry.maxTokens));
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

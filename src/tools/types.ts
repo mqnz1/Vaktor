@@ -5,6 +5,7 @@ import type { AllowedCommand } from '../types/index.js';
 import type { PendingConfirm } from '../agent/types.js';
 import type { McpClient } from '../mcp/client.js';
 import type { McpProgressEvent } from '../mcp/types.js';
+import type { ToolPermissions } from './permissions.js';
 
 export interface ToolResult {
   ok: boolean;
@@ -15,6 +16,16 @@ export interface ToolResult {
     bytes?: number;
   };
 }
+
+export interface TerminalExecRequest {
+  command: string;
+  reason?: string;
+  workdir: string;
+  /** O usuário liberou elevação de administrador nas permissões. */
+  adminAllowed?: boolean;
+}
+
+export type TerminalExec = (request: TerminalExecRequest) => Promise<ToolResult>;
 
 export interface ToolContext {
   workdir: string;
@@ -39,6 +50,10 @@ export interface ToolContext {
   onMcpProgress?: (event: McpProgressEvent) => void;
   // Confirmação da UI. Obrigatória para ações irreversíveis.
   confirmAction?: (pending: PendingConfirm) => Promise<boolean>;
+  // Execução no PTY interativo do Electron, sempre aprovada pela UI.
+  terminalExec?: TerminalExec;
+  // Permissões escolhidas pelo usuário (Ctrl+O). Ausente = comportamento legado.
+  permissions?: ToolPermissions;
 }
 
 export interface ToolSpec {
@@ -47,5 +62,6 @@ export interface ToolSpec {
   // Nome do parâmetro -> descrição curta. Renderizado no system prompt.
   parameters: Record<string, string>;
   destructive: boolean;
+  serial?: boolean;
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult> | ToolResult;
 }

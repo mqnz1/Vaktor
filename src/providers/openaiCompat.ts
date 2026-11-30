@@ -7,6 +7,7 @@
 // =============================================================
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -157,7 +158,7 @@ export async function sendOpenAiCompatible(
     .filter(message => message.role === 'user' || message.role === 'assistant')
     .map(message => ({
       role: message.role as 'user' | 'assistant',
-      content: message.content,
+      content: openAiContent(message),
     }));
 
   const requestedMax = config.maxTokensCap

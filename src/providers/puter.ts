@@ -1,5 +1,6 @@
 import type { ChatMessage, RouterResponse, ModelInfo } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
 
@@ -353,7 +354,7 @@ function estimateTokens(text: string): number {
 }
 
 interface PuterAI {
-  chat: (messages: Array<{role: string; content: string}>, options: Record<string, unknown>) => Promise<unknown>;
+  chat: (messages: Array<{role: string; content: string | Array<Record<string, unknown>>}>, options: Record<string, unknown>) => Promise<unknown>;
   listModels: () => Promise<Record<string, unknown>[]>;
 }
 
@@ -383,7 +384,7 @@ export async function sendToPuter(
   }
 
   const opts = typeof thinking === 'object' ? thinking : undefined;
-  const formatted = messages.map(m => ({ role: m.role, content: m.content }));
+  const formatted = messages.map(m => ({ role: m.role, content: openAiContent(m) }));
 
   const options: Record<string, unknown> = {
     model: modelId,

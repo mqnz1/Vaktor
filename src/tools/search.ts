@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import type { ToolResult, ToolSpec } from './types.js';
 import { clamp, getBoolean, getNumber, getString } from './args.js';
-import { isBlockedRead, relativeToWorkdir, resolveInside, truncateOutput } from './fs.js';
+import { isBlockedRead, relativeToWorkdir, resolveToolPath, truncateOutput } from './fs.js';
 
 const IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.nuxt',
@@ -90,7 +90,7 @@ export const searchTool: ToolSpec = {
 
       const globMatcher = globToRegExp(glob);
       const globHasSlash = glob.includes('/');
-      const root = resolveInside(ctx.workdir, input);
+      const root = resolveToolPath(ctx, input);
       const rootStat = statSync(root);
 
       const hits: SearchHit[] = [];

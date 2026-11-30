@@ -17,8 +17,9 @@
 // retry limitado em 429/5xx/rede, nenhum retry em 401/402/403, cooldown
 // após falha final e redação de segredos em toda mensagem de erro.
 // =============================================================
-import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
+import type { ChatImage, ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { anthropicContent, geminiParts as geminiMessageParts, openAiContent, responsesContent } from '../vision/multimodal.js';
 import {
   EchoError,
   buildEchoHttpError,
@@ -331,7 +332,7 @@ async function postEcho(
 
 interface EchoCallParts {
   systemPrompt: string;
-  conversation: Array<{ role: 'user' | 'assistant'; content: string }>;
+  conversation: Array<{ role: 'user' | 'assistant'; content: string; images?: ChatImage[] }>;
 }
 
 // Anthropic nativo: /v1/messages (o Echo repassa para api.anthropic.com).
@@ -347,7 +348,10 @@ async function viaAnthropicMessages(
   const buildBody = (includeTemperature: boolean): Record<string, unknown> => ({
     model,
     max_tokens: maxTokens,
-    messages: parts.conversation,
+    messages: parts.conversation.map(message => ({
+      role: message.role,
+      content: anthropicContent(message),
+    })),
     ...(includeTemperature ? { temperature } : {}),
     ...(parts.systemPrompt ? { system: parts.systemPrompt } : {}),
   });
@@ -406,7 +410,7 @@ async function viaGemini(
   const body: Record<string, unknown> = {
     contents: parts.conversation.map(message => ({
       role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
+      parts: geminiMessageParts(message),
     })),
     generationConfig: {
       maxOutputTokens: maxTokens,
@@ -458,7 +462,10 @@ async function viaChatCompletions(
     model,
     messages: [
       ...(parts.systemPrompt ? [{ role: 'system', content: parts.systemPrompt }] : []),
-      ...parts.conversation,
+      ...parts.conversation.map(message => ({
+        role: message.role,
+        content: openAiContent(message),
+      })),
     ],
     ...(isReasoning
       ? { max_completion_tokens: maxTokens }
@@ -504,7 +511,10 @@ async function viaResponses(
   const body: Record<string, unknown> = {
     model,
     ...(parts.systemPrompt ? { instructions: parts.systemPrompt } : {}),
-    input: parts.conversation,
+    input: parts.conversation.map(message => ({
+      role: message.role,
+      content: responsesContent(message),
+    })),
     max_output_tokens: maxTokens,
     ...(!isReasoning ? { temperature } : {}),
     ...(opts?.strategy === 'native' && isReasoning
@@ -566,7 +576,11 @@ export async function sendToEcho(
       .join('\n\n'),
     conversation: messages
       .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+      .map(m => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+        ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
+      })),
   };
 
   const signal = callOpts?.signal;

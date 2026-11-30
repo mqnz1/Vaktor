@@ -50,10 +50,6 @@ function providerCarriesParams(id: string, provider: ProviderId): boolean {
       // API nativa do Gemini: thinkingConfig.thinkingBudget é repassado
       // em src/providers/gemini.ts (estratégia 'native').
       return true;
-    case 'notion':
-      return false;
-    case 'notion_web':
-      return false;
     case 'iteracompute':
       // O modelo free exige thinking desligado; scratchpad cobre o resto.
       return false;
@@ -141,8 +137,6 @@ export function listThinkingVariants(modelId: string, provider: ProviderId): Thi
     case 'nvidia':
     case 'opencode':
     case 'harbor':
-    case 'notion':
-    case 'notion_web':
     case 'iteracompute':
     case 'qoder':
     case 'qronos':

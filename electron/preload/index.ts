@@ -1,0 +1,75 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { IPC } from '../shared/contract.js';
+import type {
+  ApiKeyEntry,
+  AppInfo,
+  AppUpdate,
+  ApprovalRequest,
+  ChatAgentEvent,
+  ChatDone,
+  ChatErrorEvent,
+  ChatNoticeEvent,
+  ChatRevertResult,
+  ChatTokenEvent,
+  CmdResult,
+  CommandResult,
+  HistoryConversation,
+  ImageAttachment,
+  ModelOption,
+  PermissionState,
+  UiMessage,
+  VaktorApi,
+} from '../shared/contract.js';
+
+function on<T>(channel: string, callback: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T): void => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+const api: VaktorApi = {
+  info: () => ipcRenderer.invoke(IPC.info) as Promise<AppInfo>,
+  reloadEngine: () => ipcRenderer.invoke(IPC.reloadEngine) as Promise<AppInfo>,
+  chooseWorkdir: () => ipcRenderer.invoke(IPC.chooseWorkdir) as Promise<AppInfo | null>,
+  windowMinimize: () => ipcRenderer.send(IPC.windowMinimize),
+  windowMaximize: () => ipcRenderer.send(IPC.windowMaximize),
+  windowClose: () => ipcRenderer.send(IPC.windowClose),
+  send: (text, messageId, images?: ImageAttachment[]) =>
+    ipcRenderer.invoke(IPC.chatSend, text, messageId, images) as Promise<{ runId: string }>,
+  cancel: () => ipcRenderer.invoke(IPC.chatCancel) as Promise<void>,
+  newChat: () => ipcRenderer.invoke(IPC.chatNew) as Promise<void>,
+  hydrate: () => ipcRenderer.invoke(IPC.chatHydrate) as Promise<UiMessage[]>,
+  revertMessage: messageId =>
+    ipcRenderer.invoke(IPC.chatRevert, messageId) as Promise<ChatRevertResult>,
+  runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
+  listModels: () => ipcRenderer.invoke(IPC.modelsList) as Promise<ModelOption[]>,
+  selectModel: id => ipcRenderer.invoke(IPC.modelsSelect, id) as Promise<AppInfo>,
+  respondApproval: (id, approved) => ipcRenderer.send(IPC.approvalRespond, id, approved),
+  listHistory: () => ipcRenderer.invoke(IPC.historyList) as Promise<HistoryConversation[]>,
+  openHistory: id => ipcRenderer.invoke(IPC.historyOpen, id) as Promise<UiMessage[]>,
+  deleteHistory: id => ipcRenderer.invoke(IPC.historyDelete, id) as Promise<HistoryConversation[]>,
+  listApiKeys: () => ipcRenderer.invoke(IPC.apiKeysList) as Promise<ApiKeyEntry[]>,
+  saveApiKeys: entries => ipcRenderer.invoke(IPC.apiKeysSave, entries) as Promise<AppInfo>,
+  openDiscord: () => ipcRenderer.invoke(IPC.openDiscord) as Promise<{ ok: boolean; error?: string }>,
+  getPermissions: () => ipcRenderer.invoke(IPC.permissionsGet) as Promise<PermissionState>,
+  savePermissions: settings =>
+    ipcRenderer.invoke(IPC.permissionsSave, settings) as Promise<PermissionState>,
+  restartAsAdmin: () =>
+    ipcRenderer.invoke(IPC.permissionsRestartAdmin) as Promise<{ ok: boolean; error?: string }>,
+  runElevated: command =>
+    ipcRenderer.invoke(IPC.permissionsRunElevated, command) as Promise<CmdResult>,
+  checkUpdate: () => ipcRenderer.invoke(IPC.updateCheck) as Promise<AppUpdate | null>,
+  dismissUpdate: version => ipcRenderer.invoke(IPC.updateDismiss, version) as Promise<void>,
+  installUpdate: () =>
+    ipcRenderer.invoke(IPC.updateInstall) as Promise<{ ok: boolean; error?: string }>,
+  onPermissionsToggle: callback => on<void>(IPC.eventPermissionsToggle, callback),
+  onToken: callback => on<ChatTokenEvent>(IPC.eventToken, callback),
+  onAgent: callback => on<ChatAgentEvent>(IPC.eventAgent, callback),
+  onDone: callback => on<ChatDone>(IPC.eventDone, callback),
+  onError: callback => on<ChatErrorEvent>(IPC.eventError, callback),
+  onInfo: callback => on<AppInfo>(IPC.eventInfo, callback),
+  onApproval: callback => on<ApprovalRequest>(IPC.eventApproval, callback),
+  onNotice: callback => on<ChatNoticeEvent>(IPC.eventNotice, callback),
+};
+
+contextBridge.exposeInMainWorld('vaktor', api);

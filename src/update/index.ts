@@ -46,10 +46,10 @@ export function updateBranch(): string {
   return env('VAKTOR_UPDATE_BRANCH') ?? DEFAULT_BRANCH;
 }
 
-export function updateCheckEnabled(): boolean {
+export function updateCheckEnabled(force = false): boolean {
   const flag = (env('VAKTOR_UPDATE_CHECK') ?? 'on').toLowerCase();
   if (flag === 'off' || flag === 'false' || flag === '0' || flag === 'no') return false;
-  return Boolean(process.stdout.isTTY);
+  return force || Boolean(process.stdout.isTTY);
 }
 
 export function updateCheckIntervalMs(): number {

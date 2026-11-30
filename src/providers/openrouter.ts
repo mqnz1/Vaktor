@@ -1,6 +1,7 @@
 // Using built-in fetch from Node.js 18+
 import type { ChatMessage } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -276,7 +277,7 @@ export async function sendToOpenRouter(
   // Histórico completo (não achado): cada turno preserva role e conteúdo.
   const conversation = messages
     .filter(m => m.role !== 'system')
-    .map(m => ({ role: m.role, content: m.content }));
+    .map(m => ({ role: m.role, content: openAiContent(m) }));
 
   const requestedMax = Math.min(maxTokens, 4000);
   const wantsStream =

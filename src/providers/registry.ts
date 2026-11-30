@@ -22,8 +22,6 @@ import { NVIDIA_MODELS } from './nvidia.js';
 import { OPENCODE_MODELS } from './opencode.js';
 import { HARBOR_MODELS } from './harbor.js';
 import { GEMINI_MODELS } from './gemini.js';
-import { NOTION_MODELS } from './notion.js';
-import { NOTION_WEB_MODELS } from './notionWeb.js';
 import { ITERACOMPUTE_MODELS } from './iteracompute.js';
 import { QODER_MODELS } from './qoder.js';
 import { APINEX_MODELS } from './apinex.js';
@@ -60,8 +58,6 @@ export const PROVIDER_CATALOGS: Record<string, readonly CatalogModel[]> = {
   opencode: OPENCODE_MODELS,
   harbor: HARBOR_MODELS,
   gemini: GEMINI_MODELS,
-  notion: NOTION_MODELS,
-  notion_web: NOTION_WEB_MODELS,
   iteracompute: ITERACOMPUTE_MODELS,
   qoder: QODER_MODELS,
   apinex: APINEX_MODELS,
@@ -82,8 +78,6 @@ export const PROVIDER_ORDER: ProviderId[] = [
   'openrouter',
   'numes',
   'gemini',
-  'notion',
-  'notion_web',
   'echo',
   'nvidia',
   'opencode',
@@ -119,8 +113,6 @@ export const PROVIDER_ENV_KEYS: Record<string, string> = {
   opencode: 'OPENCODE',
   harbor: 'HARBOR',
   gemini: 'GEMINI',
-  notion: 'NOTION',
-  notion_web: 'NOTION_WEB',
   iteracompute: 'ITERACOMPUTE',
   qoder: 'QODER',
   qronos: 'QRONOS',
@@ -147,8 +139,6 @@ const BUILTIN_PROVIDER_LABELS = {
   opencode: 'OpenCode',
   harbor: 'Token Harbor',
   gemini: 'Google Gemini',
-  notion: 'Notion AI',
-  notion_web: 'Notion AI (Web)',
   iteracompute: 'Itera Compute',
   qoder: 'Qoder',
   qronos: 'Qronos AI',

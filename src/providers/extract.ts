@@ -89,7 +89,7 @@ export class EchoError extends Error {
 
 // ── Redação de segredos ───────────────────────────────────────────────────────
 
-const TOKEN_PATTERN = /\b(?:echo_|sk-|sk_|thk_|nvapi-|gsk_|oc_sk_|aak_|ntn_)[A-Za-z0-9_-]{6,}/g;
+const TOKEN_PATTERN = /\b(?:echo_|sk-|sk_|thk_|nvapi-|gsk_|oc_sk_|aak_)[A-Za-z0-9_-]{6,}/g;
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const HEADER_PATTERN = /\b(x-api-key|api-key|x-goog-api-key)("?\s*[:=]\s*"?)([A-Za-z0-9._~+/=-]{8,})/gi;
 // Chaves de API do Google/Gemini começam com AIza (formato oficial: 39 chars)

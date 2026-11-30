@@ -25,6 +25,11 @@ const TOOL_VERBS: Record<string, string> = {
   git_commit: 'Commit',
   create_pr: 'CreatePR',
   mcp_call: 'MCP',
+  browser_navigate: 'Navigate',
+  browser_act: 'Interact',
+  browser_extract: 'Extract',
+  browser_inspect: 'Inspect',
+  browser_close: 'CloseBrowser',
 };
 
 export function toolVerb(name: string): string {
@@ -56,6 +61,20 @@ export function toolTarget(name: string, args: Record<string, unknown>): string 
       return argString(args, 'message');
     case 'create_pr':
       return argString(args, 'title');
+    case 'browser_navigate':
+      return argString(args, 'url');
+    case 'browser_act': {
+      const action = argString(args, 'action');
+      const selector = argString(args, 'selector');
+      return [action, selector].filter(Boolean).join(' ');
+    }
+    case 'browser_extract': {
+      const mode = argString(args, 'mode') || 'text';
+      const selector = argString(args, 'selector');
+      return selector ? `${mode} ${selector}` : mode;
+    }
+    case 'browser_inspect':
+      return argString(args, 'type') || 'network';
     case 'mcp_call': {
       const server = argString(args, 'server');
       const tool = argString(args, 'tool');

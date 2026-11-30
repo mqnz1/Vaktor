@@ -271,11 +271,7 @@ try {
   await setup.renderOnce();
   check('render inicial sem crash', setup.captureCharFrame().includes('▀██▀')); // Logo V
   check('banner inicial removido', !setup.captureCharFrame().includes('digite sua mensagem'));
-  check(
-    'rodapé mostra Ctrl+U commands',
-    setup.captureCharFrame().includes('Ctrl+U commands') &&
-      !setup.captureCharFrame().includes('/free grátis'),
-  );
+  check('rodapé mostra Ctrl+U commands', setup.captureCharFrame().includes('Ctrl+U commands'));
   check(
     'rodapé mostra créditos, % e modelo',
     setup.captureCharFrame().includes('$0.0000 (0.0%) fake-1'),
@@ -283,7 +279,7 @@ try {
   const frame0 = setup.captureCharFrame();
   check('logo V visível', frame0.includes('██      ██') && frame0.includes('▀██▀'));
   check('wordmark aktor visível', frame0.includes('aktor'));
-  check('versão pequena no header', frame0.includes('v2.0.28'));
+  check('versão pequena no header', frame0.includes('v3.3.31'));
   check('sombra quadrada removida do V', !frame0.includes('▄▄▄▄'));
   const puterModels = listAllModels().filter(model => model.provider === 'puter');
   check('catálogo Puter completo no menu', puterModels.length === PUTER_MODELS.length);
@@ -403,25 +399,6 @@ try {
   setup.mockInput.pressEscape();
   await settle(setup);
   check('Esc fecha o menu', !setup.captureCharFrame().includes('Enter seleciona'));
-
-  // /free: provedor -> modelos, voltar e seleção
-  await setup.mockInput.typeText('/free');
-  await settle(setup);
-  setup.mockInput.pressEnter();
-  await expectFrame(setup, '/free abre os provedores grátis', 'Provedores grátis');
-  check('lista mostra provedor', setup.captureCharFrame().includes('OpenCode'));
-  check('lista não despeja modelos', !setup.captureCharFrame().includes('gpt-'));
-  setup.mockInput.pressEnter();
-  await expectFrame(setup, 'Enter abre os modelos grátis do provedor', 'Modelos grátis ·');
-  setup.mockInput.pressEscape();
-  await settle(setup);
-  check('/free volta para a lista de provedores', setup.captureCharFrame().includes('Provedores grátis'));
-  setup.mockInput.pressEnter();
-  await expectFrame(setup, 'modelos reabrem após voltar', 'Modelos grátis ·');
-  setup.mockInput.pressEnter();
-  await settle(setup);
-  check('/free seleciona modelo qualificado', controller.state.activeModel.includes('::'));
-  check('/free fecha após selecionar', !setup.captureCharFrame().includes('Provedores grátis'));
 
   // /provider: cadastro com validação local, chave mascarada e catálogo atualizado
   await setup.mockInput.typeText('/provider');
@@ -642,7 +619,7 @@ try {
   await settle(setup);
   check('segundo Ctrl+C sai', exited() === 1);
 
-  console.log('TUI smoke OK: chat, Markdown, /free, /provider, autocomplete e atalhos');
+  console.log('TUI smoke OK: chat, Markdown, /provider, autocomplete e atalhos');
 } finally {
   await setup.dispose();
   await new Promise<void>(resolve => providerServer.close(() => resolve()));

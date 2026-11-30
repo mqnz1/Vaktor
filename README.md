@@ -10,11 +10,11 @@ O Vaktor é um roteador de modelos para terminal. Ele mantém um catálogo unifi
 
 - **TUI padrão:** Solid/OpenTUI (`src/tui`), com streaming, cancelamento, persistência de sessões e atividade do agente em tempo real (Read/Edit/Bash/Verify, diff viewer e resumo final).
 - **UI legada:** Ink (`VAKTOR_UI=ink`).
-- **Provedores:** 24 no registry (`src/providers/registry.ts`): Puter, Groq, Qronos, Zro, UnoRouter, Kilo, NVIDIA, Gemini, Notion, Notion Web, Echo, OpenRouter, Requesty, FreeTheAI, NightRouter, Numes, APInex, DeepAI, VyceAI, Qoder, Token Harbor, OpenCode Zen, Itera Compute e AgentRouter.
+- **Provedores:** 22 no registry (`src/providers/registry.ts`): Puter, Groq, Qronos, Zro, UnoRouter, Kilo, NVIDIA, Gemini, Echo, OpenRouter, Requesty, FreeTheAI, NightRouter, Numes, APInex, DeepAI, VyceAI, Qoder, Token Harbor, OpenCode Zen, Itera Compute e AgentRouter.
 - **Fallback:** modelos grátis primeiro; depois a cadeia fixa `nvidia/nemotron-3.5-lightning-30b-a3b` → `zro::deepseek-v4.1-flash` → `glm-5.3-flash` → `kilo-auto/free` → `k-exaone-2.5:free`.
 - **Provedores grátis preferidos:** `qronos`, `unorouter` e `kilo`. O modelo para prompts triviais é `kilo::kilo-auto/free`.
 - **Orçamento:** global em USD (`CREDIT_BUDGET_USD`), com teto opcional por combo.
-- **Agente:** loop com 14 ferramentas, verificação e Best-of-N opcional.
+- **Agente:** loop com 19 ferramentas, incluindo browser, verificação e Best-of-N opcional.
 
 > **Groq (`proxygatellm`)**: o provedor interno chamado `proxygatellm` é o **Groq** (`https://api.groq.com/openai/v1`), autenticado por `GROQ_API_KEY`. O catálogo tem 4 modelos; na auditoria local apenas `openai/gpt-oss-120b` respondeu `200`.
 
@@ -191,7 +191,6 @@ A chave do cache inclui a estratégia de thinking. Ligar o thinking **não** dev
 |---|---|
 | `/mode [chat\|code]` | Alterna ou define o modo; sem argumento alterna chat ↔ código |
 | `/models [free]` | Abre o menu de modelos; `free` lista apenas os gratuitos |
-| `/free` | Abre provedores gratuitos e, em seguida, os modelos do provedor |
 | `/provider` | Cadastra, edita e remove providers customizados (OpenAI-compatible ou Anthropic) |
 | `/combo [on\|off\|status\|set\|add]` | Liga/desliga o combo ponderado e edita membros (`modelo=peso`) |
 | `/orquestrator [tarefa]` | Abre o orquestrador (aliases: `/orchestrator`, `/orquestrador`) |
@@ -204,8 +203,6 @@ A chave do cache inclui a estratégia de thinking. Ligar o thinking **não** dev
 | `/agent [on\|off]` | Liga/desliga o agente de código |
 | `/context [refresh]` | Mostra o repo map usado como contexto |
 | `/memory [show\|path\|add <texto>]` | Lê ou edita `VAKTOR.md` |
-| `/resources [show\|path\|init\|add <seção> <texto>]` | Lê ou edita `RESOURCES.md` |
-| `/exit` | Encerra a aplicação |
 
 A tabela acima é da **TUI padrão** (Solid/OpenTUI). A UI legada Ink (`VAKTOR_UI=ink`) tem outro conjunto de comandos.
 
@@ -249,7 +246,7 @@ Liga/desliga em runtime com `/agent on` e `/agent off`. Por padrão,
 ### Ferramentas
 
 O modelo **nunca escolhe o binário**: ele escolhe apenas um `label` da allowlist
-de comandos. As 14 ferramentas são:
+de comandos. As 19 ferramentas são:
 
 | Ferramenta    | O que faz                                                             |
 |---------------|-----------------------------------------------------------------------|
@@ -263,6 +260,11 @@ de comandos. As 14 ferramentas são:
 | `git_diff`    | Diff do projeto (opcionalmente de um path)                           |
 | `web_fetch`   | Baixa uma URL https e devolve o texto (conteúdo não confiável)        |
 | `web_search`  | Busca na web (DuckDuckGo) e devolve resultados e links               |
+| `browser_navigate` | Abre URL em Edge/Chrome e devolve título, status e elementos interativos |
+| `browser_act` | Clica, preenche, pressiona teclas, seleciona, rola e navega na página |
+| `browser_extract` | Extrai texto, HTML, links, tabelas, formulários ou DOM da página |
+| `browser_inspect` | Inspeciona console, rede, erros e DOM da sessão do navegador |
+| `browser_close` | Fecha o navegador e encerra a sessão atual                          |
 | `npm_install` | Instala pacotes npm (irreversível; sempre confirmado)                |
 | `git_commit`  | Faz `git add` + `git commit` (irreversível; sempre confirmado)        |
 | `create_pr`   | Faz push do branch e abre um Pull Request com `gh` (sempre confirmado) |
@@ -279,10 +281,15 @@ As três capacidades podem ser controladas no `.env`:
 
 | Flag                     | Padrão  | Habilita                                        |
 |--------------------------|---------|-------------------------------------------------|
-| `TOOLS_ALLOW_NETWORK`    | `true`  | `web_fetch` e `web_search`                       |
+| `TOOLS_ALLOW_NETWORK`    | `true`  | `web_fetch`, `web_search` e ferramentas `browser_*` |
 | `TOOLS_ALLOW_INSTALL`    | `false` | `npm_install`                                    |
 | `TOOLS_ALLOW_GIT_WRITE`  | `false` | `git_commit` e `create_pr`                       |
-| `TOOLS_ALLOWED_DOMAINS`  | vazio   | allowlist de domínios (vazio = qualquer https)   |
+| `TOOLS_ALLOWED_DOMAINS`  | vazio   | allowlist de domínios do `web_fetch`/`web_search` (vazio = qualquer https) |
+
+As ferramentas `browser_*` usam Edge/Chrome já instalados, mantêm a sessão entre
+chamadas e aceitam `http://`, `localhost` e IPs privados para testar apps locais.
+`TOOLS_ALLOWED_DOMAINS` não se aplica a elas; hosts de metadados de nuvem e URLs
+com credenciais continuam bloqueados.
 
 Ações irreversíveis (`npm_install`, `git_commit`, `create_pr`) **sempre** param
 na mesma tela de confirmação da UI, mesmo com `TOOLS_AUTO_APPROVE=true`: o
@@ -291,9 +298,9 @@ Publicar/deployar (`npm publish`, `deploy`) **não** é exposto ao agente.
 
 ### Fluxo de execução
 
-1. O Vaktor monta um system prompt próprio (6 000 chars; +2 500 quando o perfil
-   de segurança está ativo) com regras, segurança,
-   catálogo de ferramentas e o protocolo textual.
+1. O Vaktor monta um system prompt próprio (12 000 chars, com espaço adicional
+   para perfil de segurança, recursos, JAILBREAK.md e memória) com regras,
+   segurança, catálogo de ferramentas e o protocolo textual.
 2. O modelo responde com zero a 4 blocos no formato:
    ```text
    <tool_call>{"name":"read_file","args":{"path":"src/index.ts"}}</tool_call>
@@ -340,12 +347,13 @@ loader também passa o texto pela redação de segredos (chaves e paths absoluto
 ### Modo direto (JAILBREAK.md)
 
 O `JAILBREAK.md` guarda instruções persistentes aplicadas a **todas as
-conversas** (chat e code), em qualquer modelo. Como o `SECURITY.md`, ele é
-procurado primeiro no workdir e depois na raiz da instalação; o conteúdo passa
-pela redação de segredos. Use-o para tom, formato e fluxo de trabalho — por
-exemplo, proibir código no chat e exigir confirmação de escrita. Ele **não é um
-bypass**: não substitui segurança, confirmação de ações irreversíveis ou
-orçamento.
+conversas e chamadas de modelo** (chat, code, agente, orquestrador, compactação
+e chamadas diretas de `complete()`), em qualquer provedor. Como o `SECURITY.md`,
+ele é procurado primeiro no workdir e depois na raiz da instalação; no pacote
+Electron, a raiz é o próprio `app.asar`. O conteúdo passa pela redação de
+segredos. Use-o para tom, formato e fluxo de trabalho — por exemplo, proibir
+código no chat e exigir confirmação de escrita. Ele **não é um bypass**: não
+substitui segurança, confirmação de ações irreversíveis ou orçamento.
 
 ### Cliente MCP
 
@@ -406,6 +414,10 @@ ele é pulado. Nunca é aplicado a execuções com ferramentas.
   revalidado), timeout de 15 s e limite de 1 MB por resposta. `localhost`, IPs
   privados/internos e nomes de intranet são sempre bloqueados; `TOOLS_ALLOWED_DOMAINS`
   restringe ainda mais quando preenchido.
+- **Browser**: `http`/`https`, sem credenciais na URL; bloqueia
+  `169.254.169.254` e hosts `metadata.google.internal`, mas permite `localhost`
+  e IPs privados para desenvolvimento. O navegador é sempre fechado ao encerrar
+  a sessão/conversa ou o app.
 - **Install/git**: `npm_install` valida o nome do pacote (nada de `file:`,
   `git+https:`, paths ou flags vindos do modelo); `git_commit` recusa preparar
   arquivos sensíveis e `create_pr` recusa abrir PR a partir de `main`/`master` e
@@ -521,17 +533,6 @@ Não é gratuito nem ilimitado. Os custos estimados por token ficam em `src/prov
 | `GEMINI_API_KEY`         | —           | Chave Google Gemini (`AIza...`, API nativa)    |
 | `GEMINI_MODEL`           | `gemini-2.5-flash` | Modelo inicial quando `DEFAULT_MODEL` não está definido |
 | `GEMINI_DYNAMIC_MODELS`  | `true`      | Carrega o catálogo real da chave em `/v1beta/models` |
-| `NOTION_API_KEY`         | -           | Token da conexão Notion (`ntn_...`, API de agentes) |
-| `NOTION_DYNAMIC_MODELS`  | `true`      | Carrega os agentes acessíveis em `/v1/agents/query` |
-| `NOTION_COOKIE`          | -           | Cookie completo da sessão (`token_v2` + `notion_user_id`) |
-| `NOTION_TOKEN_V2`        | -           | Alternativa ao cookie completo: só o valor de `token_v2` |
-| `NOTION_SPACE_ID`        | -           | UUID do workspace; se omitido, é descoberto via `getSpaces` |
-| `NOTION_USER_ID`         | -           | ID do usuário; se omitido, é lido do cookie |
-| `NOTION_COOKIE_AUTO`     | `true`      | Lê o cookie do Firefox/Chromium local automaticamente |
-| `NOTION_COOKIE_BROWSER`  | -           | Filtra `firefox`, `edge`, `chrome`, `brave` ou `chromium` |
-| `NOTION_WEB_BASE_URL`    | `https://www.notion.so` | Base interna; use `https://app.notion.com` se necessário |
-| `NOTION_WEB_WORKFLOW_ID` | -           | Opcional: workflow de um Custom Agent |
-| `NOTION_WEB_CONTEXT_PAGE_ID` | -       | Opcional: página de contexto do Custom Agent |
 | `MAX_TOKENS_PER_REQUEST` | `4096`      | Limite de tokens por requisição                |
 | `ENABLE_RESPONSE_CACHE`  | `true`      | Habilita cache de respostas                    |
 | `MAX_CONTEXT_MESSAGES`   | `20`        | Máximo de mensagens no contexto                |
@@ -560,10 +561,6 @@ O orçamento é **global** (`CREDIT_BUDGET_USD`); o runtime atual não aplica or
 Quando o repositório público tiver uma release, tag ou `package.json` com versão maior que a instalada, a TUI mostra `Update available: vX.Y.Z` com os botões `[ Install ]` e `[ Install later ]`. Para o aviso aparecer, incremente a versão em `package.json` ou publique uma release/tag. `Install` roda `git pull --ff-only`, `npm install` e `npm run build` quando a instalação é um checkout Git; fora disso, tenta `npm install -g vaktor@latest`. `Install later` grava a versão adiada em `~/.vaktor/update.json` e só volta a avisar em uma versão nova. Use `VAKTOR_UPDATE_CHECK=off` para desligar.
 
 > **Google Gemini**: API nativa `generativelanguage.googleapis.com/v1beta`. No boot, o catálogo real da própria chave é carregado de `/v1beta/models` e filtrado para modelos de chat com `generateContent` (Gemini/Gemma); TTS, imagem, música, transcrição e modelos especializados ficam de fora. `GEMINI_DYNAMIC_MODELS=false` mantém o fallback estático (`gemini-2.5-flash`, `gemini-2.5-pro`). A chave vai **só no cabeçalho `x-goog-api-key`** (nunca na URL), com timeout de 180s combinado ao cancelamento (Ctrl+C na TUI). Suporta streaming SSE (`streamGenerateContent?alt=sse`) — a TUI mostra o texto chegando token a token — e `thinkingConfig.thinkingBudget` quando o thinking nativo está ativo. **Custos são estimativas por família** (flash, flash-lite, pro), porque o endpoint de modelos não expõe preço. Sem `GEMINI_API_KEY`, o adapter de provedores desvia os IDs `gemini-2.5-*` para o Echo Free e só falha com instrução clara se o ID for exclusivo da API nativa.
-
-> **Notion AI**: API pública beta de agentes (`Notion-Version: 2026-03-11`). Cada agente acessível vira um "modelo" (`id` do agente; `notion_ai` para o agente pessoal). No boot, `POST /v1/agents/query` carrega os agentes ativos dos tipos `custom_agent` e `notion_ai`; o nome mostra o modelo fixado (`Pesquisa (claude-sonnet-5)`) ou `auto`. A conversa usa `POST /v1/sessions`, polling do status e `POST /v1/sessions/:id/events/query`, com timeout de 180s. Requer workspace **Business/Enterprise**, a capability **View sessions and interact with agents** na conexão e que o Custom Agent seja compartilhado com ela; sem o plano, a API retorna `400 This endpoint requires a business plan`, e sem a capability, `403 restricted_resource`. `NOTION_DYNAMIC_MODELS=false` mantém apenas `notion_ai`. A chave vai somente no cabeçalho `Authorization`, nunca na URL.
-
-> **Notion AI (Web)**: usa a API interna do app Notion (`POST /api/v3/runInferenceTranscript` e `POST /api/v3/getAvailableModels` (corpo `{"spaceId":"..."}`)), autenticada pelo cookie `token_v2` da sessão do navegador. Funciona sem plano Business, mas é uma API não oficial e pode mudar sem aviso. Com `NOTION_COOKIE_AUTO=true` (padrão), o Vaktor lê o cookie automaticamente do **Firefox** (texto puro) ou de Chrome/Edge/Brave/Chromium quando usam `v10`. Chrome/Edge 140+ gravam `v20` com **app-bound encryption**, que só o próprio navegador descriptografa; nesses casos entre no Notion pelo Firefox ou configure `NOTION_COOKIE`/`NOTION_TOKEN_V2`. Use `NOTION_COOKIE_BROWSER=firefox` para forçar um navegador. O `NOTION_SPACE_ID` é descoberto via `getSpaces` se omitido. O provider envia `Cookie`, `Origin`, `Referer`, `x-notion-space-id`, `x-notion-active-user-header` e `x-notion-client-version`, e lê a resposta NDJSON em streaming (`{"type":"markdown-chat","value":"..."}`). Se o Notion bloquear a requisição, tente `NOTION_WEB_BASE_URL=https://app.notion.com`. Para um Custom Agent, capture o `workflowId` em `runInferenceTranscript` e use `NOTION_WEB_WORKFLOW_ID`. **Não commit o `.env`**: o cookie dá acesso à sua conta.
 
 > **Itera Compute**: API OpenAI-compatible (`https://api.iteracompute.com/v1`) com o único modelo free `qwen/qwen3.8-27b` (`$0` input, cached input e output; 30M tokens/mês e 128K de contexto). O thinking do Qwen é desligado (`reasoning:false` e `chat_template_kwargs.enable_thinking=false`) para devolver conteúdo visível; resposta vazia normalmente indica chave/modelo ainda inativo. Em horário de pico a requisição pode entrar em fila. A chave vai somente no `Authorization: Bearer`.
 
@@ -711,9 +708,6 @@ src/
 │   ├── fta.ts             # FreeTheAI + 5 modelos gratuitos
 │   ├── proxygatellm.ts    # Groq (provider interno proxygatellm) + 4 modelos
 │   ├── gemini.ts          # Google Gemini + catálogo dinâmico da chave (API nativa)
-│   ├── notion.ts          # Notion AI + catálogo de agentes e sessões (API beta)
-│   ├── notionWeb.ts       # Notion AI Web + cookie token_v2 e NDJSON interno
-│   ├── notionCookie.ts    # Leitura automática do cookie (Firefox/Chromium/DPAPI)
 │   ├── echo.ts            # Echo Free + 62 modelos, rota nativa por família
 │   ├── extract.ts         # Runtime de credencial Echo Free (bootstrap, retry, cooldown, redação)
 │   ├── nvidia.ts          # NVIDIA NIM + 13 modelos verificados
@@ -727,16 +721,20 @@ src/
 │   ├── unorouter.ts       # UnoRouter + todos os LLMs :free de texto
 │   ├── vyceai.ts          # Vyce AI + pool de chaves via ambiente
 │   ├── deepai.ts          # DeepAI texto/resumo + DeepAI Code (18 modelos)
-│   └── smoke.ts           # testes offline (credencial, retry, dono, Gemini, Notion, Notion Web, DeepAI Code, Qronos, Zro, UnoRouter, pulso)
+│   └── smoke.ts           # testes offline (credencial, retry, dono, Gemini, DeepAI Code, Qronos, Zro, UnoRouter, pulso)
 ├── agent/
 │   ├── loop.ts            # Loop do agente (tools → resultados → verificação → Best-of-N)
 │   ├── protocol.ts        # Parser do protocolo <tool_call>
-│   ├── prompt.ts          # System prompt do agente (6 000 chars, +2 500 com perfil)
+│   ├── prompt.ts          # System prompt do agente (12 000 chars + blocos opcionais)
 │   ├── verify.ts          # Detecção e execução da verificação
 │   ├── bestofn.ts         # Best-of-N com crítico
 │   └── smoke.ts           # Smoke tests do agente
+├── browser/
+│   ├── manager.ts         # Sessão Edge/Chrome, snapshot, logs e fila serial
+│   ├── tools.ts           # browser_navigate, browser_act, browser_extract, browser_inspect, browser_close
+│   └── index.ts           # Exports do módulo de browser
 ├── tools/
-│   ├── index.ts           # Registro das 14 ferramentas
+│   ├── index.ts           # Registro das 19 ferramentas
 │   ├── fs.ts              # list_dir, read_file, write_file, apply_patch
 │   ├── search.ts          # Busca recursiva em TypeScript puro
 │   ├── shell.ts           # run_command, git_status, git_diff + spawn seguro
@@ -820,9 +818,7 @@ src/
 
 scripts/
 ├── export-dataset.ts      # Exporta .vaktor/logs/sessions para JSONL de chat
-├── echo-pool-test.ts      # Testa o pool de chaves do Echo
-├── import-curl.mjs        # Importa requisições cURL
-└── notion-*.mjs           # Auxiliares de login/cookie do Notion
+└── echo-pool-test.ts      # Testa o pool de chaves do Echo
 
 docs/
 ├── ECHO-FREE.md           # Detalhes do provider Echo Free
@@ -873,8 +869,8 @@ docs/
 - **Agente como modo separado**: o chat continua usando `router.send()` (skills, thinking, cache, truncamento). O agente usa `router.complete()` diretamente, que é o único ponto de chamada aos provedores.
 - **Protocolo textual de tools**: `<tool_call>{...}</tool_call>` com JSON em uma linha, 1–4 por resposta. Nada é executado antes de validar nome, JSON e tipos dos argumentos.
 - **Allowlist, não shell**: o modelo escolhe um `label`, nunca o binário. No Windows, `npm`/`npx` são resolvidos para `node <npm-cli.js>` com `shell: false` para evitar o `EINVAL` do `.cmd`.
-- **Autonomia com trava humana**: `web_fetch`/`web_search`, `npm_install`, `git_commit` e `create_pr` existem, mas desligados por padrão e as ações irreversíveis sempre confirmam na UI (mesmo com `TOOLS_AUTO_APPROVE=true`). Rede é https-only e sem hosts internos; deploy/publish ficam fora do escopo do agente.
+- **Autonomia com trava humana**: `web_fetch`/`web_search`, ferramentas `browser_*`, `npm_install`, `git_commit` e `create_pr` existem, mas as ações irreversíveis sempre confirmam na UI (mesmo com `TOOLS_AUTO_APPROVE=true`). `web_fetch` é https-only e sem hosts internos; o browser aceita localhost/IPs privados para desenvolvimento, mas bloqueia metadados de nuvem. Deploy/publish ficam fora do escopo do agente.
 - **Verificação vence o score**: no Best-of-N, uma candidata que passa na verificação ganha de uma com score maior. Best-of-N só na resposta final, nunca em execuções com tools.
 - **Dataset é coleta, não treino**: o app grava JSONL local com redação de segredos; o treino acontece fora do Vaktor.
-- **Zero dependências novas**: agente, ferramentas, contexto, memória e dataset usam apenas builtins do Node (`node:fs`, `node:path`, `node:child_process`, `node:os`, `node:crypto`) e o `fetch` global para rede — nada de pacotes npm adicionais.
+- **Dependência mínima de browser**: agente, ferramentas, contexto, memória e dataset usam builtins do Node (`node:fs`, `node:path`, `node:child_process`, `node:os`, `node:crypto`) e o `fetch` global. A única dependência nova é `playwright-core`, que controla Edge/Chrome já instalados sem baixar navegadores.
 - **TUI com Solid + OpenTUI**: Interface nativa com streaming de tokens e cancelamento (Ctrl+C aborta a chamada via `AbortSignal`), renderização headless testável (`testRender`) e fallback Ink preservado (`VAKTOR_UI=ink`).

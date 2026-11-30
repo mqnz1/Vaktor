@@ -2,8 +2,7 @@
 
 > Contexto persistente do usuário. O Vaktor injeta este arquivo no system
 > prompt do chat e do agente, para que qualquer modelo escolhido pelo
-> roteador já saiba quem você é e o que pretende. Edite à vontade ou use
-> `/resources add <seção> <texto>`.
+> roteador já saiba quem você é e o que pretende. Edite este arquivo à vontade.
 
 ## Sobre o usuário
 - Fala português do Brasil; prefere respostas diretas, técnicas e sem enrolação.

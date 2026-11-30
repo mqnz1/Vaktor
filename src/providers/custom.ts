@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ChatMessage, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
+import { anthropicContent } from '../vision/multimodal.js';
 import type { ProviderId } from '../thinking/types.js';
 import {
   PROVIDER_ORDER,
@@ -425,7 +426,7 @@ async function sendToAnthropic(
     .join('\n\n');
   const conversation = messages
     .filter(message => message.role === 'user' || message.role === 'assistant')
-    .map(message => ({ role: message.role, content: message.content }));
+    .map(message => ({ role: message.role, content: anthropicContent(message) }));
   const wantsStream = typeof opts?.onToken === 'function';
   const body: Record<string, unknown> = {
     model: modelId,
