@@ -1,13 +1,18 @@
 # Dependencias e build
 node_modules/
 dist/
+electron/dist/
 release/
 output/
+*.exe
 opencode.exe
 
 # Estado local
 .local/
 *.db
+*.db-journal
+*.bin
+settings.ini
 .vaktor/logs/
 .vaktor/memoria/sessions/*
 !.vaktor/memoria/sessions/.gitkeep
