@@ -801,6 +801,38 @@ html[data-platform="win32"] .titlebar {
   color: #55555a;
 }
 
+.cognition-toggle {
+  padding: 1px 7px;
+  border: 1px solid #1e1e21;
+  border-radius: 5px;
+  background: #0f0f11;
+  color: #838388;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.cognition-toggle:hover {
+  border-color: #2e2e33;
+  background: #171719;
+  color: #d3d3d0;
+}
+
+.cognition-toggle.active {
+  border-color: #4a4228;
+  background: #1a1710;
+  color: #d8c48a;
+}
+
+.cognition-text {
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
 .kbd {
   padding: 1px 4px;
   border: 1px solid #28282c;

@@ -40,6 +40,20 @@ import {
   verificationSignature,
 } from './verify.js';
 import { runBestOfN } from './bestofn.js';
+import {
+  buildCriticMessages,
+  buildPlannerMessages,
+  classifyCognition,
+  createWorkingMemory,
+  fallbackPlan,
+  formatCriticFeedback,
+  parseCriticResponse,
+  parsePlan,
+  recordMemory,
+  renderCognitiveContext,
+  syncMemoryStep,
+} from './cognition.js';
+import type { CognitivePlan, WorkingMemory } from './cognition-types.js';
 import { sanitizeMarkdownText } from '../text/sanitize.js';
 
 const MAX_TOOL_HISTORY_CHARS = 60_000;
@@ -61,18 +75,34 @@ function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
     }));
 }
 
-function trimToolHistory(messages: ChatMessage[]): void {
-  let total = messages.reduce((sum, message) => sum + message.content.length, 0);
-  if (total <= MAX_TOOL_HISTORY_CHARS) return;
+function compactToolResult(content: string): string {
+  const critical = content
+    .split(/\r?\n/)
+    .filter(line => /erro|error|failed|falhou|exit\s+[1-9]|^diff --git|^\+\+\+|^---|^@@|^\+|^-|caminho|path|arquivo|file/i.test(line))
+    .slice(0, 30)
+    .join('\n')
+    .slice(0, 1800);
+  return critical
+    ? `## TOOL RESULT\n[resultado antigo compactado; trechos críticos preservados]\n${critical}`
+    : '## TOOL RESULT\n[resultado antigo omitido para economizar contexto]';
+}
 
+function trimToolHistoryInternal(messages: ChatMessage[]): boolean {
+  let total = messages.reduce((sum, message) => sum + message.content.length, 0);
+  if (total <= MAX_TOOL_HISTORY_CHARS) return false;
+
+  let changed = false;
   for (let index = 0; index < messages.length && total > MAX_TOOL_HISTORY_CHARS; index++) {
     const message = messages[index];
     if (!message || message.role !== 'user') continue;
     if (!message.content.startsWith('## TOOL RESULT')) continue;
-    const replacement = '## TOOL RESULT\n[resultado antigo omitido para economizar contexto]';
+    const replacement = compactToolResult(message.content);
+    if (replacement.length >= message.content.length) continue;
     total -= message.content.length - replacement.length;
     messages[index] = { ...message, content: replacement };
+    changed = true;
   }
+  return changed;
 }
 
 function duplicateKey(name: string, args: Record<string, unknown>): string {
@@ -310,6 +340,95 @@ export async function runAgent(
     costUsd += response.estimatedCostUsd;
   };
 
+  const cognitiveRoute = classifyCognition(input, options.cognition ?? 'auto');
+  const cognitiveEnabled = cognitiveRoute === 'deep';
+  let cognitivePlan: CognitivePlan | undefined;
+  let workingMemory: WorkingMemory | undefined;
+  let cognitiveMessageIndex = -1;
+  let criticRevisions = 0;
+
+  const memorySnapshot = (memory: WorkingMemory): WorkingMemory => ({
+    ...memory,
+    facts: [...memory.facts],
+    actions: [...memory.actions],
+  });
+
+  const compactHistory = (): void => {
+    const changed = trimToolHistoryInternal(messages);
+    if (!changed || !cognitiveEnabled) return;
+    emit({
+      type: 'cognition',
+      phase: 'compact',
+      route: 'deep',
+      detail: 'Contexto antigo compactado; erros, diffs e caminhos preservados.',
+      ...(workingMemory ? { memory: memorySnapshot(workingMemory) } : {}),
+    });
+  };
+
+  const cognitiveComplete = async (
+    plannerMessages: ChatMessage[],
+    maxTokens: number,
+  ): Promise<string> => {
+    const response = await complete(plannerMessages, {
+      bypassCache: true,
+      thinking: false,
+      temperature: 0.1,
+      maxTokens,
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    accumulate(response);
+    return response.text;
+  };
+
+  if (cognitiveEnabled) {
+    emit({
+      type: 'cognition',
+      phase: 'classify',
+      route: 'deep',
+      detail: 'Tarefa técnica detectada; ativando raciocínio profundo.',
+    });
+
+    let planSource = 'model';
+    let planText = '';
+    try {
+      planText = await cognitiveComplete(
+        buildPlannerMessages(input, selectedMap || undefined, workdir),
+        1800,
+      );
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      planSource = 'fallback';
+      emit({
+        type: 'cognition',
+        phase: 'plan',
+        route: 'deep',
+        detail: `Planejador indisponível; usando contingência. ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+
+    const parsedPlan = planText ? parsePlan(planText) : undefined;
+    cognitivePlan = parsedPlan ?? fallbackPlan(input);
+    if (!parsedPlan) planSource = 'fallback';
+    workingMemory = createWorkingMemory(cognitivePlan);
+    syncMemoryStep(workingMemory, cognitivePlan, 1);
+    messages.splice(messages.length - 1, 0, {
+      role: 'system',
+      content: renderCognitiveContext(cognitivePlan, workingMemory, 'deep'),
+      timestamp: Date.now(),
+    });
+    cognitiveMessageIndex = messages.length - 2;
+    emit({
+      type: 'cognition',
+      phase: 'plan',
+      route: 'deep',
+      detail: planSource === 'model' ? 'Plano criado.' : 'Plano de contingência criado.',
+      plan: cognitivePlan,
+      memory: memorySnapshot(workingMemory),
+    });
+  }
+
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     iterations = iteration;
 
@@ -325,6 +444,23 @@ export async function runAgent(
           '[sistema] Última iteração disponível: finalize agora com a melhor resposta, ' +
           'sem novas tool calls. Se algo falhou, explique o que falta.',
         timestamp: Date.now(),
+      });
+    }
+
+    if (cognitiveEnabled && cognitivePlan && workingMemory) {
+      syncMemoryStep(workingMemory, cognitivePlan, iteration);
+      if (cognitiveMessageIndex >= 0 && messages[cognitiveMessageIndex]) {
+        messages[cognitiveMessageIndex] = {
+          ...messages[cognitiveMessageIndex]!,
+          content: renderCognitiveContext(cognitivePlan, workingMemory, 'deep'),
+        };
+      }
+      emit({
+        type: 'cognition',
+        phase: 'execute',
+        route: 'deep',
+        detail: workingMemory.nextStep,
+        memory: memorySnapshot(workingMemory),
       });
     }
 
@@ -358,7 +494,7 @@ export async function runAgent(
         content: formatProtocolError(message),
         timestamp: Date.now(),
       });
-      trimToolHistory(messages);
+      compactHistory();
       continue;
     }
 
@@ -393,15 +529,106 @@ export async function runAgent(
         }
       }
 
-      if (bestOfNUsed) {
+      let finalChanged = bestOfNUsed;
+      if (cognitiveEnabled && cognitivePlan && workingMemory) {
+        syncMemoryStep(workingMemory, cognitivePlan, cognitivePlan.atomic_steps.length + 1);
+        emit({
+          type: 'cognition',
+          phase: 'critic',
+          route: 'deep',
+          detail: 'Revisão crítica adversarial em andamento.',
+          plan: cognitivePlan,
+          memory: memorySnapshot(workingMemory),
+        });
+        try {
+          const criticText = await cognitiveComplete(
+            buildCriticMessages(input, finalText, cognitivePlan, workingMemory, traces, undefined),
+            1400,
+          );
+          const critic = parseCriticResponse(criticText);
+          if (!critic) {
+            emit({
+              type: 'cognition',
+              phase: 'critic',
+              route: 'deep',
+              detail: 'Crítico retornou formato inválido; seguindo com a resposta original.',
+              memory: memorySnapshot(workingMemory),
+            });
+          } else if (critic.verdict === 'revise') {
+            const revised = critic.revisedAnswer?.trim() ?? '';
+            if (revised && revised !== finalText && criticRevisions < 1) {
+              finalText = revised;
+              finalChanged = true;
+              criticRevisions += 1;
+              emit({
+                type: 'cognition',
+                phase: 'critic',
+                route: 'deep',
+                detail: `Crítica aplicada: ${critic.issues[0] ?? 'ajuste de qualidade'}`,
+                memory: memorySnapshot(workingMemory),
+              });
+            } else if (criticRevisions < 1 && iterations < maxIterations) {
+              criticRevisions += 1;
+              messages.push({
+                role: 'user',
+                content: formatCriticFeedback(critic),
+                timestamp: Date.now(),
+              });
+              compactHistory();
+              continue;
+            } else {
+              emit({
+                type: 'cognition',
+                phase: 'critic',
+                route: 'deep',
+                detail: 'Crítica pendente; mantendo a melhor resposta disponível.',
+                memory: memorySnapshot(workingMemory),
+              });
+            }
+          } else {
+            emit({
+              type: 'cognition',
+              phase: 'critic',
+              route: 'deep',
+              detail: 'Crítica aprovou a resposta.',
+              memory: memorySnapshot(workingMemory),
+            });
+          }
+        } catch (error) {
+          if (options.signal?.aborted) throw error;
+          emit({
+            type: 'cognition',
+            phase: 'critic',
+            route: 'deep',
+            detail: `Crítico indisponível: ${error instanceof Error ? error.message : String(error)}`,
+            memory: memorySnapshot(workingMemory),
+          });
+        }
+      }
+
+      if (finalChanged) {
         emit({ type: 'assistant_text', text: sanitizeMarkdownText(finalText) });
       }
       lastText = finalText;
 
-      const verifyCommands = options.verify ? detectVerification(workdir) : [];
-      const shouldVerify = options.verify && (options.verifyRunner !== undefined || verifyCommands.length > 0);
+      const codeChanged = traces.some(
+        trace => trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'),
+      );
+      const wantVerify = options.verify || (cognitiveEnabled && codeChanged);
+      const verifyCommands = wantVerify ? detectVerification(workdir) : [];
+      const shouldVerify = wantVerify
+        && (options.verifyRunner !== undefined || verifyCommands.length > 0);
 
       if (!shouldVerify) {
+        if (wantVerify && cognitiveEnabled && workingMemory) {
+          emit({
+            type: 'cognition',
+            phase: 'verify',
+            route: 'deep',
+            detail: 'Nenhum comando de verificação detectado; validação crítica final aplicada.',
+            memory: memorySnapshot(workingMemory),
+          });
+        }
         return finish(finalText);
       }
 
@@ -414,6 +641,15 @@ export async function runAgent(
       const display = options.verifyRunner
         ? (describeVerification(verifyCommands) || 'verificação simulada')
         : describeVerification(verifyCommands);
+      if (cognitiveEnabled && workingMemory) {
+        emit({
+          type: 'cognition',
+          phase: 'verify',
+          route: 'deep',
+          detail: `Validando com ${display}`,
+          memory: memorySnapshot(workingMemory),
+        });
+      }
       emit({ type: 'verify_start', command: display });
 
       let run: VerifyResult;
@@ -462,7 +698,7 @@ export async function runAgent(
         content: formatVerifyFeedback(run),
         timestamp: Date.now(),
       });
-      trimToolHistory(messages);
+      compactHistory();
       continue;
     }
 
@@ -479,7 +715,7 @@ export async function runAgent(
         content: formatProtocolError(`ferramenta não permitida: ${list}`),
         timestamp: Date.now(),
       });
-      trimToolHistory(messages);
+      compactHistory();
       continue;
     }
 
@@ -519,6 +755,9 @@ export async function runAgent(
       result: Awaited<ReturnType<typeof executeTool>>,
     ): void => {
       traces.push({ name: call.name, args: call.args, ok: result.ok });
+      if (cognitiveEnabled && workingMemory) {
+        recordMemory(workingMemory, { name: call.name, args: call.args, ok: result.ok }, result.output);
+      }
       emit({
         type: 'tool_end',
         name: call.name,
@@ -531,7 +770,7 @@ export async function runAgent(
         content: formatToolResult(call.name, result),
         timestamp: Date.now(),
       });
-      trimToolHistory(messages);
+      compactHistory();
     };
 
     const parallelCalls = runnable.filter(call => !call.serial);

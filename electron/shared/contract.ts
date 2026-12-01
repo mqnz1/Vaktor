@@ -1,4 +1,10 @@
 import type { PermissionScope, ToolPermissions } from '../../src/tools/permissions.js';
+import type {
+  CognitivePhase,
+  CognitivePlan,
+  CognitiveRoute,
+  WorkingMemory,
+} from '../../src/agent/cognition-types.js';
 
 export type PermissionSettings = ToolPermissions;
 export type { PermissionScope };
@@ -28,6 +34,14 @@ export type AgentEventPayload =
   | { type: 'verify_start'; command: string }
   | { type: 'verify_end'; ok: boolean; output: string }
   | { type: 'repair'; attempt: number; maxAttempts: number; errors: string[] }
+  | {
+      type: 'cognition';
+      phase: CognitivePhase;
+      route: CognitiveRoute;
+      detail: string;
+      plan?: CognitivePlan;
+      memory?: WorkingMemory;
+    }
   | { type: 'assistant_text'; text: string }
   | { type: 'error'; message: string }
   | { type: 'done'; text: string; iterations: number; toolCalls: number };
@@ -83,6 +97,7 @@ export interface AppInfo {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
+  cognition: 'auto' | 'deep';
   credits: CreditView;
   historyId?: string;
   update?: AppUpdate;
@@ -136,7 +151,8 @@ export interface ApprovalRequest {
 export interface CommandResult {
   text: string;
   clear?: boolean;
-  action?: 'open-settings' | 'open-history' | 'open-models';
+  action?: 'open-settings' | 'open-history' | 'open-models' | 'send-prompt';
+  prompt?: string;
   modelFilter?: 'free' | 'paid';
   error?: boolean;
 }

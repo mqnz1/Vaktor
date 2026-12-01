@@ -61,8 +61,15 @@ function AgentEventLine({ event }: { event: AgentEvent }): React.ReactElement | 
     case 'repair':
       return (
         <Box gap={1}>
-          <Text color="yellow">↻</Text>
-          <Text dimColor>{`corrigindo (${event.attempt}/${event.maxAttempts})${event.errors.length > 0 ? ` · ${truncate(event.errors[0] ?? '', 90)}` : ''}`}</Text>
+          <Text color="yellow">?</Text>
+          <Text dimColor>{`corrigindo (${event.attempt}/${event.maxAttempts})${event.errors.length > 0 ? ` — ${truncate(event.errors[0] ?? '', 90)}` : ''}`}</Text>
+        </Box>
+      );
+    case 'cognition':
+      return (
+        <Box gap={1}>
+          <Text color="yellow">?</Text>
+          <Text dimColor>{truncate(`${event.phase} · ${event.detail}`, 160)}</Text>
         </Box>
       );
     case 'error':

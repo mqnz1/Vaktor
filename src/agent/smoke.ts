@@ -237,6 +237,7 @@ async function main(): Promise<void> {
       const result = await runAgent(hard, [], complete, baseOptions(root, () => undefined, {
         bestOfN: { n: 3, maxCostUsd: 1 },
         estimateCost: () => 0.001,
+        cognition: 'off',
       }));
       check('8.1 escolhe maior score', result.text === 'B');
       check('8.2 1 loop + 3 candidatas + 3 críticos', counter === 7);
@@ -264,6 +265,7 @@ async function main(): Promise<void> {
           verifyCandidate: async text => text === 'A',
         },
         estimateCost: () => 0.001,
+        cognition: 'off',
       }));
       check('9.1 verificação vence o crítico', result.text === 'A');
     }
@@ -451,7 +453,10 @@ async function main(): Promise<void> {
         system = messages[0]?.content ?? '';
         return response('ok');
       };
-      await runAgent('crie o site', [], complete, baseOptions(root, () => undefined, { codeMode: true }));
+      await runAgent('crie o site', [], complete, baseOptions(root, () => undefined, {
+        codeMode: true,
+        cognition: 'off',
+      }));
       check('20.1 informa modo code atual', system.includes('## MODO ATUAL') && system.includes('modo code'));
       check('20.2 proíbe pedir /mode code', system.includes('Não peça ao usuário para executar /mode code'));
     }
@@ -474,6 +479,102 @@ async function main(): Promise<void> {
         permissions: { scope: 'project', files: true, terminal: false, web: false, network: false, admin: false },
       }));
       check('21.4 informa escopo e flags inativas', system.includes('Escopo: Somente neste projeto') && system.includes('Terminal=inativo') && system.includes('Administrador (UAC)=inativo'));
+    }
+
+    // 22. pipeline cognitivo completo com classificação automática
+    {
+      const events: AgentEvent[] = [];
+      let mainCalls = 0;
+      const plan = {
+        intent: 'Corrigir erro de tipo no módulo de pagamentos',
+        hypotheses: ['O tipo quebrado está no fluxo de pagamento'],
+        inspection_targets: ['payments.ts'],
+        atomic_steps: ['Inspecionar o módulo', 'Corrigir o tipo', 'Validar com comandos reais'],
+        verification_criteria: ['Typecheck retorna código 0'],
+      };
+      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
+        const system = messages[0]?.content ?? '';
+        if (system.includes('PLANEJADOR')) return response(JSON.stringify(plan));
+        if (system.includes('CRITIC')) {
+          return response(JSON.stringify({ verdict: 'approve', issues: [], revisedAnswer: '' }));
+        }
+        mainCalls++;
+        return mainCalls === 1
+          ? response(toolCall('write_file', { path: 'payments.ts', content: 'export const ok = true;\n' }))
+          : response('corrigido e validado');
+      };
+      const result = await runAgent(
+        'debug o erro de tipo no módulo de pagamentos',
+        [],
+        complete,
+        baseOptions(root, event => events.push(event), {
+          cognition: 'auto',
+          verifyRunner: async attempt => ({
+            ran: true,
+            ok: true,
+            attempts: attempt,
+            command: 'fake verify',
+            output: 'ok',
+          }),
+        }),
+      );
+      check(
+        '22.1 auto ativa plano',
+        events.some(event =>
+          event.type === 'cognition'
+          && event.phase === 'plan'
+          && (event.plan?.atomic_steps.length ?? 0) > 0),
+      );
+      check(
+        '22.2 executa etapa',
+        events.some(event => event.type === 'cognition' && event.phase === 'execute'),
+      );
+      check(
+        '22.3 crítico revisa',
+        events.some(event => event.type === 'cognition' && event.phase === 'critic'),
+      );
+      check('22.4 verifica após escrita', result.verify.ran && result.verify.ok);
+      check('22.5 resposta final limpa', result.text === 'corrigido e validado');
+    }
+
+    // 23. fast-path não aciona planejador
+    {
+      let calls = 0;
+      const complete = async (): Promise<RouterResponse> => {
+        calls++;
+        return response('oi');
+      };
+      const result = await runAgent('oi', [], complete, baseOptions(root, () => undefined, {
+        cognition: 'auto',
+      }));
+      check('23.1 fast-path sem planejador', calls === 1 && result.text === 'oi');
+    }
+
+    // 24. plano inválido cai em contingência sem quebrar a execução
+    {
+      const events: AgentEvent[] = [];
+      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
+        const system = messages[0]?.content ?? '';
+        if (system.includes('PLANEJADOR')) return response('não é json');
+        if (system.includes('CRITIC')) {
+          return response(JSON.stringify({ verdict: 'approve', issues: [], revisedAnswer: '' }));
+        }
+        return response('ok');
+      };
+      const result = await runAgent(
+        'refatore o módulo de segurança',
+        [],
+        complete,
+        baseOptions(root, event => events.push(event), { cognition: 'deep' }),
+      );
+      check(
+        '24.1 plano de contingência usado',
+        events.some(event =>
+          event.type === 'cognition'
+          && event.phase === 'plan'
+          && (event.plan?.atomic_steps.length ?? 0) >= 4),
+      );
+      check('24.2 execução continua', result.ok && result.text === 'ok');
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

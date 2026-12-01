@@ -9,6 +9,8 @@ import type { TerminalExec, ToolSpec } from '../tools/types.js';
 
 export type ChatRole = 'user' | 'assistant' | 'system' | 'tool';
 
+export type CognitiveMode = 'auto' | 'deep' | 'off';
+
 // Bloco de raciocínio de um turno. Um turno pode ter vários (ex.: plano do
 // two-pass + raciocínio nativo do passe final). `text` já vem sem tags.
 export interface ReasoningPart {
@@ -225,6 +227,8 @@ export interface CompleteOptions {
   permissions?: import('../tools/permissions.js').ToolPermissions;
   /** Imagens anexadas à mensagem atual (multimodal). */
   images?: import('./index.js').ChatImage[];
+  /** Rota do motor cognitivo: automática, forçada ou desligada. */
+  cognition?: CognitiveMode;
 }
 
 export interface RouterResponse {

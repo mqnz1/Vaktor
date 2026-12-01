@@ -4,9 +4,16 @@
 import type {
   AllowedCommand,
   ChatMessage,
+  CognitiveMode,
   CompleteOptions,
   RouterResponse,
 } from '../types/index.js';
+import type {
+  CognitivePhase,
+  CognitivePlan,
+  CognitiveRoute,
+  WorkingMemory,
+} from './cognition-types.js';
 import type { ProviderId } from '../thinking/index.js';
 import type { McpClient } from '../mcp/client.js';
 import type { TerminalExec, ToolSpec } from '../tools/types.js';
@@ -55,6 +62,14 @@ export type AgentEvent =
   | { type: 'verify_start'; command: string }
   | { type: 'verify_end'; ok: boolean; output: string }
   | { type: 'repair'; attempt: number; maxAttempts: number; errors: string[] }
+  | {
+      type: 'cognition';
+      phase: CognitivePhase;
+      route: CognitiveRoute;
+      detail: string;
+      plan?: CognitivePlan;
+      memory?: WorkingMemory;
+    }
   | { type: 'assistant_text'; text: string }
   | { type: 'error'; message: string }
   | { type: 'done'; text: string; iterations: number; toolCalls: number };
@@ -152,4 +167,6 @@ export interface AgentOptions {
   permissions?: ToolPermissions;
   /** Imagens anexadas à mensagem atual (multimodal). */
   images?: import('../types/index.js').ChatImage[];
+  /** Rota do motor cognitivo: automática, forçada ou desligada. */
+  cognition?: CognitiveMode;
 }

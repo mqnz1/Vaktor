@@ -1063,6 +1063,7 @@ export class AIRouter {
             ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
             ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
             ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
+            ...(options.cognition ? { cognition: options.cognition } : {}),
             ...(options.signal ? { signal: options.signal } : {}),
             // No modo code o código já é aplicado aos arquivos; não transmitir
             // tokens evita que blocos de código apareçam temporariamente no chat.

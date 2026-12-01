@@ -129,11 +129,18 @@ function AgentEventLine(props: { event: AgentEvent }) {
     case 'repair':
       return (
         <box flexDirection="row" columnGap={1}>
-          <text fg="#d29922">↻</text>
+          <text fg="#d29922">?</text>
           <text fg="#8b949e">
             {`corrigindo (${event.attempt}/${event.maxAttempts})`}
             {event.errors[0] ? ` · ${truncate(event.errors[0], 100)}` : ''}
           </text>
+        </box>
+      );
+    case 'cognition':
+      return (
+        <box flexDirection="row" columnGap={1}>
+          <text fg="#d29922">?</text>
+          <text fg="#8b949e">{truncate(`${event.phase} · ${event.detail}`, 160)}</text>
         </box>
       );
     case 'assistant_text':
@@ -179,6 +186,8 @@ function activityLabel(events: readonly AgentEvent[]): string {
         return event.ok ? 'verificação concluída' : 'verificação falhou';
       case 'repair':
         return `corrigindo (${event.attempt}/${event.maxAttempts})`;
+      case 'cognition':
+        return `${event.phase} · ${event.detail}`;
       case 'assistant_text':
         return 'concluindo resposta';
       case 'error':

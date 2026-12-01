@@ -27,7 +27,13 @@ import { SKILLS } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
-import type { ChatImage, ChatMessage, CompleteOptions, RouterState } from '../../src/types/index.js';
+import type {
+  ChatImage,
+  ChatMessage,
+  CognitiveMode,
+  CompleteOptions,
+  RouterState,
+} from '../../src/types/index.js';
 import type { AgentEvent, PendingConfirm } from '../../src/agent/types.js';
 import type { TerminalExec } from '../../src/tools/types.js';
 import {
@@ -70,6 +76,7 @@ export interface EngineSnapshot {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
+  cognition: 'auto' | 'deep';
   credits: {
     remainingUsd: number;
     budgetUsd: number;
@@ -105,6 +112,7 @@ export class VaktorEngine {
   private history: ChatMessage[] = [];
   private abort: AbortController | null = null;
   private busy = false;
+  private cognitionMode: 'auto' | 'deep' = 'auto';
   private permissions: ToolPermissions = DEFAULT_TOOL_PERMISSIONS;
 
   constructor(
@@ -121,6 +129,7 @@ export class VaktorEngine {
     this.hasApiKey = hasApiKey;
     this.engineError = null;
     this.history = [];
+    this.cognitionMode = 'auto';
 
     process.env.VAKTOR_ENV_FILE = configPath;
     process.env.VAKTOR_ROOT = resolve(workdir);
@@ -182,6 +191,7 @@ export class VaktorEngine {
       model: current?.activeModel ?? '—',
       mode: current?.appMode === 'code' ? 'code' : 'chat',
       agentEnabled: current?.agentEnabled ?? false,
+      cognition: this.cognitionMode,
       credits: {
         remainingUsd: current?.credits?.remainingUsd ?? 0,
         budgetUsd: current?.credits?.budgetUsd ?? 0,
@@ -204,6 +214,23 @@ export class VaktorEngine {
 
   getPermissions(): ToolPermissions {
     return this.permissions;
+  }
+
+  setCognitionMode(mode: CognitiveMode): void {
+    this.cognitionMode = mode === 'deep' ? 'deep' : 'auto';
+    this.emitSnapshot();
+  }
+
+  getCognitionMode(): 'auto' | 'deep' {
+    return this.cognitionMode;
+  }
+
+  private lastUserText(): string {
+    return [...this.history].reverse().find(message => message.role === 'user')?.content.trim() ?? '';
+  }
+
+  private lastAssistantText(): string {
+    return [...this.history].reverse().find(message => message.role === 'assistant')?.content.trim() ?? '';
   }
 
   setWorkdir(workdir: string): void {
@@ -321,6 +348,7 @@ export class VaktorEngine {
         ...(hooks.extraTools ? { extraTools: hooks.extraTools } : {}),
         ...(hooks.terminalExec ? { terminalExec: hooks.terminalExec } : {}),
         permissions: this.permissions,
+        cognition: this.cognitionMode,
         ...(hooks.images && hooks.images.length > 0 ? { images: hooks.images } : {}),
       };
 
@@ -454,6 +482,76 @@ export class VaktorEngine {
       const next = arg ? arg === 'on' : !controller.getState().agentEnabled;
       controller.setAgentEnabled(next);
       return { text: `Agente: ${next ? 'ligado' : 'desligado'}` };
+    }
+
+    if (command === '/brain' || command === '/cognicao' || command === '/cognição') {
+      const arg = restTokens[0]?.toLowerCase();
+      if (arg && !['auto', 'deep', 'on', 'off'].includes(arg)) {
+        return { text: 'Uso: /brain [auto|deep|on|off]', error: true };
+      }
+      const next: 'auto' | 'deep' = arg === 'deep' || arg === 'on'
+        ? 'deep'
+        : arg === 'auto' || arg === 'off'
+          ? 'auto'
+          : this.cognitionMode === 'deep'
+            ? 'auto'
+            : 'deep';
+      this.setCognitionMode(next);
+      return { text: `Cognição: ${next === 'deep' ? 'Deep Brain' : 'Auto'}` };
+    }
+
+    if (command === '/ship' || command === '/entregar') {
+      if (this.busy) return { text: 'Aguarde a operação atual terminar.', error: true };
+      const task = rest || this.lastUserText();
+      if (!task) return { text: 'Uso: /ship <tarefa>', error: true };
+      this.setCognitionMode('deep');
+      return {
+        text: '',
+        action: 'send-prompt',
+        prompt: [
+          'Finalize a tarefa com qualidade de entrega.',
+          'Planeje, inspecione antes de alterar, execute em passos atômicos, valide com comandos reais e revise criticamente.',
+          'Não declare conclusão sem evidência de verificação.',
+          '',
+          `Tarefa:\n${task}`,
+        ].join('\n'),
+      };
+    }
+
+    if (command === '/ultrareview') {
+      if (this.busy) return { text: 'Aguarde a operação atual terminar.', error: true };
+      const target = rest || this.lastAssistantText() || this.lastUserText();
+      if (!target) return { text: 'Uso: /ultrareview <alvo>', error: true };
+      this.setCognitionMode('deep');
+      return {
+        text: '',
+        action: 'send-prompt',
+        prompt: [
+          'Faça uma revisão adversarial ultra rigorosa do alvo abaixo.',
+          'Procure bugs, imports e tipos quebrados, edge cases, falhas de segurança, permissões indevidas, recusas desnecessárias e afirmações sem evidência.',
+          'Corrija apenas problemas reais e valide com comandos quando houver código.',
+          '',
+          `Alvo:\n${target.slice(0, 12_000)}`,
+        ].join('\n'),
+      };
+    }
+
+    if (command === '/loop') {
+      if (this.busy) return { text: 'Aguarde a operação atual terminar.', error: true };
+      const task = rest || this.lastUserText();
+      if (!task) return { text: 'Uso: /loop <tarefa>', error: true };
+      this.setCognitionMode('deep');
+      return {
+        text: '',
+        action: 'send-prompt',
+        prompt: [
+          'Execute um ciclo iterativo de engenharia até a verificação real passar.',
+          'Planeje, execute uma etapa atômica por vez, diagnostique falhas, corrija e repita.',
+          'Não pare na primeira falha e não repita a mesma tool call com os mesmos argumentos.',
+          '',
+          `Tarefa:\n${task}`,
+        ].join('\n'),
+      };
     }
 
     if (command === '/thinking' || command === '/pensamento') {

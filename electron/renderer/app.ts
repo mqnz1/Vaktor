@@ -18,6 +18,10 @@ import type {
   VaktorApi,
 } from '../shared/contract.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import {
+  formatMemoryForDisplay,
+  formatPlanForDisplay,
+} from '../../src/agent/cognition-format.js';
 
 declare global {
   interface Window {
@@ -38,6 +42,8 @@ interface Streaming {
   article: HTMLElement;
   body: HTMLElement;
   activityEl: HTMLElement;
+  cognitionEl: HTMLDetailsElement;
+  cognitionTextEl: HTMLElement;
   reasoningEl: HTMLDetailsElement;
   reasoningTextEl: HTMLElement;
   raw: string;
@@ -64,6 +70,10 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: '/credits', desc: 'Créditos' },
   { cmd: '/skills', desc: 'Skills on/off e lista' },
   { cmd: '/thinking', desc: 'Raciocínio (on/off/auto)' },
+  { cmd: '/brain', desc: 'Cognição Auto/Deep Brain (auto/deep/on/off)' },
+  { cmd: '/ship', desc: 'Entrega amplificada com validação (/ship <tarefa>)', prompt: '/ship ' },
+  { cmd: '/ultrareview', desc: 'Revisão adversarial rigorosa (/ultrareview <alvo>)', prompt: '/ultrareview ' },
+  { cmd: '/loop', desc: 'Ciclo iterativo até verificar (/loop <tarefa>)', prompt: '/loop ' },
   { cmd: '/agent', desc: 'Agente manual (on/off)' },
   { cmd: '/context', desc: 'Mapa do repositório' },
   { cmd: '/memory', desc: 'Memória do projeto (show/add/path)' },
@@ -151,6 +161,7 @@ const updateInstall = byId<HTMLButtonElement>('update-install');
 const updateLater = byId<HTMLButtonElement>('update-later');
 const updateClose = byId<HTMLButtonElement>('update-close');
 const modelBadge = byId<HTMLButtonElement>('model-badge');
+const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
 const modelList = byId<HTMLElement>('model-list');
 const modelSearch = byId<HTMLInputElement>('model-search');
@@ -459,6 +470,15 @@ function createStreaming(message: UiMessage): Streaming {
   const activityEl = document.createElement('div');
   activityEl.className = 'activity-list';
 
+  const cognition = document.createElement('details');
+  cognition.className = 'reasoning cognition-details';
+  cognition.hidden = true;
+  const cognitionSummary = document.createElement('summary');
+  cognitionSummary.textContent = 'Ver raciocínio';
+  const cognitionText = document.createElement('p');
+  cognitionText.className = 'cognition-text';
+  cognition.append(cognitionSummary, cognitionText);
+
   const reasoning = document.createElement('details');
   reasoning.className = 'reasoning';
   reasoning.hidden = true;
@@ -467,7 +487,7 @@ function createStreaming(message: UiMessage): Streaming {
   const reasoningText = document.createElement('p');
   reasoning.append(summary, reasoningText);
 
-  article.append(head, body, activityEl, reasoning);
+  article.append(head, body, activityEl, cognition, reasoning);
   messagesEl.append(article);
 
   return {
@@ -476,6 +496,8 @@ function createStreaming(message: UiMessage): Streaming {
     article,
     body,
     activityEl,
+    cognitionEl: cognition,
+    cognitionTextEl: cognitionText,
     reasoningEl: reasoning,
     reasoningTextEl: reasoningText,
     raw: '',
@@ -639,6 +661,32 @@ function handleAgent(event: ChatAgentEvent): void {
         tool.errors.join('\n').slice(0, 600),
       );
       break;
+    case 'cognition': {
+      const labels: Record<typeof tool.phase, string> = {
+        classify: 'Analisando',
+        plan: 'Planejando',
+        execute: 'Executando',
+        critic: 'Revisão crítica',
+        verify: 'Validando resultado',
+        compact: 'Compactando contexto',
+      };
+      const label = labels[tool.phase] ?? 'Cognição';
+      addActivity(
+        `${label}${tool.detail ? ` · ${tool.detail}` : ''}`.slice(0, 180),
+        'running',
+        tool.detail,
+        'cognition',
+      );
+      const blocks: string[] = [];
+      if (tool.plan) blocks.push(`Plano\n${formatPlanForDisplay(tool.plan)}`);
+      if (tool.memory) blocks.push(`Memória de trabalho\n${formatMemoryForDisplay(tool.memory)}`);
+      if (blocks.length === 0 && tool.detail) blocks.push(tool.detail);
+      if (blocks.length > 0) {
+        streaming.cognitionTextEl.textContent = blocks.join('\n\n');
+        streaming.cognitionEl.hidden = false;
+      }
+      break;
+    }
     case 'error':
       addActivity(`erro · ${tool.message.slice(0, 80)}`, 'bad', tool.message);
       break;
@@ -672,6 +720,13 @@ function finishStreaming(result: ChatDone): void {
     );
   }
 
+  const cognitiveActivity = current.activities.find(activity => activity.id === 'cognition');
+  if (cognitiveActivity) {
+    cognitiveActivity.state = result.agent?.ok === false ? 'bad' : 'ok';
+    cognitiveActivity.text = `cognição · ${result.agent?.ok === false ? 'falhou' : 'concluída'}`;
+    renderActivities(current);
+  }
+
   streaming = null;
   busy = false;
   updateSendButton();
@@ -694,6 +749,12 @@ function failStreaming(event: ChatErrorEvent): void {
   current.message.error = true;
   current.body.innerHTML = renderMarkdown(message);
   current.reasoningEl.hidden = !current.reasoning.trim();
+  const cognitiveActivity = current.activities.find(activity => activity.id === 'cognition');
+  if (cognitiveActivity) {
+    cognitiveActivity.state = 'bad';
+    cognitiveActivity.text = 'cognição · interrompida';
+    renderActivities(current);
+  }
   streaming = null;
   busy = false;
   updateSendButton();
@@ -735,6 +796,7 @@ function applyInfo(next: AppInfo | null): void {
   apiDataDir.textContent = next.dataDir;
   settingsVersion.textContent = `Version ${next.version}`;
   updateModelBadge();
+  updateCognitionToggle();
   updateStatusDot();
   updateSendButton();
   applyUpdate();
@@ -777,6 +839,20 @@ async function submit(): Promise<void> {
   resizeComposer();
   pendingImages = [];
   renderAttachments();
+
+  await sendPrompt(text, attachments);
+}
+
+async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Promise<void> {
+  if (busy) {
+    toast('Aguarde ou pare a resposta atual.');
+    return;
+  }
+  if (!info?.ready) {
+    openSettings();
+    toast('Configure uma chave de API para conversar.');
+    return;
+  }
 
   const userMessage: UiMessage = {
     id: uid(),
@@ -823,6 +899,10 @@ async function runSlash(text: string): Promise<void> {
 
   if (result.clear) {
     resetChatView();
+    return;
+  }
+  if (result.action === 'send-prompt' && result.prompt) {
+    await sendPrompt(result.prompt);
     return;
   }
   if (result.text) addSystem(result.text, Boolean(result.error));
@@ -1291,6 +1371,16 @@ function updateModelBadge(): void {
   modelBadge.textContent = modelBadgeLabel(model);
   modelBadge.classList.toggle('placeholder', empty);
   modelBadge.title = empty ? 'Selecionar modelo' : `${model} — clique para trocar`;
+}
+
+function updateCognitionToggle(): void {
+  const deep = info?.cognition === 'deep';
+  cognitionToggle.textContent = deep ? 'Deep Brain' : 'Auto';
+  cognitionToggle.classList.toggle('active', deep);
+  cognitionToggle.setAttribute('aria-pressed', deep ? 'true' : 'false');
+  cognitionToggle.title = deep
+    ? 'Deep Brain ativo: raciocínio profundo forçado. Clique para voltar ao modo Auto.'
+    : 'Auto: tarefas técnicas ativam raciocínio profundo automaticamente. Clique para forçar Deep Brain.';
 }
 
 function modelMatches(): ModelOption[] {
@@ -1874,6 +1964,17 @@ function wireEvents(): void {
   modelBadge.addEventListener('click', () => {
     if (modelPaletteOpen) setModelPalette(false);
     else openModelPalette();
+  });
+
+  cognitionToggle.addEventListener('click', () => {
+    const next = info?.cognition === 'deep' ? 'auto' : 'deep';
+    void api.runCommand(`/brain ${next}`)
+      .then(result => {
+        if (result.error) toast(result.text);
+      })
+      .catch(error => {
+        toast(error instanceof Error ? error.message : String(error));
+      });
   });
 
   modelSearch.addEventListener('input', () => {
