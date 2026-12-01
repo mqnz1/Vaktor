@@ -40,6 +40,7 @@ import {
   verificationSignature,
 } from './verify.js';
 import { runBestOfN } from './bestofn.js';
+import { sanitizeMarkdownText } from '../text/sanitize.js';
 
 const MAX_TOOL_HISTORY_CHARS = 60_000;
 
@@ -187,6 +188,7 @@ export async function runAgent(
   const systemPrompt = buildAgentSystemPrompt({
     workdir,
     codeMode: options.codeMode === true,
+    permissions,
     ...(selectedMap ? { repoMap: selectedMap } : {}),
     ...(memory ? { memory } : {}),
     ...(resources ? { resources } : {}),
@@ -263,11 +265,12 @@ export async function runAgent(
 
   const finish = (text: string, errorMessage?: string): AgentResult => {
     if (errorMessage) emit({ type: 'error', message: errorMessage });
+    const safeText = sanitizeMarkdownText(text);
     const modifiedFiles = collectModifiedFiles(traces);
     const commands = collectCommands(traces);
     const diff = options.captureDiff === false ? undefined : captureWorkspaceDiff(workdir);
     const result: AgentResult = {
-      text,
+      text: safeText,
       ok: errorMessage === undefined,
       ...(errorMessage ? { error: errorMessage } : {}),
       iterations,
@@ -291,13 +294,13 @@ export async function runAgent(
       logSession({
         model: lastModel || 'agent',
         input,
-        output: text,
+        output: safeText,
         tools: traces.map(trace => ({ name: trace.name, args: trace.args, ok: trace.ok })),
         verify: result.verify,
       }, workdir, true);
     }
 
-    emit({ type: 'done', text, iterations, toolCalls });
+    emit({ type: 'done', text: safeText, iterations, toolCalls });
     return result;
   };
 
@@ -391,7 +394,7 @@ export async function runAgent(
       }
 
       if (bestOfNUsed) {
-        emit({ type: 'assistant_text', text: finalText });
+        emit({ type: 'assistant_text', text: sanitizeMarkdownText(finalText) });
       }
       lastText = finalText;
 

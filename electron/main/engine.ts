@@ -26,6 +26,7 @@ import { AIRouter } from '../../src/router/index.js';
 import { SKILLS } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
+import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import type { ChatImage, ChatMessage, CompleteOptions, RouterState } from '../../src/types/index.js';
 import type { AgentEvent, PendingConfirm } from '../../src/agent/types.js';
 import type { TerminalExec } from '../../src/tools/types.js';
@@ -237,12 +238,17 @@ export class VaktorEngine {
           && (message.content.trim().length > 0 || (message.images?.length ?? 0) > 0),
       )
       .slice(-40)
-      .map((message, index) => ({
-        role: message.role as 'user' | 'assistant',
-        content: message.content.slice(0, 200_000),
-        timestamp: Number.isFinite(message.createdAt) ? Number(message.createdAt) : Date.now() + index,
-        ...(message.images && message.images.length > 0 ? { images: message.images } : {}),
-      }));
+      .map((message, index) => {
+        const content = message.role === 'assistant'
+          ? sanitizeMarkdownText(message.content)
+          : message.content;
+        return {
+          role: message.role as 'user' | 'assistant',
+          content: content.slice(0, 200_000),
+          timestamp: Number.isFinite(message.createdAt) ? Number(message.createdAt) : Date.now() + index,
+          ...(message.images && message.images.length > 0 ? { images: message.images } : {}),
+        };
+      });
   }
 
   newSession(): void {
@@ -328,9 +334,11 @@ export class VaktorEngine {
             permissions: this.permissions,
           });
 
+      const text = sanitizeMarkdownText(result.text);
+
       this.history.push({
         role: 'assistant',
-        content: result.text,
+        content: text,
         timestamp: Date.now(),
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
       });
@@ -340,7 +348,7 @@ export class VaktorEngine {
         runId,
         result: {
           runId,
-          text: result.text,
+          text,
           model: result.model,
           ...(result.reasoning ? { reasoning: result.reasoning } : {}),
           inputTokens: result.inputTokens,

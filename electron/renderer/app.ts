@@ -17,6 +17,7 @@ import type {
   UiMessage,
   VaktorApi,
 } from '../shared/contract.js';
+import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 
 declare global {
   interface Window {
@@ -132,6 +133,9 @@ const permissionsCancel = byId<HTMLButtonElement>('permissions-cancel');
 const permissionsSave = byId<HTMLButtonElement>('permissions-save');
 const permissionScope = byId<HTMLElement>('permission-scope');
 const permissionWorkdir = byId<HTMLElement>('permission-workdir');
+const permissionsAlertOverlay = byId<HTMLElement>('permissions-alert-overlay');
+const permissionsAlertCancel = byId<HTMLButtonElement>('permissions-alert-cancel');
+const permissionsAlertConfirm = byId<HTMLButtonElement>('permissions-alert-confirm');
 const adminBadge = byId<HTMLElement>('admin-badge');
 const adminDetail = byId<HTMLElement>('admin-detail');
 const adminRestart = byId<HTMLButtonElement>('admin-restart');
@@ -173,6 +177,7 @@ const approvalQueue: ApprovalRequest[] = [];
 let pendingImages: ImageAttachment[] = [];
 let permissionsDraft: PermissionSettings | null = null;
 let permissionsState: PermissionState | null = null;
+let permissionsAllConfirmed = false;
 let lastUpdate: AppUpdate | null = null;
 let updateToastHidden = false;
 let dragDepth = 0;
@@ -238,7 +243,7 @@ function renderCodeBlock(language: string, code: string): string {
 
 function renderMarkdown(source: string): string {
   const codeBlocks: Array<{ language: string; code: string }> = [];
-  let text = source.replace(/\r\n/g, '\n');
+  let text = sanitizeMarkdownText(source).replace(/\r\n/g, '\n');
   text = text.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_match, language: string, code: string) => {
     const index = codeBlocks.length;
     codeBlocks.push({ language: language.trim(), code: code.replace(/\n$/, '') });
@@ -649,7 +654,7 @@ function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   const current = streaming;
   current.runId = '';
-  current.raw = result.text || current.raw || '_Sem resposta._';
+  current.raw = sanitizeMarkdownText(result.text || current.raw || '_Sem resposta._');
   current.reasoning = result.reasoning || current.reasoning;
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
@@ -680,9 +685,11 @@ function failStreaming(event: ChatErrorEvent): void {
   const current = streaming;
   current.article.classList.remove('streaming');
   current.article.classList.add('error');
-  const message = event.aborted
-    ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
-    : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`;
+  const message = sanitizeMarkdownText(
+    event.aborted
+      ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
+      : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`,
+  );
   current.message.content = message;
   current.message.error = true;
   current.body.innerHTML = renderMarkdown(message);
@@ -718,6 +725,7 @@ function updateStatusDot(): void {
 function applyInfo(next: AppInfo | null): void {
   if (!next) return;
   info = next;
+  document.documentElement.dataset.platform = next.platform;
   const folder = next.workdir.split(/[\\/]/).filter(Boolean).pop() || next.workdir;
   workdirButton.textContent = folder;
   workdirButton.title = next.workdir;
@@ -1528,6 +1536,8 @@ function hasDraggedFiles(event: DragEvent): boolean {
 
 function openPermissions(): void {
   closePanels();
+  closePermissionsAlert();
+  permissionsAllConfirmed = false;
   permissionsOverlay.hidden = false;
   permissionsPanel.hidden = false;
   permissionsDraft = null;
@@ -1543,9 +1553,23 @@ function openPermissions(): void {
 }
 
 function closePermissions(): void {
+  closePermissionsAlert();
+  permissionsAllConfirmed = false;
   permissionsOverlay.hidden = true;
   permissionsPanel.hidden = true;
   permissionsDraft = null;
+}
+
+function closePermissionsAlert(): void {
+  permissionsAlertOverlay.hidden = true;
+}
+
+function confirmAllPermissions(): void {
+  if (!permissionsDraft) return;
+  permissionsAllConfirmed = true;
+  permissionsDraft = { ...permissionsDraft, scope: 'all' };
+  closePermissionsAlert();
+  renderPermissions();
 }
 
 function togglePermissions(): void {
@@ -1746,9 +1770,21 @@ function wireEvents(): void {
   permissionScope.querySelectorAll<HTMLButtonElement>('.scope-option').forEach(button => {
     button.addEventListener('click', () => {
       if (!permissionsDraft) return;
-      permissionsDraft.scope = button.dataset.scope === 'all' ? 'all' : 'project';
+      if (button.dataset.scope === 'all') {
+        if (permissionsDraft.scope === 'all' && permissionsAllConfirmed) return;
+        permissionsAlertOverlay.hidden = false;
+        permissionsAlertCancel.focus();
+        return;
+      }
+      permissionsAllConfirmed = false;
+      permissionsDraft = { ...permissionsDraft, scope: 'project' };
       renderPermissions();
     });
+  });
+  permissionsAlertCancel.addEventListener('click', closePermissionsAlert);
+  permissionsAlertConfirm.addEventListener('click', confirmAllPermissions);
+  permissionsAlertOverlay.addEventListener('click', event => {
+    if (event.target === permissionsAlertOverlay) closePermissionsAlert();
   });
   document.querySelectorAll<HTMLInputElement>('[data-permission]').forEach(input => {
     input.addEventListener('change', () => {
@@ -1990,6 +2026,11 @@ function wireEvents(): void {
         event.preventDefault();
         setCommandPalette(false);
         composer.focus();
+        return;
+      }
+      if (!permissionsAlertOverlay.hidden) {
+        event.preventDefault();
+        closePermissionsAlert();
         return;
       }
       if (!permissionsOverlay.hidden) {

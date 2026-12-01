@@ -319,6 +319,33 @@
       </div>
     </div>
 
+    <div class="permissions-alert-overlay" id="permissions-alert-overlay" hidden>
+      <div
+        class="permissions-alert"
+        id="permissions-alert"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="permissions-alert-title"
+        aria-describedby="permissions-alert-desc"
+      >
+        <h3 id="permissions-alert-title">
+          <span class="permissions-alert-emoji" aria-hidden="true">⚠️</span>
+          Atenção! Você quer fazer mesmo isso?
+        </h3>
+        <p id="permissions-alert-desc">
+          Ao ativar o modo <strong>Tudo liberado</strong>, o agente poderá ler e modificar
+          arquivos fora do diretório do projeto e executar comandos no sistema sem
+          confirmações repetitivas. Use apenas se você confia no modelo e no ambiente.
+        </p>
+        <div class="permissions-alert-actions">
+          <button class="button" id="permissions-alert-cancel" type="button">Cancelar</button>
+          <button class="button alert-confirm" id="permissions-alert-confirm" type="button">
+            Sim, liberar tudo
+          </button>
+        </div>
+      </div>
+    </div>
+
     <script src="./app.js" defer></script>
   </body>
 </html>

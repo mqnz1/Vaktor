@@ -12,6 +12,7 @@ import {
   isProjectCreationRequest,
   omitCodeBlocks,
 } from './intent.js';
+import { sanitizeMarkdownText } from '../text/sanitize.js';
 
 let failures = 0;
 
@@ -74,6 +75,24 @@ async function main(): Promise<void> {
   try {
     writeFileSync(join(root, 'a.txt'), 'linha do arquivo\n', 'utf8');
     writeFileSync(join(root, 'JAILBREAK.md'), 'regra persistente de teste\n', 'utf8');
+
+    {
+      const sanitized = sanitizeMarkdownText('A\n\n---\n\nB\n  ***  \nC\n___\nD\n\n\n\nE');
+      check(
+        '0.0 remove horizontal rules',
+        !/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/m.test(sanitized),
+      );
+      check('0.0 normaliza quebras de linha', !sanitized.includes('\n\n\n'));
+
+      const fenced = sanitizeMarkdownText('A\n\n---\n\n```md\n---\n***\n___\n\n\n\nB\n```\n\n---\n\nC');
+      check('0.0 preserva bloco de código cercado', fenced.includes('```md\n---\n***\n___\n\n\n\nB\n```'));
+
+      const frontmatter = sanitizeMarkdownText('---\ntitle: Teste\n---\n\nA\n\n---\n\nB');
+      check(
+        '0.0 preserva frontmatter',
+        frontmatter.startsWith('---\ntitle: Teste\n---') && !frontmatter.includes('\n\n---\n\n'),
+      );
+    }
 
     // 0. intenção de criação, omissão de código e JAILBREAK.md
     {
@@ -435,6 +454,26 @@ async function main(): Promise<void> {
       await runAgent('crie o site', [], complete, baseOptions(root, () => undefined, { codeMode: true }));
       check('20.1 informa modo code atual', system.includes('## MODO ATUAL') && system.includes('modo code'));
       check('20.2 proíbe pedir /mode code', system.includes('Não peça ao usuário para executar /mode code'));
+    }
+
+    // 21. estado real de permissões no system prompt
+    {
+      let system = '';
+      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
+        system = messages[0]?.content ?? '';
+        return response('ok');
+      };
+      await runAgent('liste os arquivos', [], complete, baseOptions(root, () => undefined, {
+        permissions: { scope: 'all', files: true, terminal: true, web: true, network: true, admin: true },
+      }));
+      check('21.1 informa ambiente local', system.includes('## AMBIENTE LOCAL E PERMISSÕES') && system.includes('Windows do usuário'));
+      check('21.2 informa tudo liberado', system.includes('Escopo: Tudo liberado') && system.includes('Terminal=ativo'));
+      check('21.3 proíbe recusa de nuvem', system.includes('NUNCA diga que roda apenas na nuvem'));
+
+      await runAgent('liste os arquivos', [], complete, baseOptions(root, () => undefined, {
+        permissions: { scope: 'project', files: true, terminal: false, web: false, network: false, admin: false },
+      }));
+      check('21.4 informa escopo e flags inativas', system.includes('Escopo: Somente neste projeto') && system.includes('Terminal=inativo') && system.includes('Administrador (UAC)=inativo'));
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

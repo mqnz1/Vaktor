@@ -29,6 +29,10 @@ const GLOBAL_RULES = [
   '- Código completo, sem "..." nem placeholders.',
   '- Explique decisões em 1-2 linhas.',
   '- Nunca invente APIs, funções ou flags; se não souber, diga.',
+  '- É estritamente proibido usar linha isolada com ---, *** ou ___ (horizontal rule), inclusive entre exercícios, exemplos ou tópicos.',
+  '- Exemplo proibido (não faça): ---, *** ou ___ sozinhos entre parágrafos. Use linha em branco ou título ##.',
+  '- Nunca use --- como separador; use títulos ##/### e quebras de linha.',
+  '- Nunca monte tabelas manuais com | ou ASCII; use bloco de código real ou listas estruturadas.',
 ].join('\n');
 
 const BASE_SKILLS: readonly Skill[] = [

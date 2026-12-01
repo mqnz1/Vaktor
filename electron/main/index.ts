@@ -25,6 +25,7 @@ import {
   updateCheckIntervalMs,
   type UpdateInfo,
 } from '../../src/update/index.js';
+import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import { CmdRunner } from '../services/cmd.js';
 import { SettingsStore } from '../services/settings.js';
 import {
@@ -353,16 +354,17 @@ function handleEngineEvent(event: EngineEvent): void {
       send(IPC.eventAgent, { runId: event.runId, event: event.event });
       break;
     case 'done': {
-      if (event.result.text.trim()) {
+      const text = sanitizeMarkdownText(event.result.text);
+      if (text.trim()) {
         appendMessage({
           role: 'assistant',
-          content: event.result.text,
+          content: text,
           createdAt: Date.now(),
           model: event.result.model,
           ...(event.result.reasoning ? { reasoning: event.result.reasoning } : {}),
         });
       }
-      send(IPC.eventDone, event.result satisfies ChatDone);
+      send(IPC.eventDone, { ...event.result, text } satisfies ChatDone);
       break;
     }
     case 'error': {
@@ -418,14 +420,26 @@ async function createWindow(): Promise<void> {
     minHeight: 520,
     show: false,
     backgroundColor: '#080808',
-    frame: false,
     title: 'Vaktor',
     autoHideMenuBar: true,
     icon: join(__dirname, 'renderer', 'logo.png'),
     roundedCorners: true,
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 12 } }
-      : {}),
+      ? {
+          frame: false,
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 16, y: 12 },
+        }
+      : process.platform === 'win32'
+        ? {
+            titleBarStyle: 'hidden' as const,
+            titleBarOverlay: {
+              color: '#080808',
+              symbolColor: '#e4e4e7',
+              height: 34,
+            },
+          }
+        : { frame: false }),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -692,6 +706,46 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       Uint8Array.from(permissionsImage.toPNG()),
     );
 
+    checks.permissionsAlertOpen = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const all = document.querySelector('[data-scope="all"]');
+      all?.click();
+      await sleep(80);
+      const overlay = document.getElementById('permissions-alert-overlay');
+      const title = document.getElementById('permissions-alert-title');
+      return {
+        visible: overlay?.hidden === false,
+        title: (title?.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+        backdrop: overlay ? getComputedStyle(overlay).backdropFilter : '',
+        color: title ? getComputedStyle(title).color : ''
+      };
+    })()`);
+
+    const permissionsAlertImage = await target.webContents.capturePage();
+    writeFileSync(
+      join(outputDir, 'electron-smoke-permissions-alert.png'),
+      Uint8Array.from(permissionsAlertImage.toPNG()),
+    );
+
+    checks.permissionsAlertActions = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const overlay = document.getElementById('permissions-alert-overlay');
+      const all = document.querySelector('[data-scope="all"]');
+      document.getElementById('permissions-alert-cancel')?.click();
+      await sleep(40);
+      const canceled = overlay?.hidden === true;
+      all?.click();
+      await sleep(40);
+      const reopened = overlay?.hidden === false;
+      document.getElementById('permissions-alert-confirm')?.click();
+      await sleep(40);
+      return {
+        canceled,
+        reopened,
+        confirmed: overlay?.hidden === true && all?.classList.contains('active') === true
+      };
+    })()`);
+
     checks.permissionsClose = await target.webContents.executeJavaScript(`(async () => {
       const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       document.getElementById('permissions-close')?.click();
@@ -908,6 +962,17 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       updateBadge: boolean;
       updateToast: boolean;
     };
+    const permissionsAlertOpenCheck = checks.permissionsAlertOpen as {
+      visible: boolean;
+      title: string;
+      backdrop: string;
+      color: string;
+    };
+    const permissionsAlertActionsCheck = checks.permissionsAlertActions as {
+      canceled: boolean;
+      reopened: boolean;
+      confirmed: boolean;
+    };
     const permissionsCloseCheck = checks.permissionsClose as { closed: boolean };
     const imagesCheck = checks.images as {
       thumbs: number;
@@ -1032,6 +1097,13 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && permissionsCheck.title === 'Como deseja conceder permissões ao agente?'
       && Number(permissionsCheck.toggles) === 5
       && (permissionsCheck.admin === 'Admin Ativo' || permissionsCheck.admin === 'Modo Padrão')
+      && Boolean(permissionsAlertOpenCheck.visible)
+      && permissionsAlertOpenCheck.title === '⚠️ Atenção! Você quer fazer mesmo isso?'
+      && String(permissionsAlertOpenCheck.backdrop).includes('blur(8px)')
+      && String(permissionsAlertOpenCheck.color).includes('250, 204, 21')
+      && Boolean(permissionsAlertActionsCheck.canceled)
+      && Boolean(permissionsAlertActionsCheck.reopened)
+      && Boolean(permissionsAlertActionsCheck.confirmed)
       && Boolean(permissionsCloseCheck.closed)
       && Number(imagesCheck.thumbs) === 1
       && !Boolean(imagesCheck.hidden)
