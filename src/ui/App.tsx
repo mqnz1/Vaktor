@@ -79,6 +79,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
   const [lastVerifyStatus, setLastVerifyStatus] = useState<'ok' | 'fail' | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const pendingResolve = useRef<((ok: boolean) => void) | null>(null);
+  const cognitionRef = useRef<import('../types/index.js').CognitiveMode>('auto');
   // Cliente MCP compartilhado pela sessão: usado pelo agente e pelo /mcp.
   const mcpClientRef = useRef<McpClient | null>(null);
   const [termSize, setTermSize] = useState({
@@ -222,6 +223,34 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
       return true;
     }
     if (lower === '/models' || lower === '/modelos') { setOrchRole(null); setOverlay('models'); return true; }
+
+    if (name === '/brain' || name === '/cognicao' || name === '/cognição') {
+      const requested = arg.toLowerCase();
+      if (requested && !['auto', 'deep', 'on', 'off'].includes(requested)) {
+        notify('Uso: /brain [auto|deep|on|off]', 'warning');
+        return true;
+      }
+      const next = requested === 'deep' || requested === 'on'
+        ? 'deep'
+        : requested === 'off'
+          ? 'off'
+          : requested === 'auto'
+            ? 'auto'
+            : cognitionRef.current === 'auto' ? 'deep' : 'auto';
+      cognitionRef.current = next;
+      notify(`Cognição: ${next === 'deep' ? 'Deep Brain' : next === 'off' ? 'Desligado (rápido)' : 'Auto'}`, 'info');
+      return true;
+    }
+    if (name === '/ship' || name === '/ultrareview' || name === '/loop' || name === '/entregar') {
+      cognitionRef.current = 'deep';
+      const guide = name === '/ship'
+        ? 'Entrega: inspecione git, valide, faça commit/push e PR quando aplicável.'
+        : name === '/ultrareview'
+          ? 'Auditoria adversarial: segurança, lógica, races e vazamentos; classifique achados sem --- e sem tabelas.'
+          : 'Ciclo iterativo: execute, leia erros reais, corrija e valide até passar.';
+      notify(`${name}: Deep Brain ativado. ${guide} ${rest}`.trim(), 'info');
+      return true;
+    }
 
     if (name === '/orquestrator' || name === '/orchestrator' || name === '/orquestrador') {
       if (rest) setOrchTask(rest);
@@ -517,7 +546,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
           );
         }
       } else {
-        const response = await router.send(next);
+        const response = await router.send(next, false, { cognition: cognitionRef.current });
         const aiMsg: ChatMessage = {
           role: 'assistant',
           content: response.text,

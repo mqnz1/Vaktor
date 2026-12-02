@@ -34,6 +34,7 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
   { key: 'AGENTROUTER_API_KEY', label: 'AgentRouter', group: 'Roteadores' },
   { key: 'NUMES_API_KEY', label: 'Numes', group: 'Roteadores' },
   { key: 'NIGHTROUTER_API_KEY', label: 'NightRouter', group: 'Roteadores' },
+  { key: 'LLMSRELAY_API_KEY', label: 'LLMsRelay', group: 'Provedores' },
 ];
 
 const KNOWN_KEY_NAMES = new Set(KNOWN_KEYS.map(entry => entry.key));

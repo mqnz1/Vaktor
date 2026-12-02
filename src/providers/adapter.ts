@@ -37,6 +37,7 @@ import { sendToVyceAI } from './vyceai.js';
 import { sendToQronos } from './qronos.js';
 import { sendToZro } from './zro.js';
 import { sendToUnoRouter } from './unorouter.js';
+import { sendToLlmsRelay } from './llmsrelay.js';
 import { PROVIDER_ENV_KEYS, isCustomProviderId, ownerOf, parseModelRef } from './registry.js';
 import { getCustomProvider, sendToCustomProvider } from './custom.js';
 import type { ProviderCallOpts } from './http.js';
@@ -249,6 +250,9 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
 
     case 'apinex':
       return sendToApinex(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+
+    case 'llmsrelay':
+      return sendToLlmsRelay(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
 
     case 'puter':
     default:

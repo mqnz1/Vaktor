@@ -41,6 +41,7 @@ const api: VaktorApi = {
   hydrate: () => ipcRenderer.invoke(IPC.chatHydrate) as Promise<UiMessage[]>,
   revertMessage: messageId =>
     ipcRenderer.invoke(IPC.chatRevert, messageId) as Promise<ChatRevertResult>,
+  imageRead: path => ipcRenderer.invoke(IPC.imageRead, path) as Promise<string | null>,
   runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
   listModels: () => ipcRenderer.invoke(IPC.modelsList) as Promise<ModelOption[]>,
   selectModel: id => ipcRenderer.invoke(IPC.modelsSelect, id) as Promise<AppInfo>,

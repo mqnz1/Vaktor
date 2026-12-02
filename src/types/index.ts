@@ -90,7 +90,8 @@ export interface ModelInfo {
   id: string;
   name: string;
   provider: 'puter' | 'agentrouter' | 'anthropic' | 'openai' | 'google' | 'requesty' | 'kilo' | 'fta' | 'proxygatellm'
-| 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter';
+| 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter'
+| 'llmsrelay';
   costPer1kTokensInput: number;   // USD
   costPer1kTokensOutput: number;  // USD
   contextWindow: number;

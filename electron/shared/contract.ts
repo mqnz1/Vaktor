@@ -97,7 +97,7 @@ export interface AppInfo {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
-  cognition: 'auto' | 'deep';
+  cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
   historyId?: string;
   update?: AppUpdate;
@@ -196,6 +196,7 @@ export const IPC = {
   chatNew: 'vaktor:chat-new',
   chatHydrate: 'vaktor:chat-hydrate',
   chatRevert: 'vaktor:chat-revert',
+  imageRead: 'vaktor:image-read',
   commandRun: 'vaktor:command-run',
   modelsList: 'vaktor:models-list',
   modelsSelect: 'vaktor:models-select',
@@ -257,6 +258,8 @@ export interface VaktorApi {
   newChat(): Promise<void>;
   hydrate(): Promise<UiMessage[]>;
   revertMessage(messageId: string): Promise<ChatRevertResult>;
+  /** Lê uma imagem gerada dentro do workdir e devolve como data URL. */
+  imageRead(path: string): Promise<string | null>;
   runCommand(text: string): Promise<CommandResult>;
   listModels(): Promise<ModelOption[]>;
   selectModel(id: string): Promise<AppInfo>;

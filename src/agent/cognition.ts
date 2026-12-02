@@ -12,7 +12,8 @@ const DEEP_PATTERNS = [
   /\b(?:refator|debug|corrij|implement|arquitet|seguran|vulnerab|exploit|pentest|engenharia reversa|revers|bin[aá]ri|firmware|apk|malware|rede|socket|porta|shell|script|typescript|javascript|python|rust|golang|npm|pnpm|yarn|build|teste|erro|bug|api|endpoint|database|sql|git|commit|deploy|docker|kubernetes|regex|performance|otimiz|analis|diagn[oó]stic|site|aplicativo|m[oó]dulo|componente|servidor|cliente|frontend|backend|electron|react|node|sqlite|json|yaml|xml|http|https|tcp|udp|dns|proxy|vpn|criptograf|hash|token|auth|login|permiss)/i,
   /\b(?:crie|construa|desenvolva|monte|gere|escreva)\b.{0,40}\b(?:projeto|sistema|ferramenta|site|app|aplicativo|script|m[oó]dulo|componente|servidor|cli)\b/i,
   /\b(?:leia|analise|inspecione|investigue|compare|extraia)\b.{0,40}\b(?:c[oó]digo|bin[aá]rio|apk|firmware|rede|logs?|configura[cç][aã]o|arquitetura)\b/i,
-  /(?:^|\s)(?:\/ship|\/ultrareview|\/loop)(?:\s|$)/i,
+  /(?:^|\s)(?:\/ship|\/ultrareview|\/loop|\/brain)(?:\s|$)/i,
+  /\b(?:refactor|debug|fix|implement|architect|security|vulnerab|exploit|pentest|reverse|binary|firmware|network|script|build|test|error|bug|endpoint|database|deploy|docker|review|optimize|analyze|diagnos)/i,
 ];
 
 const FAST_PATTERNS = [
@@ -142,9 +143,16 @@ function deriveFact(trace: Pick<ToolTrace, 'name' | 'args' | 'ok'>, output: stri
     const count = output.split(/\r?\n/).filter(line => line.trim()).length;
     return `listado ${target || 'diretório'} (${count} entradas)`;
   }
-  if (trace.name === 'search') {
+  if (trace.name === 'search' || trace.name === 'web_search') {
     const line = usefulLine(output);
     return line ? `busca ${target || ''}: ${line}` : `busca ${target || 'executada'}`;
+  }
+  if (trace.name === 'web_fetch') {
+    return `lido ${target || 'página'}`;
+  }
+  if (trace.name === 'generate_image') {
+    const path = typeof trace.args['outputPath'] === 'string' ? trace.args['outputPath'] : '';
+    return trace.ok ? `imagem gerada: ${path || 'arquivo no workdir'}` : 'geração de imagem falhou';
   }
   if (trace.name === 'run_command') {
     const line = usefulLine(output);
@@ -215,7 +223,8 @@ export function buildPlannerMessages(
     '- Trate a tarefa como engenharia real, não como conversa.',
     '- Respeite Read-Before-Write: inspecione antes de alterar.',
     '- Cada item de atomic_steps deve ser uma única ação executável, não uma lista de ações.',
-    '- Inclua critérios de verificação reais e observáveis.',
+    '- Inclua critérios de verificação reais e observáveis, incluindo validação de sintaxe/typecheck quando houver código.',
+    '- Identifique a linguagem e a extensão corretas de cada arquivo que será criado ou editado.',
     '- Não invente arquivos, APIs, caminhos ou fatos.',
     '- Máximo de 8 itens por array; textos curtos e específicos.',
   ].join('\n');
@@ -275,7 +284,8 @@ export function renderCognitiveContext(
     '- Leia antes de escrever; nunca edite às cegas.',
     '- Não repita a mesma tool call com os mesmos argumentos.',
     '- Preserve erros, diffs e caminhos críticos ao compactar contexto.',
-    '- Antes de entregar, revise criticamente e valide com comandos reais quando houver alteração de código.',
+    '- Antes de entregar, faça a revisão obrigatória de código: sintaxe, delimitadores, imports/tipos, linguagem versus extensão e ausência de caracteres de caixa/arte em código executável.',
+    '- Se a validação automática apontar problema, corrija e valide novamente com comandos reais antes de responder.',
   ].join('\n');
 }
 
@@ -294,8 +304,9 @@ export function buildCriticMessages(
     '{"verdict":"approve|revise","issues":["..."],"revisedAnswer":"..."}',
     'Regras:',
     '- Aprove se a resposta resolve a tarefa, não inventa fatos e respeita a formatação.',
-    '- Peça revisão apenas para bug real, omissão relevante, edge case concreto, recusa indevida ou violação de formatação.',
-    '- Se pedir revisão, forneça revisedAnswer completo, pronto para o usuário, em português.',
+    '- Em código, reprove obrigatoriamente: SyntaxError, delimitador desbalanceado, import/tipo quebrado, linguagem incompatível com a extensão, mistura de sintaxe de outra linguagem e caracteres de caixa/arte (╔, ═, ║, ┌, ─) em código executável fora de comentário/string.',
+    '- Peça revisão para bug real, omissão relevante, edge case concreto, recusa indevida, violação de formatação ou falha na revisão de código.',
+    '- Se pedir revisão, forneça revisedAnswer completo, pronto para o usuário, em português, já com as correções aplicadas.',
     '- Não use tabelas markdown manuais com | e não use linhas --- isoladas.',
     '- Se aprovar, issues deve ser vazio e revisedAnswer deve ser vazio.',
   ].join('\n');

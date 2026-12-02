@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1039,6 +1039,10 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       '/credits',
       '/skills',
       '/thinking',
+      '/brain',
+      '/ship',
+      '/ultrareview',
+      '/loop',
       '/agent',
       '/context',
       '/memory',
@@ -1260,6 +1264,27 @@ function registerIpc(): void {
     engine.hydrate(remaining);
     sendInfo();
     return { messages: remaining, text: target.content };
+  });
+
+  ipcMain.handle(IPC.imageRead, async (_event, rawPath: unknown): Promise<string | null> => {
+    if (typeof rawPath !== 'string' || !rawPath.trim()) return null;
+    const workdir = resolve(engine?.getWorkdir() ?? process.cwd());
+    const target = resolve(workdir, rawPath.trim());
+    const allowed = target === workdir
+      || target.startsWith(`${workdir}\\`)
+      || target.startsWith(`${workdir}/`);
+    if (!allowed) return null;
+    try {
+      const stat = statSync(target);
+      if (!stat.isFile() || stat.size > 20 * 1024 * 1024) return null;
+      const ext = target.split('.').pop()?.toLowerCase() ?? '';
+      const media = ext === 'jpg' || ext === 'jpeg'
+        ? 'image/jpeg'
+        : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/png';
+      return `data:${media};base64,${readFileSync(target).toString('base64')}`;
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle(IPC.commandRun, async (_event, text: unknown): Promise<CommandResult> => {

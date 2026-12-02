@@ -107,14 +107,29 @@ export function permissionDeniedReason(
 ): string | null {
   if (!permissions || permissions.scope === 'all') return null;
 
+  // Geração de imagens grava no disco E usa rede: exige as duas permissões.
+  if (name === 'generate_image') {
+    if (!permissions.files) {
+      return 'permissão de Arquivos desativada (Ctrl+O)';
+    }
+    if (!permissions.web && !permissions.network) {
+      return 'permissão de Rede e APIs externas ou Web e navegador desativada (Ctrl+O)';
+    }
+    return null;
+  }
+
+  // Pesquisa e leitura aberta na internet exigem UMA das duas permissões,
+  // não as duas ao mesmo tempo.
+  if (WEB_TOOLS.has(name)) {
+    if (!permissions.web && !permissions.network) {
+      return 'permissão de Web e navegador ou Rede e APIs externas desativada (Ctrl+O)';
+    }
+    return null;
+  }
+
   const key = toolPermissionKey(name);
   if (key && !permissions[key]) {
     return `permissão de ${labelFor(key)} desativada (Ctrl+O)`;
-  }
-
-  // Ferramentas web também dependem do acesso à rede/APIs externas.
-  if (WEB_TOOLS.has(name) && !permissions.network) {
-    return 'permissão de acesso à rede/APIs externas desativada (Ctrl+O)';
   }
 
   return null;

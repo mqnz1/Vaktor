@@ -4,7 +4,7 @@ export type ThinkingStrategy = 'none' | 'native' | 'scratchpad' | 'two-pass';
 export type Complexity = 'trivial' | 'normal' | 'hard';
 // Esforço aceito pelos provedores. 'auto' = derivado da complexidade.
 export type ThinkingEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type BuiltinProviderId = 'puter' | 'agentrouter' | 'openrouter' | 'numes' | 'nightrouter' | 'requesty' | 'kilo' | 'fta' | 'proxygatellm' | 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'gemini' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter';
+export type BuiltinProviderId = 'puter' | 'agentrouter' | 'openrouter' | 'numes' | 'nightrouter' | 'requesty' | 'kilo' | 'fta' | 'proxygatellm' | 'echo' | 'nvidia' | 'opencode' | 'harbor' | 'gemini' | 'iteracompute' | 'qoder' | 'apinex' | 'deepai' | 'vyceai' | 'qronos' | 'zro' | 'unorouter' | 'llmsrelay';
 /** Provedores embutidos + provedores locais cadastrados via `/provider`. */
 export type ProviderId = BuiltinProviderId | `custom:${string}`;
 

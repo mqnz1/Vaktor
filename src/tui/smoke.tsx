@@ -279,7 +279,7 @@ try {
   const frame0 = setup.captureCharFrame();
   check('logo V visível', frame0.includes('██      ██') && frame0.includes('▀██▀'));
   check('wordmark aktor visível', frame0.includes('aktor'));
-  check('versão pequena no header', frame0.includes('v3.3.31'));
+  check('versão pequena no header', frame0.includes('v3.3.32'));
   check('sombra quadrada removida do V', !frame0.includes('▄▄▄▄'));
   const puterModels = listAllModels().filter(model => model.provider === 'puter');
   check('catálogo Puter completo no menu', puterModels.length === PUTER_MODELS.length);

@@ -76,7 +76,7 @@ export interface EngineSnapshot {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
-  cognition: 'auto' | 'deep';
+  cognition: 'auto' | 'deep' | 'off';
   credits: {
     remainingUsd: number;
     budgetUsd: number;
@@ -112,7 +112,7 @@ export class VaktorEngine {
   private history: ChatMessage[] = [];
   private abort: AbortController | null = null;
   private busy = false;
-  private cognitionMode: 'auto' | 'deep' = 'auto';
+  private cognitionMode: 'auto' | 'deep' | 'off' = 'auto';
   private permissions: ToolPermissions = DEFAULT_TOOL_PERMISSIONS;
 
   constructor(
@@ -217,11 +217,11 @@ export class VaktorEngine {
   }
 
   setCognitionMode(mode: CognitiveMode): void {
-    this.cognitionMode = mode === 'deep' ? 'deep' : 'auto';
+    this.cognitionMode = mode === 'deep' ? 'deep' : mode === 'off' ? 'off' : 'auto';
     this.emitSnapshot();
   }
 
-  getCognitionMode(): 'auto' | 'deep' {
+  getCognitionMode(): 'auto' | 'deep' | 'off' {
     return this.cognitionMode;
   }
 
@@ -355,10 +355,7 @@ export class VaktorEngine {
       const result = state.appMode === 'code'
         ? await controller.complete(this.history, options)
         : await controller.send(this.history, {
-            ...(hooks.signal ? { signal: hooks.signal } : {}),
-            ...(hooks.onToken ? { onToken: hooks.onToken } : {}),
-            ...(hooks.onReasoningToken ? { onReasoningToken: hooks.onReasoningToken } : {}),
-            ...(hooks.onAgentEvent ? { onAgentEvent: hooks.onAgentEvent } : {}),
+            ...options,
             permissions: this.permissions,
           });
 
@@ -489,15 +486,20 @@ export class VaktorEngine {
       if (arg && !['auto', 'deep', 'on', 'off'].includes(arg)) {
         return { text: 'Uso: /brain [auto|deep|on|off]', error: true };
       }
-      const next: 'auto' | 'deep' = arg === 'deep' || arg === 'on'
+      const next: 'auto' | 'deep' | 'off' = arg === 'deep' || arg === 'on'
         ? 'deep'
-        : arg === 'auto' || arg === 'off'
-          ? 'auto'
-          : this.cognitionMode === 'deep'
+        : arg === 'off'
+          ? 'off'
+          : arg === 'auto'
             ? 'auto'
-            : 'deep';
+            : this.cognitionMode === 'deep'
+              ? 'auto'
+              : this.cognitionMode === 'off'
+                ? 'auto'
+                : 'deep';
       this.setCognitionMode(next);
-      return { text: `Cognição: ${next === 'deep' ? 'Deep Brain' : 'Auto'}` };
+      const label = next === 'deep' ? 'Deep Brain' : next === 'off' ? 'Desligado (rápido)' : 'Auto';
+      return { text: `Cognição: ${label}` };
     }
 
     if (command === '/ship' || command === '/entregar') {

@@ -17,6 +17,10 @@ export const CHAT_MODE_PROJECT_REPLY =
   'Para criar site, app ou projeto, habilite o modo code com `/mode code` e envie o pedido novamente. ' +
   'No modo chat eu não escrevo código nem crio arquivos.';
 
+export const CHAT_MODE_WRITE_REPLY =
+  'Para criar ou editar código e arquivos, ative o modo code com `/mode code` e envie o pedido novamente. ' +
+  'No modo chat eu não executo escrita de arquivos, então não aplico essa alteração aqui.';
+
 export function isProjectCreationRequest(text: string): boolean {
   const clean = text.trim();
   if (clean.length < 6) return false;

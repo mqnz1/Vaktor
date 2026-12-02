@@ -1,4 +1,4 @@
-﻿// =============================================================
+// =============================================================
 // App da TUI Solid/OpenTUI: layout, teclado global, chat e
 // sobreposições (menu de modelos).
 // =============================================================
@@ -157,6 +157,7 @@ export function App(props: AppProps) {
   const dims = useTerminalDimensions();
   const renderer = useRenderer();
   const [routerState, setRouterState] = createSignal(props.controller.getState());
+  const [cognition, setCognition] = createSignal<import('../types/index.js').CognitiveMode>('auto');
   props.controller.setOnStateChange?.(setRouterState);
 
   const history: string[] = [];
@@ -531,8 +532,10 @@ export function App(props: AppProps) {
               );
             },
             confirmFn: createConfirmFn(),
+            cognition: cognition(),
           })
         : await props.controller.send(chatHistory(), {
+            cognition: cognition(),
             signal: abort.signal,
             onToken: chunk => {
               setMessages(m =>
@@ -712,6 +715,52 @@ export function App(props: AppProps) {
           props.controller.setThinkingVariant?.(parsed.value === 'auto' ? undefined : parsed.value);
         }
         showToast(status());
+        return;
+      }
+      case '/brain':
+      case '/cognicao':
+      case '/cognição': {
+        const arg = rest[0]?.toLowerCase();
+        if (arg && !['auto', 'deep', 'on', 'off'].includes(arg)) {
+          showToast('Uso: /brain [auto|deep|on|off]');
+          return;
+        }
+        const next: import('../types/index.js').CognitiveMode = arg === 'deep' || arg === 'on'
+          ? 'deep'
+          : arg === 'off'
+            ? 'off'
+            : arg === 'auto'
+              ? 'auto'
+              : cognition() === 'deep' ? 'auto' : cognition() === 'off' ? 'auto' : 'deep';
+        setCognition(next);
+        showToast(
+          `Cognição: ${next === 'deep' ? 'Deep Brain' : next === 'off' ? 'Desligado (rápido)' : 'Auto'}`,
+        );
+        return;
+      }
+      case '/ship':
+      case '/entregar':
+      case '/ultrareview':
+      case '/loop': {
+        if (busy()) {
+          showToast('Aguarde a operação atual terminar');
+          return;
+        }
+        const task = rest.join(' ').trim()
+          || [...messages()].reverse().find(entry => entry.role === 'user')?.content.trim()
+          || '';
+        if (!task) {
+          showToast(`Uso: ${cmd} <tarefa>`);
+          return;
+        }
+        setCognition('deep');
+        const prompt =
+          cmd === '/ship'
+            ? 'Finalize a entrega: inspecione git status/diff, crie branch de trabalho se estiver na principal, valide com comandos reais, faça commit/push e PR via gh quando aplicável, revisando CI e feedback.\n\nTarefa: '
+            : cmd === '/ultrareview'
+              ? 'Faça auditoria adversarial: segurança, bugs lógicos, race conditions, vazamentos e regressões. Classifique achados em CRÍTICO, ALTO, MÉDIO e BAIXO sem --- e sem tabelas com |.\n\nAlvo: '
+              : 'Execute ciclos iterativos até a verificação real passar, lendo erros e corrigindo em sequência, sem repetir chamadas idênticas.\n\nTarefa: ';
+        void submit(`${prompt}${task}`);
         return;
       }
       case '/agent': {

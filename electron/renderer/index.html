@@ -165,6 +165,7 @@
           ></textarea>
           <button class="send-button" id="send-button" type="button" title="Enviar" aria-label="Enviar">
             <svg id="send-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            <span class="mic-bars" id="mic-bars" hidden><i></i><i></i><i></i><i></i><i></i></span>
           </button>
         </div>
         <div class="composer-hint">
@@ -191,6 +192,10 @@
       </div>
     </div>
       </div>
+    </div>
+
+    <div class="attachment-modal" id="attachment-modal" hidden>
+      <img id="attachment-modal-img" alt="Anexo ampliado" />
     </div>
 
     <div class="overlay" id="approval-overlay" hidden>

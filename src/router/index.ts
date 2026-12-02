@@ -913,7 +913,7 @@ export class AIRouter {
   async send(
     messages: ChatMessage[],
     skipCache = false,
-    streaming: Pick<CompleteOptions, 'signal' | 'onToken' | 'onReasoningToken' | 'onAgentEvent' | 'permissions'> = {},
+    streaming: CompleteOptions = {},
   ): Promise<RouterResponse> {
     const agentMode = this.state.appMode === 'code' && this.config.agent.enabled;
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
@@ -935,6 +935,27 @@ export class AIRouter {
     const withSkills = this.applySkills(truncated, lastUserMsg);
     const withResources = this.applyResourcesProfile(withSkills);
     const withSecurity = this.applySecurityProfile(withResources);
+
+    // Modo chat também precisa pesquisar: sem isto o modelo nunca recebe as
+    // ferramentas web e responde que não tem internet. Usamos o mesmo loop do
+    // agente, limitado a web_search/web_fetch e sem escrita nem verificação.
+    const permissions = streaming.permissions;
+    const webAllowed = !permissions
+      || permissions.scope === 'all'
+      || permissions.web
+      || permissions.network;
+    if (!agentMode && this.config.agent.enabled && this.config.agent.allowNetwork && webAllowed) {
+      const chatSystem = withSecurity.find(message => message.role === 'system')?.content;
+      return this.complete(withSecurity, {
+        ...streaming,
+        bypassCache: skipCache,
+        agentMode: true,
+        allowedTools: ['web_search', 'web_fetch', 'generate_image'],
+        verify: false,
+        ...(chatSystem ? { systemPrompt: chatSystem } : {}),
+      });
+    }
+
     return this.complete(withSecurity, { bypassCache: skipCache, ...streaming });
   }
 
@@ -1057,7 +1078,7 @@ export class AIRouter {
             mcpClient: undefined, // MCP seria passado pela TUI se necessário
             model: requestedModel,
             provider: requestedProvider,
-            codeMode: true,
+            codeMode: this.state.appMode === 'code',
             ...(systemPrompt ? { systemPrompt } : {}),
             ...(options.allowedTools ? { allowedTools: options.allowedTools } : {}),
             ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),

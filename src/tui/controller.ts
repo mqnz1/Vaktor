@@ -60,6 +60,12 @@ export interface TuiSendOpts {
   onAgentEvent?: (event: AgentEvent) => void;
   /** Permissões do usuário (Ctrl+O) aplicadas à execução. */
   permissions?: import('../tools/permissions.js').ToolPermissions;
+  /** Rota cognitiva (auto/deep/off), inclusive no modo chat. */
+  cognition?: import('../types/index.js').CognitiveMode;
+  confirmFn?: CompleteOptions['confirmFn'];
+  extraTools?: CompleteOptions['extraTools'];
+  terminalExec?: import('../tools/types.js').TerminalExec;
+  images?: import('../types/index.js').ChatImage[];
 }
 
 export interface TuiController {
@@ -147,6 +153,11 @@ export class RouterController implements TuiController {
       ...(opts?.onReasoningToken ? { onReasoningToken: opts.onReasoningToken } : {}),
       ...(opts?.onAgentEvent ? { onAgentEvent: opts.onAgentEvent } : {}),
       ...(opts?.permissions ? { permissions: opts.permissions } : {}),
+      ...(opts?.cognition ? { cognition: opts.cognition } : {}),
+      ...(opts?.confirmFn ? { confirmFn: opts.confirmFn } : {}),
+      ...(opts?.extraTools ? { extraTools: opts.extraTools } : {}),
+      ...(opts?.terminalExec ? { terminalExec: opts.terminalExec } : {}),
+      ...(opts?.images && opts.images.length > 0 ? { images: opts.images } : {}),
     });
     return {
       text: res.text,

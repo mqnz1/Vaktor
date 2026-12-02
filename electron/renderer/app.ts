@@ -36,16 +36,35 @@ interface Activity {
   title?: string;
 }
 
+interface StreamingSource {
+  title: string;
+  url: string;
+}
+
 interface Streaming {
   runId: string;
   message: UiMessage;
   article: HTMLElement;
   body: HTMLElement;
+  statusEl: HTMLElement;
   activityEl: HTMLElement;
   cognitionEl: HTMLDetailsElement;
   cognitionTextEl: HTMLElement;
   reasoningEl: HTMLDetailsElement;
   reasoningTextEl: HTMLElement;
+  sourcesEl: HTMLElement;
+  sourceListEl: HTMLElement;
+  sourceCountEl: HTMLElement;
+  actionsEl: HTMLElement;
+  followupsEl: HTMLElement;
+  sources: StreamingSource[];
+  /** Pergunta que originou esta resposta (para sugestões contextuais). */
+  prompt: string;
+  revealedWords: number;
+  /** HTML-fonte de cada bloco já renderizado (para atualizar só o que mudou). */
+  blocks: string[];
+  /** Palavras já presentes fora do bloco vivo (último bloco). */
+  committedWords: number;
   raw: string;
   reasoning: string;
   activities: Activity[];
@@ -95,6 +114,9 @@ const introTitle = byId<HTMLElement>('intro-title');
 const composer = byId<HTMLTextAreaElement>('composer');
 const sendButton = byId<HTMLButtonElement>('send-button');
 const sendIcon = byId<HTMLElement>('send-icon');
+const micBars = byId<HTMLElement>('mic-bars');
+const attachmentModal = byId<HTMLElement>('attachment-modal');
+const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
 const configButton = byId<HTMLButtonElement>('config-button');
 const historyButton = byId<HTMLButtonElement>('history-button');
@@ -199,6 +221,27 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif
 
 const ARROW_ICON = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const STOP_ICON = '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>';
+const MIC_ICON = '<path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>';
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+let speechRecognition: SpeechRecognitionLike | null = null;
+let micActive = false;
+let micStream: MediaStream | null = null;
+let micAudioContext: AudioContext | null = null;
+let micFrame = 0;
+let lastPrompt = '';
 
 function uid(): string {
   return globalThis.crypto?.randomUUID?.()
@@ -252,7 +295,7 @@ function renderCodeBlock(language: string, code: string): string {
   ].join('');
 }
 
-function renderMarkdown(source: string): string {
+function renderMarkdownBlocks(source: string): string[] {
   const codeBlocks: Array<{ language: string; code: string }> = [];
   let text = sanitizeMarkdownText(source).replace(/\r\n/g, '\n');
   text = text.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_match, language: string, code: string) => {
@@ -307,7 +350,11 @@ function renderMarkdown(source: string): string {
     out.push(`<p>${renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`);
   }
 
-  return out.join('');
+  return out;
+}
+
+function renderMarkdown(source: string): string {
+  return renderMarkdownBlocks(source).join('');
 }
 
 function commandElement(message: UiMessage): HTMLElement {
@@ -452,10 +499,473 @@ function scrollToBottom(force = false): void {
   });
 }
 
-function createStreaming(message: UiMessage): Streaming {
+function setStreamingStatus(text: string): void {
+  if (!streaming) return;
+  streaming.statusEl.textContent = text;
+  // Com conteúdo já na tela o indicador de thinking sai de cena.
+  streaming.statusEl.hidden = !text || streaming.raw.trim().length > 0;
+}
+
+// Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
+function syncThinkingState(target: Streaming): void {
+  const thinking = target.raw.trim().length === 0;
+  target.article.classList.toggle('is-thinking', thinking);
+  if (!thinking) target.statusEl.hidden = true;
+}
+
+function extractUrls(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s<>"`)\]]+/gi) ?? [];
+  const output: string[] = [];
+  for (const raw of matches) {
+    const url = raw.replace(/[.,;:!?]+$/, '');
+    if (!output.includes(url)) output.push(url);
+  }
+  return output;
+}
+
+function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'fonte';
+  }
+}
+
+function countContentWords(value: string): number {
+  let count = 0;
+  for (const token of value.split(/(\s+|https?:\/\/[^\s<>"`)\]]+)/g).filter(Boolean)) {
+    if (/^\s+$/.test(token)) continue;
+    if (/^https?:\/\//i.test(token)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Percorre apenas `root` (a parte que mudou) e envolve cada palavra NOVA em
+ * `.stream-token`, preservando os nós já animados intactos.
+ * `startIndex` é o índice absoluto da primeira palavra de `root` e `revealFrom`
+ * é o índice já exibido: abaixo disso a palavra já estava na tela e não re-anima.
+ * Retorna o índice absoluto final (total de palavras contadas).
+ */
+function decorate(target: Streaming, root: Node, startIndex: number, revealFrom: number): number {
+  let index = startIndex;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+
+  for (const node of nodes) {
+    const parent = node.parentElement;
+    if (!parent) continue;
+    const value = node.nodeValue ?? '';
+    if (!value.trim()) continue;
+    if (/^(CODE|PRE)$/.test(parent.tagName)) continue;
+    if (parent.closest('.stream-token, .source-chip')) {
+      index += countContentWords(value);
+      continue;
+    }
+
+    const fragment = document.createDocumentFragment();
+    const tokens = value.split(/(\s+|https?:\/\/[^\s<>"`)\]]+)/g).filter(Boolean);
+    for (const token of tokens) {
+      if (/^https?:\/\//i.test(token)) {
+        const url = token.replace(/[.,;:!?]+$/, '');
+        if (!target.sources.some(source => source.url === url)) {
+          target.sources.push({ title: domainOf(url), url });
+        }
+        const chip = document.createElement('a');
+        chip.className = 'source-chip';
+        chip.href = url;
+        chip.target = '_blank';
+        chip.rel = 'noopener noreferrer';
+        chip.innerHTML = '<span class="source-icon"></span>';
+        chip.append(document.createTextNode(domainOf(url)));
+        fragment.append(chip);
+        // Consome um slot de palavra: o chip é contado como 1 em toda passada.
+        index += 1;
+        continue;
+      }
+      if (/^\s+$/.test(token)) {
+        fragment.append(document.createTextNode(token));
+        continue;
+      }
+      if (index >= revealFrom) {
+        const span = document.createElement('span');
+        span.className = 'stream-token';
+        span.textContent = token;
+        fragment.append(span);
+      } else {
+        fragment.append(document.createTextNode(token));
+      }
+      index += 1;
+    }
+    node.replaceWith(fragment);
+  }
+
+  return index;
+}
+
+function renderSources(target: Streaming): void {
+  target.sourceCountEl.textContent = String(target.sources.length);
+  target.sourceListEl.replaceChildren();
+  for (const source of target.sources.slice(0, 12)) {
+    const link = document.createElement('a');
+    link.href = source.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `${source.title} · ${source.url}`;
+    target.sourceListEl.append(link);
+  }
+  target.sourcesEl.hidden = target.sources.length === 0;
+  const avatars = target.sourcesEl.querySelector('.source-avatars');
+  if (avatars) {
+    avatars.replaceChildren();
+    for (const source of target.sources.slice(0, 4)) {
+      const avatar = document.createElement('span');
+      avatar.className = 'source-avatar';
+      avatar.textContent = source.title.slice(0, 1).toUpperCase();
+      avatar.title = source.title;
+      avatars.append(avatar);
+    }
+  }
+}
+
+function renderActions(target: Streaming): void {
+  target.actionsEl.replaceChildren();
+  const actions: Array<{ label: string; title: string; icon: string; run: () => void }> = [
+    {
+      label: 'copiar',
+      title: 'Copiar resposta',
+      icon: '<rect x="7" y="7" width="11" height="12" rx="2"/><path d="M5 15V5h9"/>',
+      run: () => {
+        void copyText(target.raw);
+        toast('Resposta copiada.');
+      },
+    },
+    {
+      label: 'repetir',
+      title: 'Reenviar última pergunta',
+      icon: '<path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/>',
+      run: () => {
+        if (busy) {
+          toast('Aguarde a resposta atual terminar.');
+          return;
+        }
+        const text = lastPrompt || [...messages].reverse().find(m => m.role === 'user')?.content || '';
+        if (!text) return;
+        composer.value = text;
+        resizeComposer();
+        composer.focus();
+      },
+    },
+    {
+      label: 'bom',
+      title: 'Resposta útil',
+      icon: '<path d="M7 10v10H4V10h3Zm0 0 4-7a2 2 0 0 1 3 2l-1 5h5a2 2 0 0 1 2 2l-2 7a2 2 0 0 1-2 1H7"/>',
+      run: () => toast('Obrigado pelo feedback.'),
+    },
+    {
+      label: 'ruim',
+      title: 'Resposta problemática',
+      icon: '<path d="M7 14V4H4v10h3Zm0 0 4 7a2 2 0 0 0 3-2l-1-5h5a2 2 0 0 0 2-2l-2-7a2 2 0 0 0-2-1H7"/>',
+      run: () => toast('Feedback registrado. Tente /ultrareview para revisar.'),
+    },
+  ];
+  for (const action of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.title = action.title;
+    button.setAttribute('aria-label', action.title);
+    button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${action.icon}</svg>`;
+    button.addEventListener('click', action.run);
+    target.actionsEl.append(button);
+  }
+  if (target.sources.length > 0) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sources-toggle';
+    button.textContent = `fontes (${target.sources.length})`;
+    button.addEventListener('click', () => target.sourcesEl.classList.toggle('open'));
+    target.actionsEl.append(button);
+  }
+}
+
+function normalizeTopic(raw: string): string {
+  let topic = raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s"'“”‘’(\[]+/, '')
+    .replace(/[\s"'“”‘’)\].?!:;,]+$/, '')
+    .trim();
+  topic = topic.replace(/^(?:o|a|os|as|um|uma|uns|umas|de|do|da|dos|das|sobre|acerca de)\s+/i, '').trim();
+  topic = topic.replace(/^que\s+/i, '').trim();
+  if (topic.length > 64) {
+    const cut = topic.slice(0, 64);
+    const space = cut.lastIndexOf(' ');
+    topic = cut.slice(0, space > 20 ? space : 64).trim();
+  }
+  return topic;
+}
+
+function ptPlural(word: string): string {
+  const clean = word.trim();
+  if (!clean) return clean;
+  if (/(?:s|x|z)$/i.test(clean)) return clean;
+  if (/ão$/i.test(clean)) return clean.replace(/ão$/i, 'ões');
+  if (/m$/i.test(clean)) return `${clean}ns`;
+  if (/[rlz]$/i.test(clean)) return `${clean}es`;
+  return `${clean}s`;
+}
+
+function pluralTopic(topic: string): string {
+  const parts = topic.split(' ').filter(Boolean);
+  if (parts.length === 0) return topic;
+  const last = parts.pop() as string;
+  return [...parts, ptPlural(last)].join(' ');
+}
+
+function extractTopic(question: string, answer: string): string {
+  const quoted = question.match(/["“'‘]([^"”'’]{2,60})["”'’]/);
+  if (quoted?.[1]) {
+    const topic = normalizeTopic(quoted[1]);
+    if (topic) return topic;
+  }
+
+  const clean = question.replace(/^\/\w+\s*/, '').trim();
+  const patterns = [
+    /^(?:o que (?:é|são|significa|quer dizer|seria)|o que seria|me (?:explique|fale|conte)(?: sobre)?|explique(?:-me)?(?: o que é)?|fale sobre|conte sobre|defina|definição de|definicao de|conceito de|significado de)\s+(.+)$/i,
+    /^(?:como (?:funciona(?:m)?|é|são|foi|foram|se formam?|se forma|se faz|fazer|faz|posso|podemos|usar|criar|crie|construir|montar)|de que forma)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
+    /^(?:por que|porque|porquê)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
+    /^(?:qual|quais)\s+(?:é|são|foi|foram|era|eram)\s+(?:o |a |os |as |um |uma )?(?:principal |principais |melhor |melhores )?(?:diferença(?:s)? entre\s+)?(.+)$/i,
+    /^(?:quando|onde|quem)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
+    /^(?:diferença(?:s)? entre|comparação entre|compare|comparar)\s+(.+)$/i,
+  ];
+  for (const pattern of patterns) {
+    const match = clean.match(pattern);
+    if (match?.[1]) {
+      const topic = normalizeTopic(match[1]);
+      if (topic) return topic;
+    }
+  }
+
+  const whole = normalizeTopic(clean);
+  if (whole && whole.split(' ').length <= 8) return whole;
+
+  const heading = answer.match(/^\s*#{1,4}\s+([^\n#]{3,60})/m);
+  if (heading?.[1]) return normalizeTopic(heading[1]);
+  return '';
+}
+
+type SuggestionKind = 'code' | 'news' | 'compare' | 'natural' | 'how' | 'why' | 'definition' | 'generic';
+
+function suggestionKind(
+  question: string,
+  answer: string,
+  sources: readonly StreamingSource[],
+): SuggestionKind {
+  const q = question.toLowerCase();
+  const both = `${question}\n${answer}`.toLowerCase();
+  if (/```(?:ts|tsx|js|jsx|py|python|go|rs|rust|java|c|cpp|cs|php|rb|ruby|sql|sh|bash)\b/i.test(answer)
+    || /\b(código|codigo|função|funcao|classe|typescript|javascript|python|react|api|bug|erro|refator|implement|algoritmo)\b/.test(q)) {
+    return 'code';
+  }
+  if (sources.length > 0 || /\b(notícia|noticia|atual|hoje|ontem|fonte|fontes|internet|web|202[4-9])\b/.test(q)) {
+    return 'news';
+  }
+  if (/\b(diferença|diferenças|comparar|compare|versus|vs\.?|melhor que)\b/.test(q)) {
+    return 'compare';
+  }
+  if (/\b(iceberg|vulcão|vulcao|montanha|oceano|mar|gelo|clima|planeta|animal|espécie|especie|floresta|rio|terremoto|tsunami|furacão|furacao|buraco negro|estrela|galáxia|galaxia)\b/.test(both)) {
+    return 'natural';
+  }
+  if (/^(como|de que forma)\b/.test(q.trim())) return 'how';
+  if (/^(por que|porque|porquê)\b/.test(q.trim())) return 'why';
+  if (/\b(o que é|o que são|explique|definição|definicao|conceito|significa)\b/.test(q)) {
+    return 'definition';
+  }
+  return 'generic';
+}
+
+function buildFollowups(
+  question: string,
+  answer: string,
+  sources: readonly StreamingSource[],
+): string[] {
+  const topic = extractTopic(question, answer);
+  const kind = suggestionKind(question, answer, sources);
+  const plural = topic ? pluralTopic(topic) : '';
+  const contextual = (value: string): string => (topic ? value : value.replace(/\s+de\s*$/, '').trim());
+  let suggestions: string[] = [];
+
+  switch (kind) {
+    case 'code':
+      suggestions = [
+        'Adicione testes para esse código',
+        'Refatore para melhorar a legibilidade',
+        'Aponte riscos e problemas de segurança',
+        topic ? `Como implementar ${topic} com segurança?` : 'Explique o desempenho e a complexidade',
+      ];
+      break;
+    case 'news':
+      suggestions = [
+        'Resuma as fontes encontradas',
+        'Compare as perspectivas das fontes',
+        'Quais são as implicações práticas?',
+        topic ? `Aprofunde ${topic} com mais fontes` : 'Quais são os fatos confirmados?',
+      ];
+      break;
+    case 'compare':
+      suggestions = [
+        topic ? `Compare ${topic} em custo e desempenho` : 'Compare as alternativas em custo e desempenho',
+        'Quando usar cada alternativa?',
+        'Quais são as vantagens e desvantagens?',
+        topic ? `Mostre um exemplo prático de ${topic}` : 'Mostre um exemplo prático de escolha',
+      ];
+      break;
+    case 'natural':
+      suggestions = [
+        topic ? `Como ${plural} se formam?` : 'Como isso se forma?',
+        /iceberg|gelo|submers|oceano|mar/i.test(`${question}\n${answer}`)
+          ? 'Qual é a diferença entre a parte visível e a submersa?'
+          : 'Quais são as causas e consequências?',
+        topic
+          ? /iceberg|gelo|navega|oceano|mar/i.test(`${question}\n${answer}`)
+            ? `Quais riscos ${plural} representam para a navegação?`
+            : `Quais são os riscos e impactos de ${topic}?`
+          : 'Quais são os riscos e impactos?',
+        topic ? `Quais são exemplos famosos de ${plural}?` : 'Quais são exemplos reais?',
+      ];
+      break;
+    case 'how':
+      suggestions = [
+        'Detalhe o passo a passo',
+        'Quais são os pré-requisitos?',
+        'Quais erros comuns devo evitar?',
+        topic ? `Mostre um exemplo completo de ${topic}` : 'Mostre um exemplo completo',
+      ];
+      break;
+    case 'why':
+      suggestions = [
+        'Quais são as causas principais?',
+        'Quais são as consequências?',
+        'Como isso pode ser comprovado?',
+        'Quais são as exceções?',
+      ];
+      break;
+    case 'definition':
+      suggestions = [
+        topic ? `Como ${topic} funciona na prática?` : 'Como isso funciona na prática?',
+        'Quais são as principais características?',
+        topic ? `Qual é a diferença entre ${topic} e conceitos próximos?` : 'Qual é a diferença para conceitos próximos?',
+        topic ? `Quais são exemplos reais de ${topic}?` : 'Quais são exemplos reais?',
+      ];
+      break;
+    default:
+      suggestions = [
+        topic ? `Explique ${topic} com mais profundidade` : 'Explique com mais profundidade',
+        'Mostre um exemplo prático',
+        'Quais são os pontos principais?',
+        'Quais são os riscos ou limitações?',
+      ];
+  }
+
+  const seen = new Set<string>();
+  return suggestions
+    .map(suggestion => contextual(suggestion.trim()))
+    .filter(suggestion => {
+      if (!suggestion || seen.has(suggestion)) return false;
+      seen.add(suggestion);
+      return true;
+    })
+    .slice(0, 3);
+}
+
+function renderFollowups(target: Streaming): void {
+  target.followupsEl.replaceChildren();
+  const question = target.prompt || lastPrompt || '';
+  const suggestions = buildFollowups(question, target.raw, target.sources);
+  suggestions.forEach((suggestion, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'followup';
+    button.style.setProperty('--i', String(index));
+    button.textContent = suggestion;
+    button.addEventListener('click', () => {
+      composer.value = suggestion;
+      resizeComposer();
+      composer.focus();
+    });
+    target.followupsEl.append(button);
+  });
+}
+
+function startImageReveal(target: Streaming, outputPath: string): void {
+  if (target.article.querySelector(`[data-image-path="${CSS.escape(outputPath)}"]`)) return;
+  const card = document.createElement('div');
+  card.className = 'image-generation-card';
+  card.dataset.imagePath = outputPath;
+  const stage = document.createElement('div');
+  stage.className = 'image-generation-stage';
+  const image = document.createElement('img');
+  image.alt = 'Imagem gerada';
+  const overlay = document.createElement('div');
+  overlay.className = 'image-generation-overlay';
+  const status = document.createElement('p');
+  status.className = 'image-generation-status';
+  status.textContent = 'Getting started.';
+  stage.append(image, overlay);
+  card.append(stage, status);
+  target.article.append(card);
+  scrollToBottom();
+
+  const applyProgress = (progress: number): void => {
+    overlay.style.clipPath =
+      `polygon(0 ${progress}%, 100% ${progress}%, 100% 100%, 0 100%)`;
+    overlay.style.webkitMaskImage = progress <= 0
+      ? 'linear-gradient(to bottom, black -5%, black 100%)'
+      : `linear-gradient(to bottom, transparent ${Math.max(0, progress - 5)}%, transparent ${progress}%, black ${progress + 5}%)`;
+    overlay.style.maskImage = overlay.style.webkitMaskImage;
+  };
+  applyProgress(0);
+
+  const finish = (): void => {
+    clearInterval(timer);
+    applyProgress(100);
+    status.textContent = 'Image created.';
+    card.classList.add('completed');
+    overlay.style.opacity = '0';
+  };
+
+  let timer = 0;
+  window.setTimeout(() => {
+    if (!card.isConnected) return;
+    status.textContent = 'Creating image. May take a moment.';
+    void api.imageRead(outputPath).then(dataUrl => {
+      if (dataUrl && card.isConnected) image.src = dataUrl;
+    }).catch(() => undefined);
+
+    const started = performance.now();
+    timer = window.setInterval(() => {
+      if (!card.isConnected) {
+        clearInterval(timer);
+        return;
+      }
+      const progress = Math.min(100, ((performance.now() - started) / 30000) * 100);
+      applyProgress(progress);
+      if (progress >= 100 || (image.complete && image.naturalWidth > 0)) finish();
+    }, 16);
+  }, 3000);
+}
+
+function createStreaming(message: UiMessage, prompt = ''): Streaming {
   const article = document.createElement('article');
-  article.className = 'msg assistant streaming';
+  article.className = 'msg assistant streaming is-thinking';
   article.dataset.id = message.id;
+  article.dataset.mode = info?.mode === 'code' ? 'code' : 'chat';
+
+  const statusEl = document.createElement('div');
+  statusEl.className = 'shining-text status-line';
+  statusEl.textContent = 'Vaktor is thinking...';
 
   const head = document.createElement('div');
   head.className = 'msg-head';
@@ -487,7 +997,34 @@ function createStreaming(message: UiMessage): Streaming {
   const reasoningText = document.createElement('p');
   reasoning.append(summary, reasoningText);
 
-  article.append(head, body, activityEl, cognition, reasoning);
+  const sourcesEl = document.createElement('section');
+  sourcesEl.className = 'sources-expander';
+  sourcesEl.hidden = true;
+  const sourcesClip = document.createElement('div');
+  const sourcesRow = document.createElement('div');
+  sourcesRow.className = 'sources-row';
+  const avatars = document.createElement('span');
+  avatars.className = 'source-avatars';
+  const count = document.createElement('span');
+  count.className = 'source-count';
+  count.textContent = '0';
+  const sourcesToggleHint = document.createElement('span');
+  sourcesToggleHint.textContent = 'fontes';
+  sourcesRow.append(avatars, count, sourcesToggleHint);
+  const sourceList = document.createElement('div');
+  sourceList.className = 'source-list';
+  sourcesClip.append(sourcesRow, sourceList);
+  sourcesEl.append(sourcesClip);
+
+  const actionsEl = document.createElement('div');
+  actionsEl.className = 'msg-actions';
+  const followupsEl = document.createElement('div');
+  followupsEl.className = 'followups';
+
+  article.append(
+    statusEl, head, body, activityEl, cognition, reasoning,
+    sourcesEl, actionsEl, followupsEl,
+  );
   messagesEl.append(article);
 
   return {
@@ -495,11 +1032,22 @@ function createStreaming(message: UiMessage): Streaming {
     message,
     article,
     body,
+    statusEl,
     activityEl,
     cognitionEl: cognition,
     cognitionTextEl: cognitionText,
     reasoningEl: reasoning,
     reasoningTextEl: reasoningText,
+    sourcesEl,
+    sourceListEl: sourceList,
+    sourceCountEl: count,
+    actionsEl,
+    followupsEl,
+    sources: [],
+    prompt,
+    revealedWords: 0,
+    blocks: [],
+    committedWords: 0,
     raw: '',
     reasoning: '',
     activities: [],
@@ -516,17 +1064,164 @@ function scheduleStreamRender(): void {
   });
 }
 
+/** Re-renderiza o corpo inteiro (só quando um bloco antigo foi reescrito). */
+function rebuildBody(target: Streaming, blocks: string[]): void {
+  target.body.innerHTML = blocks.join('');
+  target.blocks = blocks;
+  settleBody(target);
+}
+
+/** Marca o que já foi exibido para que nada já visível volte a animar. */
+function settleBody(target: Streaming): void {
+  const children = Array.from(target.body.children) as HTMLElement[];
+  const revealFrom = target.revealedWords;
+  let index = 0;
+  for (let i = 0; i < children.length; i += 1) {
+    if (i === children.length - 1) target.committedWords = index;
+    index = decorate(target, children[i], index, revealFrom);
+  }
+  if (children.length === 0) target.committedWords = 0;
+  target.revealedWords = index;
+}
+
+/**
+ * Atualiza o último bloco preservando os nós já renderizados: o delta seguro é
+ * anexado no fim do elemento, então as animações em curso nunca são destruídas.
+ */
+function patchTail(el: HTMLElement, prevSource: string, source: string): HTMLElement {
+  const prevHolder = document.createElement('div');
+  prevHolder.innerHTML = prevSource;
+  const prevInner = prevHolder.firstElementChild?.innerHTML ?? '';
+
+  const holder = document.createElement('div');
+  holder.innerHTML = source;
+  const next = holder.firstElementChild as HTMLElement | null;
+  if (!next) return el;
+
+  if (next.tagName !== el.tagName) {
+    el.replaceWith(next);
+    return next;
+  }
+
+  const nextInner = next.innerHTML;
+  if (nextInner.startsWith(prevInner) && nextInner.length > prevInner.length) {
+    const delta = nextInner.slice(prevInner.length);
+    const probe = document.createElement('div');
+    probe.innerHTML = delta;
+    // Só anexa quando o parser reproduz o delta exatamente (sem desaninhar tags).
+    if (probe.innerHTML === delta) {
+      el.insertAdjacentHTML('beforeend', delta);
+      return el;
+    }
+  }
+
+  el.innerHTML = nextInner;
+  return el;
+}
+
+/**
+ * Aplica os blocos renderizados toque por toque: blocos já exibidos mantêm os
+ * mesmos nós no DOM e só o bloco vivo (ou os blocos novos) é alterado — assim
+ * cada palavra nova continua sendo um nó próprio com animação intacta.
+ */
+function applyStreamBlocks(target: Streaming, blocks: string[]): void {
+  const previous = target.blocks;
+  const count = blocks.length;
+  const prevCount = previous.length;
+
+  const cursor = target.body.querySelector<HTMLElement>(':scope > .stream-cursor');
+  cursor?.remove();
+
+  let common = 0;
+  const maxCommon = Math.min(count, prevCount);
+  while (common < maxCommon && blocks[common] === previous[common]) common += 1;
+
+  const unchanged = prevCount > 0 && count === prevCount && common === prevCount;
+  const tailOnly = prevCount > 0 && count >= prevCount && common === prevCount - 1;
+  const prefixStable = prevCount > 0 && count > prevCount && common === prevCount;
+
+  if (unchanged) {
+    if (cursor) target.body.append(cursor);
+    return;
+  }
+
+  if (!tailOnly && !prefixStable) {
+    rebuildBody(target, blocks);
+    target.blocks = blocks;
+    if (cursor) target.body.append(cursor);
+    return;
+  }
+
+  const children = Array.from(target.body.children) as HTMLElement[];
+  const tailEl = children[prevCount - 1];
+  if (!tailEl && tailOnly) {
+    rebuildBody(target, blocks);
+    target.blocks = blocks;
+    if (cursor) target.body.append(cursor);
+    return;
+  }
+
+  const revealFrom = target.revealedWords;
+  let index = tailOnly ? target.committedWords : revealFrom;
+
+  const region: HTMLElement[] = [];
+  if (tailOnly && tailEl) {
+    region.push(patchTail(tailEl, previous[prevCount - 1], blocks[prevCount - 1]));
+  }
+
+  for (let i = prevCount; i < count; i += 1) {
+    const holder = document.createElement('div');
+    holder.innerHTML = blocks[i];
+    const element = holder.firstElementChild as HTMLElement | null;
+    if (!element) continue;
+    target.body.append(element);
+    region.push(element);
+  }
+
+  let lastStart = index;
+  for (const root of region) {
+    lastStart = index;
+    index = decorate(target, root, index, revealFrom);
+  }
+
+  target.committedWords = lastStart;
+  target.revealedWords = index;
+  target.blocks = blocks;
+
+  if (cursor) target.body.append(cursor);
+}
+
 function renderStream(): void {
   if (!streaming) return;
   const stick = isNearBottom();
-  streaming.body.innerHTML = renderMarkdown(streaming.raw);
+  const blocks = renderMarkdownBlocks(streaming.raw);
+  for (const url of extractUrls(streaming.raw)) {
+    if (!streaming.sources.some(source => source.url === url)) {
+      streaming.sources.push({ title: domainOf(url), url });
+    }
+  }
+  applyStreamBlocks(streaming, blocks);
+  if (!streaming.body.querySelector('.stream-cursor')) {
+    const cursor = document.createElement('span');
+    cursor.className = 'stream-cursor';
+    streaming.body.append(cursor);
+  }
+  syncThinkingState(streaming);
   streaming.reasoningEl.hidden = streaming.reasoning.trim().length === 0;
   streaming.reasoningTextEl.textContent = streaming.reasoning;
   renderActivities(streaming);
+  renderSources(streaming);
   if (stick) scrollToBottom(true);
 }
 
 function renderActivities(target: Streaming): void {
+  const codeMode = info?.mode === 'code';
+  target.article.dataset.mode = codeMode ? 'code' : 'chat';
+  target.activityEl.hidden = !codeMode;
+  if (!codeMode) {
+    target.activityEl.replaceChildren();
+    return;
+  }
   target.activityEl.innerHTML = target.activities
     .map(activity => {
       const title = activity.title ? ` title="${escapeAttr(activity.title)}"` : '';
@@ -554,8 +1249,23 @@ const BROWSER_ACTIVITY_LABELS: Record<string, string> = {
   browser_close: 'Fechando navegador',
 };
 
+// Status sutil durante buscas e leituras na internet; nada é aberto na tela.
+const WEB_ACTIVITY_LABELS: Record<string, string> = {
+  web_search: 'Pesquisando na internet...',
+  web_fetch: 'Lendo página...',
+};
+
+const WEB_RESULT_LABELS: Record<string, string> = {
+  web_search: 'Busca na internet',
+  web_fetch: 'Leitura de página',
+};
+
+function webStatusLabel(name: string): string | null {
+  return WEB_ACTIVITY_LABELS[name] ?? null;
+}
+
 function toolActivityName(name: string): string {
-  return BROWSER_ACTIVITY_LABELS[name] ?? name;
+  return WEB_RESULT_LABELS[name] ?? BROWSER_ACTIVITY_LABELS[name] ?? name;
 }
 
 function addActivity(text: string, state: Activity['state'], title?: string, id?: string): void {
@@ -603,8 +1313,10 @@ function handleToken(event: ChatTokenEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   if (event.kind === 'reasoning') {
     streaming.reasoning += event.chunk;
+    setStreamingStatus('Vaktor is thinking...');
   } else {
     streaming.raw += event.chunk;
+    setStreamingStatus('Respondendo...');
   }
   scheduleStreamRender();
 }
@@ -615,12 +1327,17 @@ function handleAgent(event: ChatAgentEvent): void {
 
   switch (tool.type) {
     case 'tool_start': {
-      const summary = activitySummary(tool.args);
+      const webLabel = webStatusLabel(tool.name);
+      const summary = webLabel ? '' : activitySummary(tool.args);
       addActivity(
-        `${toolActivityName(tool.name)}${summary ? ` · ${summary}` : ''}`,
+        `${webLabel ?? toolActivityName(tool.name)}${summary ? ` · ${summary}` : ''}`,
         'running',
         JSON.stringify(tool.args).slice(0, 600),
         `tool:${tool.name}:${streaming.activities.length}`,
+      );
+      setStreamingStatus(
+        webLabel
+        ?? (tool.name === 'generate_image' ? 'Gerando imagem...' : `${toolActivityName(tool.name)}...`),
       );
       break;
     }
@@ -642,6 +1359,13 @@ function handleAgent(event: ChatAgentEvent): void {
         const duration = typeof tool.args.durationMs === 'number' ? tool.args.durationMs : undefined;
         appendStreamingCommand(command, tool.output ?? tool.preview, tool.ok, duration);
       }
+      if (tool.name === 'generate_image' && tool.ok) {
+        const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
+        const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
+        const path = fromArgs || fromPreview;
+        if (path) startImageReveal(streaming, path);
+      }
+      setStreamingStatus('Respondendo...');
       break;
     }
     case 'verify_start':
@@ -666,11 +1390,13 @@ function handleAgent(event: ChatAgentEvent): void {
         classify: 'Analisando',
         plan: 'Planejando',
         execute: 'Executando',
+        review: 'Revisão de código',
         critic: 'Revisão crítica',
         verify: 'Validando resultado',
         compact: 'Compactando contexto',
       };
       const label = labels[tool.phase] ?? 'Cognição';
+      setStreamingStatus(`${label}...`);
       addActivity(
         `${label}${tool.detail ? ` · ${tool.detail}` : ''}`.slice(0, 180),
         'running',
@@ -706,11 +1432,16 @@ function finishStreaming(result: ChatDone): void {
   current.reasoning = result.reasoning || current.reasoning;
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
-  current.article.classList.remove('streaming');
-  current.body.innerHTML = renderMarkdown(current.raw);
+  current.article.classList.remove('streaming', 'is-thinking');
+  rebuildBody(current, renderMarkdownBlocks(current.raw));
+  current.statusEl.hidden = true;
+  current.statusEl.textContent = '';
   current.reasoningEl.hidden = !current.reasoning.trim();
   current.reasoningTextEl.textContent = current.reasoning;
   renderActivities(current);
+  renderSources(current);
+  renderActions(current);
+  renderFollowups(current);
 
   if (result.agent) {
     addActivity(
@@ -738,8 +1469,10 @@ function finishStreaming(result: ChatDone): void {
 function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
   const current = streaming;
-  current.article.classList.remove('streaming');
+  current.article.classList.remove('streaming', 'is-thinking');
   current.article.classList.add('error');
+  current.statusEl.hidden = true;
+  current.statusEl.textContent = '';
   const message = sanitizeMarkdownText(
     event.aborted
       ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
@@ -747,7 +1480,7 @@ function failStreaming(event: ChatErrorEvent): void {
   );
   current.message.content = message;
   current.message.error = true;
-  current.body.innerHTML = renderMarkdown(message);
+  rebuildBody(current, renderMarkdownBlocks(message));
   current.reasoningEl.hidden = !current.reasoning.trim();
   const cognitiveActivity = current.activities.find(activity => activity.id === 'cognition');
   if (cognitiveActivity) {
@@ -763,12 +1496,115 @@ function failStreaming(event: ChatErrorEvent): void {
   composer.focus();
 }
 
+function speechCtor(): SpeechRecognitionCtor | null {
+  const scope = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
+
+function stopMicAudio(): void {
+  cancelAnimationFrame(micFrame);
+  micFrame = 0;
+  micStream?.getTracks().forEach(track => track.stop());
+  micStream = null;
+  void micAudioContext?.close().catch(() => undefined);
+  micAudioContext = null;
+}
+
+async function startMicAudio(): Promise<void> {
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const AudioCtor = window.AudioContext
+      ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return;
+    micAudioContext = new AudioCtor();
+    const source = micAudioContext.createMediaStreamSource(micStream);
+    const analyser = micAudioContext.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    const values = new Uint8Array(analyser.frequencyBinCount);
+    const bars = [...micBars.querySelectorAll<HTMLElement>('i')];
+    const tick = (): void => {
+      if (!micActive) return;
+      analyser.getByteFrequencyData(values);
+      bars.forEach((bar, index) => {
+        const value = values[Math.min(values.length - 1, 6 + index * 9)] ?? 0;
+        bar.style.transform = `scaleY(${Math.max(0.6, value / 90)})`;
+      });
+      micFrame = requestAnimationFrame(tick);
+    };
+    micFrame = requestAnimationFrame(tick);
+  } catch {
+    // Sem permissão de microfone: as barras continuam com animação CSS.
+  }
+}
+
+function stopMic(): void {
+  speechRecognition?.stop();
+  speechRecognition = null;
+  micActive = false;
+  stopMicAudio();
+  updateSendButton();
+}
+
+function startMic(): void {
+  const Ctor = speechCtor();
+  if (!Ctor) {
+    toast('Reconhecimento de voz indisponível neste navegador; digite a mensagem.');
+    return;
+  }
+  const recognition = new Ctor();
+  recognition.lang = 'pt-BR';
+  recognition.continuous = false;
+  recognition.interimResults = true;
+  recognition.onresult = event => {
+    const result = event.results[0]?.[0];
+    if (result) {
+      composer.value = result.transcript;
+      resizeComposer();
+    }
+  };
+  recognition.onerror = () => {
+    toast('Microfone indisponível; digite a mensagem.');
+    stopMic();
+  };
+  recognition.onend = () => {
+    micActive = false;
+    stopMicAudio();
+    updateSendButton();
+  };
+  try {
+    recognition.start();
+    speechRecognition = recognition;
+    micActive = true;
+    updateSendButton();
+    void startMicAudio();
+  } catch {
+    toast('Não foi possível iniciar o microfone.');
+  }
+}
+
 function updateSendButton(): void {
   sendButton.classList.toggle('stop', busy);
+  sendButton.classList.toggle('mic-active', micActive && !busy);
   sendButton.disabled = false;
-  sendButton.title = busy ? 'Parar resposta' : 'Enviar';
-  sendButton.setAttribute('aria-label', busy ? 'Parar resposta' : 'Enviar');
+  sendIcon.hidden = micActive && !busy;
+  micBars.hidden = !(micActive && !busy);
+  const label = busy ? 'Parar resposta' : micActive ? 'Parar gravação' : 'Enviar';
+  sendButton.title = label;
+  sendButton.setAttribute('aria-label', label);
   sendIcon.innerHTML = busy ? STOP_ICON : ARROW_ICON;
+  if (!micActive && !busy) {
+    sendIcon.innerHTML = composer.value.trim()
+      ? ARROW_ICON
+      : speechCtor()
+        ? MIC_ICON
+        : ARROW_ICON;
+  }
+  for (const bar of micBars.querySelectorAll<HTMLElement>('i')) bar.style.transform = '';
 }
 
 function updateStatusDot(): void {
@@ -800,6 +1636,12 @@ function applyInfo(next: AppInfo | null): void {
   updateStatusDot();
   updateSendButton();
   applyUpdate();
+  const mode = next.mode === 'code' ? 'code' : 'chat';
+  for (const article of messagesEl.querySelectorAll<HTMLElement>('.msg.assistant')) {
+    article.dataset.mode = mode;
+    const activities = article.querySelector<HTMLElement>('.activity-list');
+    if (activities) activities.hidden = mode !== 'code';
+  }
 
   if (!next.ready && next.engineError) {
     showToast(next.engineError);
@@ -854,6 +1696,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     return;
   }
 
+  lastPrompt = text;
   const userMessage: UiMessage = {
     id: uid(),
     role: 'user',
@@ -870,7 +1713,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     createdAt: Date.now(),
   };
   messages.push(assistant);
-  streaming = createStreaming(assistant);
+  streaming = createStreaming(assistant, text);
   setBusy(true);
   scrollToBottom(true);
 
@@ -1374,13 +2217,16 @@ function updateModelBadge(): void {
 }
 
 function updateCognitionToggle(): void {
-  const deep = info?.cognition === 'deep';
-  cognitionToggle.textContent = deep ? 'Deep Brain' : 'Auto';
-  cognitionToggle.classList.toggle('active', deep);
-  cognitionToggle.setAttribute('aria-pressed', deep ? 'true' : 'false');
-  cognitionToggle.title = deep
-    ? 'Deep Brain ativo: raciocínio profundo forçado. Clique para voltar ao modo Auto.'
-    : 'Auto: tarefas técnicas ativam raciocínio profundo automaticamente. Clique para forçar Deep Brain.';
+  const mode = info?.cognition ?? 'auto';
+  cognitionToggle.textContent = mode === 'deep' ? 'Deep Brain' : mode === 'off' ? 'Rápido' : 'Auto';
+  cognitionToggle.classList.toggle('active', mode === 'deep');
+  cognitionToggle.classList.toggle('fast', mode === 'off');
+  cognitionToggle.setAttribute('aria-pressed', mode === 'deep' ? 'true' : 'false');
+  cognitionToggle.title = mode === 'deep'
+    ? 'Deep Brain ativo: raciocínio profundo forçado. Clique para usar o modo Rápido.'
+    : mode === 'off'
+      ? 'Rápido: respostas diretas sem pipeline profundo. Clique para voltar ao modo Auto.'
+      : 'Auto: tarefas técnicas ativam raciocínio profundo automaticamente. Clique para forçar Deep Brain.';
 }
 
 function modelMatches(): ModelOption[] {
@@ -1595,9 +2441,37 @@ async function addImageFiles(files: Iterable<File>): Promise<void> {
   composer.focus();
 }
 
+function openAttachmentModal(dataUrl: string, thumb?: HTMLElement): void {
+  attachmentModalImg.src = dataUrl;
+  attachmentModal.hidden = false;
+  const targetRect = attachmentModalImg.getBoundingClientRect();
+  if (thumb) {
+    const origin = thumb.getBoundingClientRect();
+    const scaleX = Math.max(0.1, origin.width / Math.max(1, targetRect.width));
+    const scaleY = Math.max(0.1, origin.height / Math.max(1, targetRect.height));
+    const dx = origin.left + origin.width / 2 - (targetRect.left + targetRect.width / 2);
+    const dy = origin.top + origin.height / 2 - (targetRect.top + targetRect.height / 2);
+    attachmentModalImg.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleX}, ${scaleY})`;
+  }
+  requestAnimationFrame(() => {
+    attachmentModal.classList.add('visible');
+    attachmentModalImg.style.transform = '';
+  });
+}
+
+function closeAttachmentModal(): void {
+  if (attachmentModal.hidden) return;
+  attachmentModal.classList.remove('visible');
+  window.setTimeout(() => {
+    attachmentModal.hidden = true;
+    attachmentModalImg.removeAttribute('src');
+  }, 180);
+}
+
 function renderAttachments(): void {
   composerAttachments.replaceChildren();
   composerAttachments.hidden = pendingImages.length === 0;
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0);
   for (const image of pendingImages) {
     const thumb = document.createElement('div');
     thumb.className = 'attachment-thumb';
@@ -1615,6 +2489,7 @@ function renderAttachments(): void {
     remove.title = 'Remover imagem';
     remove.setAttribute('aria-label', 'Remover imagem');
     remove.textContent = '×';
+    img.addEventListener('click', () => openAttachmentModal(image.dataUrl, thumb));
     thumb.append(img, name, remove);
     composerAttachments.append(thumb);
   }
@@ -1765,7 +2640,9 @@ function hideUpdateToast(): void {
 
 function resizeComposer(): void {
   composer.style.height = 'auto';
-  composer.style.height = `${Math.min(composer.scrollHeight, 180)}px`;
+  composer.style.height = `${Math.min(composer.scrollHeight, 160)}px`;
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0);
+  if (!busy && !micActive) updateSendButton();
 }
 
 function wireEvents(): void {
@@ -1775,7 +2652,24 @@ function wireEvents(): void {
       showToast('Cancelando...');
       return;
     }
+    if (micActive) {
+      stopMic();
+      return;
+    }
+    if (!composer.value.trim() && speechCtor()) {
+      startMic();
+      return;
+    }
     void submit();
+  });
+
+  attachmentModal.addEventListener('click', event => {
+    if (event.target === attachmentModal || (event.target as Element).closest('#attachment-modal-img') === null) {
+      closeAttachmentModal();
+    }
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !attachmentModal.hidden) closeAttachmentModal();
   });
 
   composer.addEventListener('keydown', event => {
@@ -1967,7 +2861,8 @@ function wireEvents(): void {
   });
 
   cognitionToggle.addEventListener('click', () => {
-    const next = info?.cognition === 'deep' ? 'auto' : 'deep';
+    const current = info?.cognition ?? 'auto';
+    const next = current === 'auto' ? 'deep' : current === 'deep' ? 'off' : 'auto';
     void api.runCommand(`/brain ${next}`)
       .then(result => {
         if (result.error) toast(result.text);

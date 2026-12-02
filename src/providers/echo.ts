@@ -78,6 +78,10 @@ export const ECHO_MODELS: ModelInfo[] = [
   model('claude-sonnet-4-5-20250929', 'Claude Sonnet 4.5', 3.00, 15.00, 200000, 'Sonnet 4.5, código forte'),
   model('claude-sonnet-4-6', 'Claude Sonnet 4.6', 3.00, 15.00, 200000, 'Sonnet 4.6'),
   model('claude-opus-4-8', 'Claude Opus 4.8', 5.00, 25.00, 200000, 'Opus 4.8, topo de linha'),
+  model('claude-opus-5-5', 'Claude Opus 5.5', 5.00, 25.00, 1000000, 'Opus 5.5, geração mais recente'),
+  model('claude-sonnet-5-5', 'Claude Sonnet 5.5', 3.00, 15.00, 1000000, 'Sonnet 5.5, equilíbrio mais recente'),
+  model('claude-haiku-5-5', 'Claude Haiku 5.5', 1.00, 5.00, 200000, 'Haiku 5.5, rápido e econômico'),
+  model('claude-opus-5', 'Claude Opus 5', 5.00, 25.00, 1000000, 'Opus 5'),
   // ── OpenAI ──
   model('gpt-3.5-turbo', 'GPT-3.5 Turbo', 0.50, 1.50, 16384, 'Legado, ainda útil'),
   model('gpt-3.5-turbo-0125', 'GPT-3.5 Turbo 0125', 0.50, 1.50, 16384, 'Revisão janeiro 2025'),
@@ -120,6 +124,9 @@ export const ECHO_MODELS: ModelInfo[] = [
   model('gpt-5-pro-2025-10-06', 'GPT-5 Pro (2025-10-06)', 15.00, 120.00, 400000, 'GPT-5 Pro com data'),
   model('gpt-5-search-api', 'GPT-5 Search', 1.25, 10.00, 128000, 'GPT-5 com busca'),
   model('gpt-5-search-api-2025-10-14', 'GPT-5 Search (10-14)', 1.25, 10.00, 128000, 'Search com data'),
+  model('gpt-5.4-nano', 'GPT-5.4 Nano', 0.05, 0.40, 400000, 'GPT-5.4 nano, o mais econômico'),
+  model('gpt-5.5', 'GPT-5.5', 1.25, 10.00, 1050000, 'GPT-5.5, contexto gigante'),
+  model('gpt-6-luna', 'GPT-6 Luna', 1.25, 10.00, 1050000, 'Geração 6, variante Luna'),
   model('o1', 'o1', 15.00, 60.00, 200000, 'Raciocínio profundo da série o'),
   model('o1-2024-12-17', 'o1 (2024-12-17)', 15.00, 60.00, 200000, 'o1 com data'),
   model('o1-mini', 'o1-mini', 15.00, 60.00, 128000, 'o1 compacto'),
@@ -141,6 +148,14 @@ export const ECHO_MODELS: ModelInfo[] = [
   model('gemini-2.5-flash', 'Gemini 2.5 Flash', 0.30, 2.50, 1048576, 'Flash 2.5, equilibrado'),
   model('gemini-2.5-pro', 'Gemini 2.5 Pro', 1.25, 10.00, 1048576, 'Pro com raciocínio'),
   model('gemini-2.5-flash-image', 'Gemini 2.5 Flash Image', 0.30, 2.50, 1048576, 'Geração de imagens'),
+  model('gemini-3.8-flash', 'Gemini 3.8 Flash', 0.30, 2.50, 1048576, 'Flash mais recente'),
+  model('gemini-3.1-pro', 'Gemini 3.1 Pro', 1.25, 10.00, 1048576, 'Pro com raciocínio'),
+  // ── DeepSeek / xAI / Moonshot / Mistral ──
+  model('deepseek-v4-flash', 'DeepSeek V4 Flash', 0.10, 0.40, 1048576, 'DeepSeek rápido e barato'),
+  model('deepseek-v4-pro', 'DeepSeek V4 Pro', 0.80, 2.40, 1048576, 'DeepSeek Pro para tarefas difíceis'),
+  model('grok-4.5', 'Grok 4.5', 3.00, 15.00, 131072, 'xAI Grok 4.x'),
+  model('kimi-k3.1-pro', 'Kimi K3.1 Pro', 0.70, 3.50, 262144, 'Moonshot Kimi K3.1 Pro'),
+  model('mistral-large-latest', 'Mistral Large (latest)', 2.00, 6.00, 131072, 'Mistral Large mais recente'),
 ];
 
 /** Família do modelo Echo (para agrupar no menu: Anthropic/OpenAI/Gemini). */

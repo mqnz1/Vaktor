@@ -55,6 +55,14 @@ import {
 } from './cognition.js';
 import type { CognitivePlan, WorkingMemory } from './cognition-types.js';
 import { sanitizeMarkdownText } from '../text/sanitize.js';
+import { isCodeWriteTool, withAgentTools } from './tools/index.js';
+import {
+  formatCodeQualityFeedback,
+  validateCodeText,
+  validateWorkspaceFiles,
+  type CodeIssue,
+} from './code-quality.js';
+import { CHAT_MODE_WRITE_REPLY } from './intent.js';
 
 const MAX_TOOL_HISTORY_CHARS = 60_000;
 
@@ -105,9 +113,22 @@ function trimToolHistoryInternal(messages: ChatMessage[]): boolean {
   return changed;
 }
 
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    const output: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      output[key] = canonical((value as Record<string, unknown>)[key]);
+    }
+    return output;
+  }
+  return value;
+}
+
+/** Detecta repetição idêntica mesmo quando o modelo muda a ordem das chaves. */
 function duplicateKey(name: string, args: Record<string, unknown>): string {
   try {
-    return `${name}:${JSON.stringify(args)}`;
+    return `${name}:${JSON.stringify(canonical(args))}`;
   } catch {
     return `${name}:${String(args)}`;
   }
@@ -170,7 +191,9 @@ export async function runAgent(
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
-  const baseToolset: readonly ToolSpec[] = extraTools.length > 0 ? [...TOOLS, ...extraTools] : TOOLS;
+  const baseToolset: readonly ToolSpec[] = withAgentTools(
+    extraTools.length > 0 ? [...TOOLS, ...extraTools] : TOOLS,
+  );
   const toolset = filterToolsByPermissions(baseToolset, permissions);
   const permissionFiltered = toolset.length !== baseToolset.length;
   const allowedTools = options.allowedTools !== undefined
@@ -227,6 +250,7 @@ export async function runAgent(
     ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
     ...(allowedTools !== undefined ? { allowedTools } : {}),
     ...(extraTools.length > 0 ? { extraTools } : {}),
+    tools: toolset,
     ...(security || resources || jailbreak
       ? {
           maxChars:
@@ -249,7 +273,9 @@ export async function runAgent(
     maxOutputChars: Math.max(1000, options.maxOutputChars ?? 20000),
     commandTimeoutMs: Math.max(5000, options.commandTimeoutMs ?? 120000),
     allowedCommands: cloneAllowed(options.allowedCommands ?? DEFAULT_ALLOWED_COMMANDS),
-    allowNetwork: allPermissions ? true : (options.allowNetwork ?? false) && permissions.network,
+    allowNetwork: allPermissions
+      ? true
+      : (options.allowNetwork ?? false) && (permissions.network || permissions.web),
     allowInstall: allPermissions ? true : (options.allowInstall ?? false),
     allowGitWrite: allPermissions ? true : (options.allowGitWrite ?? false),
     allowedDomains: options.allowedDomains ?? [],
@@ -286,6 +312,8 @@ export async function runAgent(
   let lastVerifySignature = '';
   const traces: ToolTrace[] = [];
   const seenCalls = new Set<string>();
+  let qualityAttempts = 0;
+  let qualityTraceCursor = 0;
 
   const usage = (): { inputTokens: number; outputTokens: number; costUsd: number } => ({
     inputTokens,
@@ -342,6 +370,14 @@ export async function runAgent(
 
   const cognitiveRoute = classifyCognition(input, options.cognition ?? 'auto');
   const cognitiveEnabled = cognitiveRoute === 'deep';
+  if (!cognitiveEnabled) {
+    emit({
+      type: 'cognition',
+      phase: 'classify',
+      route: 'fast',
+      detail: 'Pergunta direta; respondendo sem pipeline profundo.',
+    });
+  }
   let cognitivePlan: CognitivePlan | undefined;
   let workingMemory: WorkingMemory | undefined;
   let cognitiveMessageIndex = -1;
@@ -363,6 +399,31 @@ export async function runAgent(
       detail: 'Contexto antigo compactado; erros, diffs e caminhos preservados.',
       ...(workingMemory ? { memory: memorySnapshot(workingMemory) } : {}),
     });
+  };
+
+  const collectQualityIssues = (finalText?: string): CodeIssue[] => {
+    const files = collectModifiedFiles(traces);
+    const issues = files.length > 0 ? validateWorkspaceFiles(workdir, files) : [];
+    if (finalText) issues.push(...validateCodeText(finalText));
+    return issues.slice(0, 20);
+  };
+
+  const requestQualityRepair = (issues: readonly CodeIssue[]): boolean => {
+    if (issues.length === 0 || qualityAttempts >= 2) return false;
+    qualityAttempts += 1;
+    emit({
+      type: 'cognition',
+      phase: 'review',
+      route: cognitiveEnabled ? 'deep' : 'fast',
+      detail: `Revisão automática de código: ${issues.length} problema(s); corrigindo antes de concluir.`,
+    });
+    messages.push({
+      role: 'user',
+      content: formatCodeQualityFeedback(issues),
+      timestamp: Date.now(),
+    });
+    compactHistory();
+    return true;
   };
 
   const cognitiveComplete = async (
@@ -530,6 +591,104 @@ export async function runAgent(
       }
 
       let finalChanged = bestOfNUsed;
+
+      // VERIFY roda ANTES do CRITIC: o revisor recebe a saída real da
+      // validação em vez de afirmar que "está tudo certo" sem evidência.
+      const codeChanged = traces.some(
+        trace => trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'),
+      );
+      const wantVerify = options.verify || (cognitiveEnabled && codeChanged);
+      const verifyCommands = wantVerify ? detectVerification(workdir) : [];
+      const shouldVerify = wantVerify
+        && (options.verifyRunner !== undefined || verifyCommands.length > 0);
+      let verificationSummary: string | undefined;
+
+      if (!shouldVerify) {
+        verificationSummary = wantVerify
+          ? 'Nenhum comando de verificação detectado; validação crítica final aplicada.'
+          : 'Verificação não exigida para esta resposta.';
+        if (wantVerify && cognitiveEnabled && workingMemory) {
+          emit({
+            type: 'cognition',
+            phase: 'verify',
+            route: 'deep',
+            detail: verificationSummary,
+            memory: memorySnapshot(workingMemory),
+          });
+        }
+      } else {
+        verifyRan = true;
+        if (verifyAttempts >= options.verifyMaxAttempts) {
+          return finish(finalText, `Verificação excedeu ${options.verifyMaxAttempts} tentativa(s).`);
+        }
+        verifyAttempts += 1;
+
+        const display = options.verifyRunner
+          ? (describeVerification(verifyCommands) || 'verificação simulada')
+          : describeVerification(verifyCommands);
+        if (cognitiveEnabled && workingMemory) {
+          emit({
+            type: 'cognition',
+            phase: 'verify',
+            route: 'deep',
+            detail: `Validando com ${display}`,
+            memory: memorySnapshot(workingMemory),
+          });
+        }
+        emit({ type: 'verify_start', command: display });
+
+        let run: VerifyResult;
+        try {
+          run = options.verifyRunner
+            ? await options.verifyRunner(verifyAttempts)
+            : await runVerification(verifyCommands, toolContext);
+        } catch (error) {
+          run = {
+            ran: true,
+            ok: false,
+            attempts: verifyAttempts,
+            command: display,
+            output: `erro ao executar verificação: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+
+        verifyCommand = (run.command ?? display) || 'verificação';
+        emit({ type: 'verify_end', ok: run.ok, output: run.output ?? '' });
+        verificationSummary =
+          `Comando: ${verifyCommand}\nResultado: ${run.ok ? 'sucesso' : 'falha'}\n` +
+          `${(run.output ?? '').slice(0, 3000)}`;
+
+        if (run.ok) {
+          verifyOk = true;
+        } else {
+          verifyOk = false;
+          const signature = verificationSignature(run);
+          if (lastVerifySignature && signature === lastVerifySignature) {
+            return finish(finalText, 'A verificação falhou novamente com o mesmo erro; abortando para não repetir.');
+          }
+          lastVerifySignature = signature;
+
+          if (verifyAttempts >= options.verifyMaxAttempts) {
+            return finish(finalText, `Verificação falhou após ${verifyAttempts} tentativa(s).`);
+          }
+
+          const errors = parseVerificationErrors(run.output ?? '');
+          emit({
+            type: 'repair',
+            attempt: verifyAttempts,
+            maxAttempts: options.verifyMaxAttempts,
+            errors,
+          });
+          messages.push({
+            role: 'user',
+            content: formatVerifyFeedback(run),
+            timestamp: Date.now(),
+          });
+          compactHistory();
+          continue;
+        }
+      }
+
       if (cognitiveEnabled && cognitivePlan && workingMemory) {
         syncMemoryStep(workingMemory, cognitivePlan, cognitivePlan.atomic_steps.length + 1);
         emit({
@@ -542,7 +701,7 @@ export async function runAgent(
         });
         try {
           const criticText = await cognitiveComplete(
-            buildCriticMessages(input, finalText, cognitivePlan, workingMemory, traces, undefined),
+            buildCriticMessages(input, finalText, cognitivePlan, workingMemory, traces, verificationSummary),
             1400,
           );
           const critic = parseCriticResponse(criticText);
@@ -556,7 +715,7 @@ export async function runAgent(
             });
           } else if (critic.verdict === 'revise') {
             const revised = critic.revisedAnswer?.trim() ?? '';
-            if (revised && revised !== finalText && criticRevisions < 1) {
+            if (revised && revised !== finalText && criticRevisions < 2) {
               finalText = revised;
               finalChanged = true;
               criticRevisions += 1;
@@ -567,7 +726,7 @@ export async function runAgent(
                 detail: `Crítica aplicada: ${critic.issues[0] ?? 'ajuste de qualidade'}`,
                 memory: memorySnapshot(workingMemory),
               });
-            } else if (criticRevisions < 1 && iterations < maxIterations) {
+            } else if (criticRevisions < 2 && iterations < maxIterations) {
               criticRevisions += 1;
               messages.push({
                 role: 'user',
@@ -606,100 +765,37 @@ export async function runAgent(
         }
       }
 
+      // Revisão obrigatória antes de entregar: arquivos alterados e blocos
+      // de código da resposta precisam passar pela validação determinística.
+      const qualityIssues = collectQualityIssues(finalText);
+      if (qualityIssues.length > 0) {
+        if (requestQualityRepair(qualityIssues)) continue;
+        emit({
+          type: 'error',
+          message: `Revisão automática de código: ${qualityIssues.length} pendência(s) após 2 tentativas.`,
+        });
+      }
+
       if (finalChanged) {
         emit({ type: 'assistant_text', text: sanitizeMarkdownText(finalText) });
       }
       lastText = finalText;
+      return finish(finalText);
+    }
 
-      const codeChanged = traces.some(
-        trace => trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'),
-      );
-      const wantVerify = options.verify || (cognitiveEnabled && codeChanged);
-      const verifyCommands = wantVerify ? detectVerification(workdir) : [];
-      const shouldVerify = wantVerify
-        && (options.verifyRunner !== undefined || verifyCommands.length > 0);
-
-      if (!shouldVerify) {
-        if (wantVerify && cognitiveEnabled && workingMemory) {
-          emit({
-            type: 'cognition',
-            phase: 'verify',
-            route: 'deep',
-            detail: 'Nenhum comando de verificação detectado; validação crítica final aplicada.',
-            memory: memorySnapshot(workingMemory),
-          });
-        }
-        return finish(finalText);
-      }
-
-      verifyRan = true;
-      if (verifyAttempts >= options.verifyMaxAttempts) {
-        return finish(finalText, `Verificação excedeu ${options.verifyMaxAttempts} tentativa(s).`);
-      }
-      verifyAttempts += 1;
-
-      const display = options.verifyRunner
-        ? (describeVerification(verifyCommands) || 'verificação simulada')
-        : describeVerification(verifyCommands);
-      if (cognitiveEnabled && workingMemory) {
+    // Modo chat: nunca executa escrita de arquivos. Em vez de devolver um
+    // erro genérico de ferramenta, orienta a ativar o modo code.
+    if (options.codeMode === false) {
+      const attempted = parsed.calls.find(call => isCodeWriteTool(call.name));
+      if (attempted) {
         emit({
           type: 'cognition',
-          phase: 'verify',
-          route: 'deep',
-          detail: `Validando com ${display}`,
-          memory: memorySnapshot(workingMemory),
+          phase: 'review',
+          route: 'fast',
+          detail: 'Pedido de escrita no modo chat; orientando a ativar /mode code.',
         });
+        return finish(CHAT_MODE_WRITE_REPLY);
       }
-      emit({ type: 'verify_start', command: display });
-
-      let run: VerifyResult;
-      try {
-        run = options.verifyRunner
-          ? await options.verifyRunner(verifyAttempts)
-          : await runVerification(verifyCommands, toolContext);
-      } catch (error) {
-        run = {
-          ran: true,
-          ok: false,
-          attempts: verifyAttempts,
-          command: display,
-          output: `erro ao executar verificação: ${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
-
-      verifyCommand = (run.command ?? display) || 'verificação';
-      emit({ type: 'verify_end', ok: run.ok, output: run.output ?? '' });
-
-      if (run.ok) {
-        verifyOk = true;
-        return finish(finalText);
-      }
-
-      verifyOk = false;
-      const signature = verificationSignature(run);
-      if (lastVerifySignature && signature === lastVerifySignature) {
-        return finish(finalText, 'A verificação falhou novamente com o mesmo erro; abortando para não repetir.');
-      }
-      lastVerifySignature = signature;
-
-      if (verifyAttempts >= options.verifyMaxAttempts) {
-        return finish(finalText, `Verificação falhou após ${verifyAttempts} tentativa(s).`);
-      }
-
-      const errors = parseVerificationErrors(run.output ?? '');
-      emit({
-        type: 'repair',
-        attempt: verifyAttempts,
-        maxAttempts: options.verifyMaxAttempts,
-        errors,
-      });
-      messages.push({
-        role: 'user',
-        content: formatVerifyFeedback(run),
-        timestamp: Date.now(),
-      });
-      compactHistory();
-      continue;
     }
 
     // Há tool calls: valida nomes antes de executar qualquer uma.
@@ -773,8 +869,31 @@ export async function runAgent(
       compactHistory();
     };
 
-    const parallelCalls = runnable.filter(call => !call.serial);
-    const serialCalls = runnable.filter(call => call.serial);
+    // Modo profundo: um passo atômico por resposta. As demais chamadas
+    // voltam para o modelo na próxima iteração, sem serem contabilizadas.
+    let activeCalls = runnable;
+    if (cognitiveEnabled && activeCalls.length > 1) {
+      const deferred = activeCalls.slice(1);
+      toolCalls -= deferred.length;
+      activeCalls = activeCalls.slice(0, 1);
+      emit({
+        type: 'cognition',
+        phase: 'execute',
+        route: 'deep',
+        detail: 'Etapa atômica única; demais chamadas ficam para a próxima iteração.',
+        ...(workingMemory ? { memory: memorySnapshot(workingMemory) } : {}),
+      });
+      messages.push({
+        role: 'user',
+        content:
+          '[sistema] No modo profundo execute apenas UMA ferramenta por resposta. ' +
+          'As demais chamadas deste bloco não foram executadas; continue na próxima iteração.',
+        timestamp: Date.now(),
+      });
+    }
+
+    const parallelCalls = activeCalls.filter(call => !call.serial);
+    const serialCalls = activeCalls.filter(call => call.serial);
 
     if (parallelCalls.length === 1) {
       const call = parallelCalls[0]!;
@@ -795,6 +914,16 @@ export async function runAgent(
     for (const call of serialCalls) {
       emit({ type: 'tool_start', name: call.name, args: call.args });
       recordResult(call, await executeTool(call.name, call.args, toolContext, toolset));
+    }
+
+    // Revisão automática imediatamente após gravar código: sintaxe,
+    // linguagem/extensão, delimitadores e caracteres de arte/caixa.
+    const newTraces = traces.slice(qualityTraceCursor);
+    qualityTraceCursor = traces.length;
+    if (newTraces.some(trace =>
+      trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'))) {
+      const issues = collectQualityIssues();
+      if (requestQualityRepair(issues)) continue;
     }
   }
 

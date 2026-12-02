@@ -30,6 +30,7 @@ import { VYCEAI_MODELS } from './vyceai.js';
 import { QRONOS_MODELS } from './qronos.js';
 import { ZRO_MODELS } from './zro.js';
 import { UNOROUTER_MODELS } from './unorouter.js';
+import { LLMSRELAY_MODELS } from './llmsrelay.js';
 
 /** Campos usados pelo roteamento, pelo menu e pelo cálculo de custo. */
 export interface CatalogModel {
@@ -66,6 +67,7 @@ export const PROVIDER_CATALOGS: Record<string, readonly CatalogModel[]> = {
   qronos: QRONOS_MODELS,
   zro: ZRO_MODELS,
   unorouter: UNOROUTER_MODELS,
+  llmsrelay: LLMSRELAY_MODELS,
 };
 
 /**
@@ -95,6 +97,7 @@ export const PROVIDER_ORDER: ProviderId[] = [
   'deepai',
   'vyceai',
   'nightrouter',
+  'llmsrelay',
 ];
 
 /** Nome da variável de ambiente (sem o sufixo `_API_KEY`). */
@@ -121,6 +124,7 @@ export const PROVIDER_ENV_KEYS: Record<string, string> = {
   apinex: 'APINEX',
   deepai: 'DEEPAI',
   vyceai: 'VYCEAI',
+  llmsrelay: 'LLMSRELAY',
 };
 
 /** Rótulo visível de cada provedor (fonte única para a UI). */
@@ -147,6 +151,7 @@ const BUILTIN_PROVIDER_LABELS = {
   apinex: 'APInex',
   deepai: 'DeepAI',
   vyceai: 'Vyce AI',
+  llmsrelay: 'LLMsRelay',
 } as const satisfies Record<BuiltinProviderId, string>;
 
 /** Rótulos mutáveis: provedores customizados entram em runtime. */

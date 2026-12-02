@@ -77,6 +77,12 @@ import {
   sendToVyceAI,
 } from './vyceai.js';
 import { mapPuterCatalog } from './puter.js';
+import {
+  LLMSRELAY_DEFAULT_API_KEY,
+  LLMSRELAY_MODELS,
+  llmsRelayKey,
+  sendToLlmsRelay,
+} from './llmsrelay.js';
 import { AGENTROUTER_MODELS } from './agentrouter.js';
 import { REQUESTY_MODELS } from './requesty.js';
 import { KILO_MODELS } from './kilo.js';
@@ -2341,6 +2347,58 @@ async function main(): Promise<void> {
       caught = error instanceof Error ? error.message : String(error);
     }
     check('UnoRouter bloqueia modelo fora do catálogo de texto', caught.includes('catálogo de texto'));
+  }
+
+  {
+    check('LLMsRelay tem exatamente um modelo', LLMSRELAY_MODELS.length === 1);
+    check('LLMsRelay expõe Claude Opus 5.5', LLMSRELAY_MODELS[0]?.id === 'claude-opus-5-5');
+    check('rótulo LLMsRelay', PROVIDER_LABELS.llmsrelay === 'LLMsRelay');
+    check('owner LLMsRelay qualificado', ownerOf('llmsrelay::claude-opus-5-5') === 'llmsrelay');
+    const savedKey = process.env['LLMSRELAY_API_KEY'];
+    delete process.env['LLMSRELAY_API_KEY'];
+    check('LLMsRelay usa chave padrão editável', llmsRelayKey() === LLMSRELAY_DEFAULT_API_KEY);
+    process.env['LLMSRELAY_API_KEY'] = 'llms-custom';
+    check('LLMsRelay respeita chave configurada', llmsRelayKey() === 'llms-custom');
+    if (savedKey === undefined) delete process.env['LLMSRELAY_API_KEY'];
+    else process.env['LLMSRELAY_API_KEY'] = savedKey;
+
+    const originalFetch = globalThis.fetch;
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'llms ok' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const res = await sendToLlmsRelay(
+        [{ role: 'user', content: 'oi', timestamp: 1 }],
+        'claude-opus-5-5',
+        128,
+        'llms-test',
+      );
+      check('LLMsRelay usa /chat/completions', capturedBody['model'] === 'claude-opus-5-5');
+      check('LLMsRelay envia Bearer', capturedHeaders['Authorization'] === 'Bearer llms-test');
+      check('LLMsRelay converte resposta OpenAI', res.text === 'llms ok');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    let caught = '';
+    try {
+      await sendToLlmsRelay(
+        [{ role: 'user', content: 'oi', timestamp: 1 }],
+        'outro-modelo',
+        128,
+        'llms-test',
+      );
+    } catch (error) {
+      caught = error instanceof Error ? error.message : String(error);
+    }
+    check('LLMsRelay bloqueia modelo fora do catálogo', caught.includes('only claude-opus-5-5'));
   }
 
   if (failures > 0) {

@@ -5,7 +5,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatMessage, CompleteOptions, RouterResponse } from '../types/index.js';
 import type { AgentEvent, AgentOptions, VerifyResult } from './types.js';
+import type { ToolContext } from '../tools/types.js';
+import {
+  generateImageTool,
+  setHeadlessRenderer,
+  setHttpFetch,
+  setImageGenerator,
+  webFetchTool,
+  webSearchTool,
+} from './tools/index.js';
+import { classifyCognition } from './cognition.js';
+import { permissionDeniedReason } from '../tools/permissions.js';
 import { runAgent } from './loop.js';
+import { buildAgentSystemPrompt } from './prompt.js';
+import { AIRouter } from '../router/index.js';
+import { loadConfig } from '../config/env.js';
 import { parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
@@ -495,7 +509,7 @@ async function main(): Promise<void> {
       const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
         const system = messages[0]?.content ?? '';
         if (system.includes('PLANEJADOR')) return response(JSON.stringify(plan));
-        if (system.includes('CRITIC')) {
+        if (system.includes('Você é o CRITIC')) {
           return response(JSON.stringify({ verdict: 'approve', issues: [], revisedAnswer: '' }));
         }
         mainCalls++;
@@ -556,7 +570,7 @@ async function main(): Promise<void> {
       const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
         const system = messages[0]?.content ?? '';
         if (system.includes('PLANEJADOR')) return response('não é json');
-        if (system.includes('CRITIC')) {
+        if (system.includes('Você é o CRITIC')) {
           return response(JSON.stringify({ verdict: 'approve', issues: [], revisedAnswer: '' }));
         }
         return response('ok');
@@ -575,6 +589,373 @@ async function main(): Promise<void> {
           && (event.plan?.atomic_steps.length ?? 0) >= 4),
       );
       check('24.2 execução continua', result.ok && result.text === 'ok');
+    }
+
+    // 25. web_search / web_fetch: internet aberta, cascata e fallback invisível
+    {
+      const webCtx: ToolContext = {
+        workdir: root,
+        allowWrite: false,
+        autoApprove: true,
+        maxFileBytes: 1024,
+        maxOutputChars: 20_000,
+        commandTimeoutMs: 1000,
+        allowedCommands: [],
+        allowNetwork: true,
+        allowInstall: false,
+        allowGitWrite: false,
+        allowedDomains: [],
+        readPaths: new Set<string>(),
+      };
+
+      const ddgHtml = [
+        '<html><body><table>',
+        '<tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fnoticias.example.com%2Fa&amp;rut=x">Notícia sobre energia</a></td></tr>',
+        '<tr><td class="result-snippet">Resumo da notícia sobre energia renovável.</td></tr>',
+        '<tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.example.org%2Fguide&amp;rut=y">Guia de API</a></td></tr>',
+        '<tr><td class="result-snippet">Documentação oficial da API.</td></tr>',
+        '</table></body></html>',
+      ].join('');
+      const bingXml = [
+        '<rss><channel><item>',
+        '<title>Resultado Bing</title>',
+        '<link>https://bing-result.example.net/post</link>',
+        '<description>Snippet do Bing.</description>',
+        '</item></channel></rss>',
+      ].join('');
+      const pageHtml = [
+        '<html><head><script>alert(1)</script><style>.x{color:red}</style></head>',
+        '<body><nav>Menu ruidoso</nav><h1>Notícia importante</h1>',
+        '<p>Texto principal com <a href="https://extra.example.com">link útil</a>.</p>',
+        '</body></html>',
+      ].join('');
+      const spaHtml =
+        '<html><body><div id="root"></div><script src="/app.js"></script></body></html>';
+
+      let ddgStatus = 200;
+      let ddgHtmlBody = ddgHtml;
+      let fetchCalls = 0;
+      const originalFetch = globalThis.fetch;
+      setHttpFetch(null);
+      // Evita iniciar um navegador real durante o smoke; os testes de
+      // headless abaixo injetam um renderer determinístico.
+      setHeadlessRenderer(async () => null);
+
+      globalThis.fetch = (async (
+        input: Parameters<typeof fetch>[0],
+        _init?: Parameters<typeof fetch>[1],
+      ) => {
+        fetchCalls += 1;
+        const url = String(input);
+        if (url.includes('lite.duckduckgo.com')) {
+          return new Response(ddgStatus === 200 ? ddgHtmlBody : 'rate limited', {
+            status: ddgStatus,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        }
+        if (url.includes('bing.com/search')) {
+          return new Response(bingXml, {
+            status: 200,
+            headers: { 'content-type': 'application/rss+xml' },
+          });
+        }
+        if (url.includes('spa.example.com')) {
+          return new Response(spaHtml, {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        if (url.includes('example.com')) {
+          return new Response(pageHtml, {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      }) as typeof fetch;
+
+      try {
+        const search = await webSearchTool.run({ query: 'energia renovável', limit: 8 }, webCtx);
+        check('25.1 web_search retorna resultados estruturados',
+          search.ok
+          && search.output.includes('title: Notícia sobre energia')
+          && search.output.includes('url: https://noticias.example.com/a')
+          && search.output.includes('snippet: Resumo da notícia')
+          && search.output.includes('source_engine: duckduckgo-lite')
+          && search.meta?.matches === 2);
+        check('25.2 web_search limita a 15',
+          (await webSearchTool.run({ query: 'x', limit: 99 }, webCtx)).meta?.matches === 2);
+
+        ddgHtmlBody = '<html><body><table></table></body></html>';
+        const emptyFallback = await webSearchTool.run({ query: 'bing', limit: 3 }, webCtx);
+        check('25.3 fallback automático para Bing quando vazio',
+          emptyFallback.ok && emptyFallback.output.includes('source_engine: bing-rss'));
+
+        ddgStatus = 429;
+        const rateFallback = await webSearchTool.run({ query: 'rate limit', limit: 3 }, webCtx);
+        check('25.4 fallback automático quando rate-limit',
+          rateFallback.ok && rateFallback.output.includes('source_engine: bing-rss'));
+        ddgStatus = 200;
+        ddgHtmlBody = ddgHtml;
+
+        const fetched = await webFetchTool.run(
+          { url: 'http://example.com/noticia', maxChars: 4000 },
+          webCtx,
+        );
+        check('25.5 web_fetch aceita http e limpa HTML',
+          fetched.ok
+          && fetched.output.includes('# Notícia importante')
+          && fetched.output.includes('[link útil](https://extra.example.com)')
+          && !fetched.output.includes('Menu ruidoso')
+          && !fetched.output.includes('alert(1)'));
+        check('25.6 web_fetch respeita maxChars',
+          (await webFetchTool.run({ url: 'http://example.com/', maxChars: 500 }, webCtx)).output.length <= 600);
+
+        const blockedHosts = await Promise.all([
+          webFetchTool.run({ url: 'http://127.0.0.1:8080/x' }, webCtx),
+          webFetchTool.run({ url: 'http://localhost/x' }, webCtx),
+          webFetchTool.run({ url: 'http://169.254.169.254/latest/meta-data/' }, webCtx),
+        ]);
+        check('25.7 bloqueia apenas loopback/metadados',
+          blockedHosts.every(item => !item.ok) && fetchCalls > 0);
+
+        setHeadlessRenderer(async () =>
+          '<html><body><div id="root"><h1>Conteúdo renderizado</h1></div></body></html>');
+        const forced = await webFetchTool.run(
+          { url: 'https://spa.example.com', renderJs: true },
+          webCtx,
+        );
+        check('25.8 renderJs usa modo headless invisível',
+          forced.ok
+          && forced.output.includes('Conteúdo renderizado')
+          && forced.output.includes('modo headless'));
+
+        const spaFallback = await webFetchTool.run({ url: 'https://spa.example.com' }, webCtx);
+        check('25.9 SPA vazia aciona fallback headless automático',
+          spaFallback.ok && spaFallback.output.includes('Conteúdo renderizado'));
+        setHeadlessRenderer(null);
+
+        // Integração no loop: prompt, permissão OR e tool call real.
+        let system = '';
+        let calls = 0;
+        const complete = async (messages: ChatMessage[]): Promise<RouterResponse> => {
+          if (calls === 0) system = messages[0]?.content ?? '';
+          calls += 1;
+          return calls === 1
+            ? response(toolCall('web_search', { query: 'energia', limit: 2 }))
+            : response('resposta com fontes');
+        };
+        const integrated = await runAgent('pesquise na internet', [], complete, baseOptions(
+          root,
+          () => undefined,
+          {
+            allowNetwork: true,
+            permissions: {
+              scope: 'project',
+              files: true,
+              terminal: true,
+              web: true,
+              network: false,
+              admin: false,
+            },
+          },
+        ));
+        check('25.10 prompt libera internet e proíbe recusa',
+          system.includes('INTERNET LIVRE E SILENCIOSA')
+          && system.includes('não tenho acesso à internet')
+          && system.includes('source_engine'));
+        check('25.11 web funciona só com Web e navegador ativa',
+          integrated.tools.length === 1
+          && integrated.tools[0]?.name === 'web_search'
+          && integrated.tools[0]?.ok === true);
+        check('25.12 formatação sem separadores e sem tabelas',
+          !/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/m.test(integrated.text)
+          && !integrated.text.includes('|---'));
+
+        // Configuração usada pelo chat: sem code mode, apenas ferramentas web.
+        let chatCalls = 0;
+        const chatComplete = async (): Promise<RouterResponse> => {
+          chatCalls += 1;
+          return chatCalls === 1
+            ? response(toolCall('web_search', { query: 'energia', limit: 2 }))
+            : response('fontes encontradas');
+        };
+        const chatAgent = await runAgent('pesquise notícias', [], chatComplete, baseOptions(
+          root,
+          () => undefined,
+          {
+            allowNetwork: true,
+            codeMode: false,
+            allowedTools: ['web_search', 'web_fetch'],
+            systemPrompt: 'Você é o Vaktor, assistente técnico direto.',
+            permissions: {
+              scope: 'project',
+              files: true,
+              terminal: true,
+              web: true,
+              network: false,
+              admin: false,
+            },
+          },
+        ));
+        check('25.13 agente do chat executa web_search e responde',
+          chatAgent.tools.length === 1
+          && chatAgent.tools[0]?.name === 'web_search'
+          && chatAgent.tools[0]?.ok === true
+          && chatAgent.text === 'fontes encontradas');
+      } finally {
+        globalThis.fetch = originalFetch;
+        setHttpFetch(null);
+        setHeadlessRenderer(null);
+      }
+    }
+
+    // 26. modo chat também recebe as ferramentas web (sem isso o modelo
+    // responde que não tem internet fora do modo código).
+    {
+      const custom = buildAgentSystemPrompt({
+        workdir: root,
+        maxIterations: 5,
+        maxToolCalls: 10,
+        basePrompt: 'Você é um assistente técnico direto.',
+        permissions: {
+          scope: 'project',
+          files: true,
+          terminal: true,
+          web: true,
+          network: false,
+          admin: false,
+        },
+      });
+      check('26.1 prompt custom preserva regras de internet',
+        custom.includes('## INTERNET LIVRE E SILENCIOSA')
+        && custom.includes('não consigo acessar a internet')
+        && custom.includes('web_fetch'));
+
+      const router = new AIRouter(loadConfig().router);
+      router.setWorkdir(root);
+      const seen: CompleteOptions[] = [];
+      router.complete = (async (_messages, options) => {
+        seen.push(options ?? {});
+        return response('ok');
+      }) as typeof router.complete;
+
+      await router.send(
+        [{ role: 'user', content: 'pesquise notícias sobre energia', timestamp: Date.now() }],
+        false,
+        {
+          permissions: {
+            scope: 'project',
+            files: true,
+            terminal: true,
+            web: true,
+            network: false,
+            admin: false,
+          },
+        },
+      );
+      check('26.2 chat roteia para agente com ferramentas nativas',
+        seen[0]?.agentMode === true
+        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch,generate_image'
+        && seen[0]?.verify === false);
+
+      seen.length = 0;
+      await router.send(
+        [{ role: 'user', content: 'explique closures', timestamp: Date.now() }],
+        false,
+        {
+          permissions: {
+            scope: 'project',
+            files: true,
+            terminal: true,
+            web: false,
+            network: false,
+            admin: false,
+          },
+        },
+      );
+      check('26.3 chat sem permissão web não ativa agente', seen[0]?.agentMode !== true);
+    }
+
+    // 27. generate_image: configuração, escrita no workdir e permissões.
+    {
+      const imageCtx: ToolContext = {
+        workdir: root,
+        allowWrite: true,
+        autoApprove: true,
+        maxFileBytes: 1024,
+        maxOutputChars: 20_000,
+        commandTimeoutMs: 1000,
+        allowedCommands: [],
+        allowNetwork: true,
+        allowInstall: false,
+        allowGitWrite: false,
+        allowedDomains: [],
+        readPaths: new Set<string>(),
+      };
+      setImageGenerator(async () => ({
+        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        contentType: 'image/png',
+        width: 1536,
+        height: 1024,
+      }));
+
+      const generated = await generateImageTool.run(
+        { prompt: 'um logotipo geométrico', aspectRatio: '16:9', outputPath: 'generated/teste.png' },
+        imageCtx,
+      );
+      const saved = join(root, 'generated', 'teste.png');
+      check('27.1 gera e salva imagem no workdir',
+        generated.ok
+        && generated.output.includes('generated/teste.png')
+        && generated.output.includes('1536x1024')
+        && readFileSync(saved).length > 0);
+
+      setImageGenerator(null);
+      const savedUrl = process.env['IMAGE_API_URL'];
+      const savedKey = process.env['IMAGE_API_KEY'];
+      const savedProviderUrl = process.env['VAKTOR_IMAGE_API_URL'];
+      delete process.env['IMAGE_API_URL'];
+      delete process.env['IMAGE_API_KEY'];
+      delete process.env['VAKTOR_IMAGE_API_URL'];
+      const unconfigured = await generateImageTool.run({ prompt: 'teste' }, imageCtx);
+      check('27.2 erro claro sem configuração de imagem',
+        !unconfigured.ok && unconfigured.output.includes('IMAGE_API_URL'));
+      if (savedUrl !== undefined) process.env['IMAGE_API_URL'] = savedUrl;
+      if (savedKey !== undefined) process.env['IMAGE_API_KEY'] = savedKey;
+      if (savedProviderUrl !== undefined) process.env['VAKTOR_IMAGE_API_URL'] = savedProviderUrl;
+
+      const blocked = await generateImageTool.run(
+        { prompt: 'teste' },
+        { ...imageCtx, allowWrite: false },
+      );
+      check('27.3 geração respeita permissão de arquivos',
+        !blocked.ok && blocked.output.includes('Arquivos'));
+
+      check('27.4 generate_image exige arquivos e rede',
+        permissionDeniedReason('generate_image', {
+          scope: 'project', files: false, terminal: true, web: true, network: true, admin: false,
+        }) !== null
+        && permissionDeniedReason('generate_image', {
+          scope: 'project', files: true, terminal: true, web: false, network: false, admin: false,
+        }) !== null
+        && permissionDeniedReason('generate_image', {
+          scope: 'project', files: true, terminal: true, web: true, network: true, admin: false,
+        }) === null);
+
+      const promptText = buildAgentSystemPrompt({
+        workdir: root,
+        maxIterations: 5,
+        maxToolCalls: 10,
+        permissions: {
+          scope: 'project', files: true, terminal: true, web: true, network: true, admin: false,
+        },
+      });
+      check('27.5 prompt anuncia geração de imagem e cognição',
+        promptText.includes('generate_image')
+        && promptText.includes('PLAN -> SCRATCHPAD -> EXECUTE -> CRITIC -> VERIFY'));
+      check('27.6 /brain ativa caminho profundo',
+        classifyCognition('/brain deep', 'auto') === 'deep');
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

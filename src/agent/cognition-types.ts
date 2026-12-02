@@ -1,5 +1,12 @@
 export type CognitiveRoute = 'fast' | 'deep';
-export type CognitivePhase = 'classify' | 'plan' | 'execute' | 'critic' | 'verify' | 'compact';
+export type CognitivePhase =
+  | 'classify'
+  | 'plan'
+  | 'execute'
+  | 'review'
+  | 'critic'
+  | 'verify'
+  | 'compact';
 
 export interface CognitivePlan {
   intent: string;

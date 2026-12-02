@@ -260,7 +260,8 @@ export function loadConfig(): AppConfig {
     getEnv('APINEX_API_KEY') ||
     getEnv('DEEPAI_CODE_API_KEY') ||
     getEnv('DEEPAI_API_KEY') ||
-    getEnv('VYCEAI_API_KEY');
+    getEnv('VYCEAI_API_KEY') ||
+    getEnv('LLMSRELAY_API_KEY');
 
   const warnings: string[] = [];
 
