@@ -22,6 +22,11 @@ import {
   formatMemoryForDisplay,
   formatPlanForDisplay,
 } from '../../src/agent/cognition-format.js';
+import {
+  playMessageSentSound,
+  playModeSwitchSound,
+  playCompletionSound,
+} from './audio-feedback.js';
 
 declare global {
   interface Window {
@@ -499,12 +504,6 @@ function scrollToBottom(force = false): void {
   });
 }
 
-function setStreamingStatus(text: string): void {
-  if (!streaming) return;
-  streaming.statusEl.textContent = text;
-  // Com conteúdo já na tela o indicador de thinking sai de cena.
-  streaming.statusEl.hidden = !text || streaming.raw.trim().length > 0;
-}
 
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
 function syncThinkingState(target: Streaming): void {
@@ -965,7 +964,7 @@ function createStreaming(message: UiMessage, prompt = ''): Streaming {
 
   const statusEl = document.createElement('div');
   statusEl.className = 'shining-text status-line';
-  statusEl.textContent = 'Vaktor is thinking...';
+  statusEl.textContent = '...';
 
   const head = document.createElement('div');
   head.className = 'msg-head';
@@ -1223,6 +1222,7 @@ function renderActivities(target: Streaming): void {
     return;
   }
   target.activityEl.innerHTML = target.activities
+    .filter(activity => !activity.id.startsWith('tool:') && !activity.id.startsWith('verify:'))
     .map(activity => {
       const title = activity.title ? ` title="${escapeAttr(activity.title)}"` : '';
       return `<span class="activity ${activity.state}"${title}>${escapeHtml(activity.text)}</span>`;
@@ -1313,10 +1313,8 @@ function handleToken(event: ChatTokenEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   if (event.kind === 'reasoning') {
     streaming.reasoning += event.chunk;
-    setStreamingStatus('Vaktor is thinking...');
   } else {
     streaming.raw += event.chunk;
-    setStreamingStatus('Respondendo...');
   }
   scheduleStreamRender();
 }
@@ -1334,10 +1332,6 @@ function handleAgent(event: ChatAgentEvent): void {
         'running',
         JSON.stringify(tool.args).slice(0, 600),
         `tool:${tool.name}:${streaming.activities.length}`,
-      );
-      setStreamingStatus(
-        webLabel
-        ?? (tool.name === 'generate_image' ? 'Gerando imagem...' : `${toolActivityName(tool.name)}...`),
       );
       break;
     }
@@ -1365,7 +1359,6 @@ function handleAgent(event: ChatAgentEvent): void {
         const path = fromArgs || fromPreview;
         if (path) startImageReveal(streaming, path);
       }
-      setStreamingStatus('Respondendo...');
       break;
     }
     case 'verify_start':
@@ -1396,7 +1389,6 @@ function handleAgent(event: ChatAgentEvent): void {
         compact: 'Compactando contexto',
       };
       const label = labels[tool.phase] ?? 'Cognição';
-      setStreamingStatus(`${label}...`);
       addActivity(
         `${label}${tool.detail ? ` · ${tool.detail}` : ''}`.slice(0, 180),
         'running',
@@ -1442,6 +1434,7 @@ function finishStreaming(result: ChatDone): void {
   renderSources(current);
   renderActions(current);
   renderFollowups(current);
+  playCompletionSound();
 
   if (result.agent) {
     addActivity(
@@ -1665,9 +1658,24 @@ async function submit(): Promise<void> {
   }
 
   if (text.startsWith('/') && attachments.length === 0) {
-    composer.value = '';
-    resizeComposer();
-    await runSlash(text);
+    // For /mode command, extract and preserve any trailing text
+    if (text.trim().startsWith('/mode')) {
+      const modeMatch = text.match(/^\/mode\s+(\w+)\s*(.*)/);
+      if (modeMatch) {
+        const remaining = modeMatch[2] || '';
+        composer.value = remaining;
+        resizeComposer();
+        await runSlash(`/mode ${modeMatch[1]}`);
+      } else {
+        composer.value = '';
+        resizeComposer();
+        await runSlash(text);
+      }
+    } else {
+      composer.value = '';
+      resizeComposer();
+      await runSlash(text);
+    }
     return;
   }
 
@@ -1705,6 +1713,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     ...(attachments.length > 0 ? { images: attachments } : {}),
   };
   addMessage(userMessage);
+  playMessageSentSound();
 
   const assistant: UiMessage = {
     id: uid(),
@@ -1750,6 +1759,9 @@ async function runSlash(text: string): Promise<void> {
   }
   if (result.text) addSystem(result.text, Boolean(result.error));
 
+  if (text.trim().startsWith('/mode')) {
+    playModeSwitchSound();
+  }
   if (result.action === 'open-settings') openSettings();
   if (result.action === 'open-history') void openHistory();
   if (result.action === 'open-models') openModelPalette(result.modelFilter);

@@ -151,7 +151,7 @@ export class CmdRunner {
 
       const child = spawn(file, args, {
         cwd: this.cwd,
-        env: { ...process.env },
+        env: { ...process.env, CHCP: '65001' },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -182,8 +182,25 @@ export class CmdRunner {
         if (output.length < MAX_OUTPUT) output += chunk.toString('utf8');
       };
 
+      let streamsEnded = 0;
+
+      const checkFinish = (): void => {
+        if (streamsEnded === 2 && !settled && child.exitCode !== null) {
+          finish(child.exitCode);
+        }
+      };
+
       child.stdout?.on('data', append);
+      child.stdout?.on('end', () => {
+        streamsEnded += 1;
+        checkFinish();
+      });
+
       child.stderr?.on('data', append);
+      child.stderr?.on('end', () => {
+        streamsEnded += 1;
+        checkFinish();
+      });
 
       const killTree = (): void => {
         if (!child.pid) return;
@@ -219,7 +236,11 @@ export class CmdRunner {
         output += `\n${error.message}`;
         finish(1);
       });
-      child.on('close', code => finish(code));
+      child.on('close', code => {
+        if (streamsEnded === 2) {
+          finish(code);
+        }
+      });
     });
   }
 
