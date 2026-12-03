@@ -151,7 +151,7 @@ export class CmdRunner {
 
       const child = spawn(file, args, {
         cwd: this.cwd,
-        env: { ...process.env, CHCP: '65001' },
+        env: { ...process.env },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
