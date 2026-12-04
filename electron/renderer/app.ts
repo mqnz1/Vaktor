@@ -239,6 +239,10 @@ let recordStream: MediaStream | null = null;
 let recordRecorder: MediaRecorder | null = null;
 let recordChunks: Blob[] = [];
 let recordMimeType = '';
+let recordSession = 0;
+let liveTranscriptText = '';
+let liveTranscribeTask: Promise<void> | null = null;
+let liveTranscribePending = false;
 let previewStream: MediaStream | null = null;
 let previewAudioContext: AudioContext | null = null;
 let previewFrame = 0;
@@ -1317,73 +1321,163 @@ function pickRecorderMimeType(): string {
   return '';
 }
 
+function buildRecordBlob(): Blob | null {
+  if (recordChunks.length === 0) return null;
+  const blob = new Blob(recordChunks.slice(), { type: recordMimeType || 'audio/webm' });
+  return blob.size > 0 ? blob : null;
+}
+
+function commonPrefixLength(left: string, right: string): number {
+  const max = Math.min(left.length, right.length);
+  let index = 0;
+  while (index < max && left[index] === right[index]) index += 1;
+  return index;
+}
+
+function appendTranscriptDelta(fullText: string, final = false): void {
+  const clean = fullText.trim();
+  if (!clean) return;
+  const previous = liveTranscriptText;
+  let delta = '';
+  if (!previous) {
+    delta = clean;
+  } else if (clean.startsWith(previous)) {
+    delta = clean.slice(previous.length);
+  } else if (previous.startsWith(clean)) {
+    return;
+  } else {
+    const common = commonPrefixLength(previous, clean);
+    if (!final || common < Math.min(previous.length, clean.length) * 0.6) return;
+    delta = clean.slice(common);
+  }
+  if (clean.length >= previous.length) liveTranscriptText = clean;
+  const piece = delta.trimStart();
+  if (!piece.trim()) return;
+  const current = composer.value;
+  const punctuation = /^[.,!?;:%)]/.test(piece);
+  const separator = current.length > 0 && !/\s$/.test(current) && !punctuation ? ' ' : '';
+  composer.value = `${current}${separator}${piece}`;
+  resizeComposer();
+  composer.focus();
+  const end = composer.value.length;
+  composer.selectionStart = end;
+  composer.selectionEnd = end;
+}
+
+async function transcribeBlob(blob: Blob): Promise<string> {
+  if (blob.size === 0) throw new Error('O audio gravado esta vazio.');
+  const buffer = await blob.arrayBuffer();
+  if (buffer.byteLength === 0) throw new Error('O audio gravado esta vazio.');
+  const result = await api.transcribeAudio({
+    audio: buffer,
+    mimeType: recordMimeType || blob.type || 'audio/webm',
+    language: 'pt',
+    model: info?.voiceModel ?? '',
+  });
+  if (!result.ok) throw new Error(result.error || 'O provedor nao retornou transcricao.');
+  const text = result.text.trim();
+  if (!text) throw new Error('O provedor retornou uma transcricao vazia.');
+  return text;
+}
+
+function requestLiveTranscription(session: number): void {
+  if (!micActive || session !== recordSession) return;
+  if (liveTranscribeTask) {
+    liveTranscribePending = true;
+    return;
+  }
+  const blob = buildRecordBlob();
+  if (!blob) return;
+  let task!: Promise<void>;
+  task = (async () => {
+    try {
+      const text = await transcribeBlob(blob);
+      if (session !== recordSession || !micActive) return;
+      appendTranscriptDelta(text);
+    } catch {
+      liveTranscribePending = false;
+    } finally {
+      if (liveTranscribeTask === task) liveTranscribeTask = null;
+      if (liveTranscribePending && session === recordSession) {
+        liveTranscribePending = false;
+        if (micActive) requestLiveTranscription(session);
+      }
+    }
+  })();
+  liveTranscribeTask = task;
+}
+
 async function finishRecording(): Promise<void> {
-  const chunks = recordChunks;
-  const mimeType = recordMimeType || 'audio/webm';
-  recordChunks = [];
+  const blob = buildRecordBlob();
+  const stream = recordStream;
   recordRecorder = null;
-  stopStream(recordStream);
   recordStream = null;
-  if (chunks.length === 0) {
+  stopStream(stream);
+  if (!blob) {
+    recordChunks = [];
+    recordMimeType = '';
     micActive = false;
     transcribing = false;
     updateSendButton();
     toast('Nenhum audio foi gravado.');
     return;
   }
+  const hadLiveText = liveTranscriptText.length > 0;
   transcribing = true;
   micActive = false;
   updateSendButton();
   try {
-    const blob = new Blob(chunks, { type: mimeType });
-    const result = await api.transcribeAudio({
-      audio: await blob.arrayBuffer(),
-      mimeType,
-      language: 'pt',
-      model: info?.voiceModel ?? '',
-    });
-    if (!result.ok) throw new Error(result.error || 'O provedor nao retornou transcricao.');
-    insertTranscript(result.text);
+    const finalBlob = buildRecordBlob() ?? blob;
+    if (finalBlob.size === 0) throw new Error('O audio gravado esta vazio.');
+    const text = await transcribeBlob(finalBlob);
+    appendTranscriptDelta(text, true);
+    toast(hadLiveText || liveTranscriptText.length > 0 ? 'Transcricao atualizada.' : 'Transcricao inserida.');
   } catch (error) {
-    toast(`Transcricao: ${errorDetail(error)}`);
+    if (liveTranscriptText.length > 0) toast(`Transcricao parcial mantida: ${errorDetail(error)}`);
+    else toast(`Transcricao: ${errorDetail(error)}`);
   } finally {
+    recordChunks = [];
+    recordMimeType = '';
+    micActive = false;
     transcribing = false;
+    liveTranscriptText = '';
+    liveTranscribePending = false;
     updateSendButton();
+    composer.focus();
   }
-}
-
-function insertTranscript(text: string): void {
-  const clean = text.trim();
-  if (!clean) {
-    toast('A transcricao veio vazia.');
-    return;
-  }
-  const prefix = composer.value.trim() ? `${composer.value.trimEnd()} ` : '';
-  composer.value = `${prefix}${clean}`;
-  resizeComposer();
-  composer.focus();
-  composer.selectionStart = composer.value.length;
-  composer.selectionEnd = composer.value.length;
-  toast('Transcricao inserida.');
 }
 
 function stopMic(): void {
   const recorder = recordRecorder;
-  recordRecorder = null;
+  const stream = recordStream;
+  recordSession += 1;
   micActive = false;
-  if (recorder && recorder.state !== 'inactive') {
-    transcribing = true;
-    try {
-      recorder.stop();
-    } catch (error) {
-      transcribing = false;
-      recordChunks = [];
-      toast(`Gravacao: ${errorDetail(error)}`);
-    }
-  }
-  stopStream(recordStream);
   recordStream = null;
+  if (!recorder || recorder.state === 'inactive') {
+    recordRecorder = null;
+    stopStream(stream);
+    if (recordChunks.length > 0) {
+      transcribing = true;
+      updateSendButton();
+      void finishRecording();
+    } else {
+      updateSendButton();
+    }
+    return;
+  }
+  transcribing = true;
   updateSendButton();
+  try {
+    recorder.stop();
+  } catch (error) {
+    recordRecorder = null;
+    recordChunks = [];
+    recordMimeType = '';
+    transcribing = false;
+    updateSendButton();
+    toast(`Gravacao: ${errorDetail(error)}`);
+  }
+  stopStream(stream);
 }
 
 async function startMic(): Promise<void> {
@@ -1392,9 +1486,10 @@ async function startMic(): Promise<void> {
     toast('MediaRecorder indisponivel neste ambiente.');
     return;
   }
+  let stream: MediaStream | null = null;
   try {
     stopMicPreview();
-    const stream = await requestMicStream();
+    stream = await requestMicStream();
     if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
       stopStream(stream);
       throw new Error('Nenhum track de audio ativo.');
@@ -1403,12 +1498,19 @@ async function startMic(): Promise<void> {
     const recorder = mimeType
       ? new MediaRecorder(stream, { mimeType })
       : new MediaRecorder(stream);
+    const session = recordSession + 1;
+    recordSession = session;
     recordStream = stream;
     recordRecorder = recorder;
     recordChunks = [];
     recordMimeType = recorder.mimeType || mimeType || 'audio/webm';
+    liveTranscriptText = '';
+    liveTranscribePending = false;
+    liveTranscribeTask = null;
     recorder.addEventListener('dataavailable', event => {
-      if (event.data.size > 0) recordChunks.push(event.data);
+      if (event.data.size === 0) return;
+      recordChunks.push(event.data);
+      requestLiveTranscription(session);
     });
     recorder.addEventListener('stop', () => {
       void finishRecording();
@@ -1418,17 +1520,21 @@ async function startMic(): Promise<void> {
       toast(`Gravacao: ${errorDetail(error ?? event)}`);
       stopMic();
     });
-    recorder.start(250);
+    recorder.start(1500);
     micActive = true;
     updateSendButton();
     void refreshMicDevices();
   } catch (error) {
-    stopStream(recordStream);
+    stopStream(stream ?? recordStream);
     recordStream = null;
     recordRecorder = null;
     recordChunks = [];
+    recordMimeType = '';
     micActive = false;
     transcribing = false;
+    liveTranscriptText = '';
+    liveTranscribePending = false;
+    liveTranscribeTask = null;
     updateSendButton();
     toast(micErrorMessage(error));
   }

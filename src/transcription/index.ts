@@ -223,6 +223,11 @@ function textFromChat(data: Record<string, unknown>): string {
   return parts.join(' ').trim();
 }
 
+function isMissingAudioReply(text: string): boolean {
+  if (text.length > 320) return false;
+  return /(?:n[aã]o recebi|nenhum (?:arquivo|audio|áudio)|anex(?:e|ar|ado)|upload|envie (?:o )?(?:arquivo|audio|áudio)|didn'?t receive|no audio (?:file|was)|please (?:attach|upload|provide)|cannot (?:access|transcribe).*(?:audio|file))/i.test(text);
+}
+
 async function tryMultipart(
   target: TranscriptionTarget,
   key: string,
@@ -270,7 +275,7 @@ async function tryChatFallback(
     messages: [
       {
         role: 'system',
-        content: 'Transcreva literalmente o audio em portugues. Retorne apenas a transcricao, sem comentarios.',
+        content: 'Voce e um motor de transcricao. O audio esta anexado nesta mensagem como input_audio. Transcreva literalmente em portugues e retorne apenas o texto falado. Nunca diga que nao recebeu arquivo, nunca peca upload e nunca responda como assistente.',
       },
       {
         role: 'user',
@@ -311,6 +316,9 @@ async function tryChatFallback(
   const data = await readJson(response);
   const text = textFromChat(data);
   if (!text) return { ok: false, retry: false, unsupported: false, error: 'O provedor retornou uma transcricao vazia.' };
+  if (isMissingAudioReply(text)) {
+    return { ok: false, retry: false, unsupported: false, error: 'O provedor nao processou o audio enviado.' };
+  }
   return { ok: true, text };
 }
 
