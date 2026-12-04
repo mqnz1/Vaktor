@@ -1721,6 +1721,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
 }
 
 async function runSlash(text: string): Promise<void> {
+  const modeCommand = /^\/(?:mode|modo)(?:\s|$)/i.test(text.trim());
   let result: CommandResult;
   try {
     result = await api.runCommand(text);
@@ -1737,9 +1738,11 @@ async function runSlash(text: string): Promise<void> {
     await sendPrompt(result.prompt);
     return;
   }
-  if (result.text) addSystem(result.text, Boolean(result.error));
+  if (result.text && !(modeCommand && !result.error)) {
+    addSystem(result.text, Boolean(result.error));
+  }
 
-  if (text.trim().startsWith('/mode')) {
+  if (modeCommand) {
     playModeSwitchSound();
   }
   if (result.action === 'open-settings') openSettings();

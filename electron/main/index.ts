@@ -542,6 +542,33 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       };
     })()`);
 
+    checks.modeSwitch = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const intro = document.getElementById('intro');
+      const composer = document.getElementById('composer');
+      const toggle = document.getElementById('mode-toggle');
+      const countMessages = () => document.querySelectorAll('#messages .msg').length;
+      const introVisible = () => Boolean(intro) && !intro.classList.contains('hidden');
+      const snapshot = () => ({
+        mode: toggle?.textContent ?? '',
+        placeholder: composer?.getAttribute('placeholder') ?? '',
+        draft: composer?.value ?? '',
+        introVisible: introVisible(),
+        messages: countMessages()
+      });
+      const beforeMode = toggle?.textContent ?? '';
+      const beforeVisible = introVisible();
+      if (composer) composer.value = 'rascunho de teste';
+      toggle?.click();
+      await sleep(300);
+      const code = snapshot();
+      toggle?.click();
+      await sleep(300);
+      const chat = snapshot();
+      if (composer) composer.value = '';
+      return { beforeMode, beforeVisible, code, chat };
+    })()`);
+
     checks.palette = await target.webContents.executeJavaScript(`(async () => {
       const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       const palette = document.getElementById('command-palette');
@@ -577,11 +604,16 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       await sleep(50);
       const closed = palette?.hidden === true;
       const messagesText = () => document.getElementById('messages')?.innerText ?? '';
+      const modeBeforeEnter = document.getElementById('mode-toggle')?.textContent ?? '';
+      const messagesBeforeEnter = messagesText();
       press('u', { ctrlKey: true });
       await sleep(60);
       press('Enter');
       await sleep(220);
-      const enterExecuted = palette?.hidden === true && /Modo:/.test(messagesText());
+      const modeAfterEnter = document.getElementById('mode-toggle')?.textContent ?? '';
+      const enterExecuted = palette?.hidden === true
+        && modeBeforeEnter !== modeAfterEnter
+        && messagesText() === messagesBeforeEnter;
       press('u', { ctrlKey: true });
       await sleep(60);
       const creditItem = [...(list?.querySelectorAll('.command-item') ?? [])]
@@ -965,6 +997,24 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     checks.messageMenu = { ...menuUi, remaining: remainingAfterRevert };
 
     const dom = checks.dom as Record<string, boolean | string>;
+    const modeSwitchCheck = checks.modeSwitch as {
+      beforeMode: string;
+      beforeVisible: boolean;
+      code: {
+        mode: string;
+        placeholder: string;
+        draft: string;
+        introVisible: boolean;
+        messages: number;
+      };
+      chat: {
+        mode: string;
+        placeholder: string;
+        draft: string;
+        introVisible: boolean;
+        messages: number;
+      };
+    };
     const settingsCheck = checks.settings as Record<string, boolean | string>;
     const escapeCheck = checks.escapeClose as Record<string, boolean>;
     const outsideCheck = checks.outsideClose as Record<string, boolean>;
@@ -1086,6 +1136,18 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && Boolean(dom.shortcuts)
       && dom.modeToggle === 'Chat'
       && /Envie uma mensagem/.test(String(dom.placeholder))
+      && modeSwitchCheck.beforeMode === 'Chat'
+      && modeSwitchCheck.beforeVisible
+      && modeSwitchCheck.code.mode === 'Código'
+      && /tarefa técnica/.test(modeSwitchCheck.code.placeholder)
+      && modeSwitchCheck.code.draft === 'rascunho de teste'
+      && modeSwitchCheck.code.introVisible
+      && modeSwitchCheck.code.messages === 0
+      && modeSwitchCheck.chat.mode === 'Chat'
+      && /Envie uma mensagem/.test(modeSwitchCheck.chat.placeholder)
+      && modeSwitchCheck.chat.draft === 'rascunho de teste'
+      && modeSwitchCheck.chat.introVisible
+      && modeSwitchCheck.chat.messages === 0
       && Boolean(paletteCheck.closedInitially)
       && Boolean(paletteCheck.open)
       && Boolean(paletteCheck.closedByToggle)
