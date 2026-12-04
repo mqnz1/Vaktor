@@ -8,7 +8,7 @@ import { VAKTOR_VERSION } from '../version.js';
 const DEFAULT_REPO = 'mqnz1/Vaktor';
 const DEFAULT_BRANCH = 'main';
 const CHECK_TIMEOUT_MS = 6_000;
-const DEFAULT_INTERVAL_MS = 21_600_000;
+const DEFAULT_INTERVAL_MS = 15 * 60_000;
 
 export interface UpdateInfo {
   currentVersion: string;

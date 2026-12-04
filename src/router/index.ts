@@ -754,7 +754,7 @@ export class AIRouter {
     if (err instanceof Error && err.name === 'AbortError') return false;
     const msg = err instanceof Error ? err.message : String(err);
     return /\b(401|402|403|404|408|409|413|429|500|502|503|504)\b/.test(msg) ||
-      /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|fetch failed|network|timeout/i.test(msg);
+      /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|billing|credit balance|sem creditos|fetch failed|network|timeout/i.test(msg);
   }
 
   private missingKeyMessage(provider: ProviderId, model: string): string {

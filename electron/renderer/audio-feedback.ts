@@ -4,7 +4,17 @@
  */
 
 let audioContext: AudioContext | null = null;
-let soundsEnabled = true;
+const SOUNDS_KEY = 'vaktor.sounds';
+
+function readSoundsEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUNDS_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+let soundsEnabled = readSoundsEnabled();
 
 function getAudioContext(): AudioContext {
   if (!audioContext) {
@@ -64,9 +74,14 @@ export function playCompletionSound(): void {
 
 export function setSoundsEnabled(enabled: boolean): void {
   soundsEnabled = enabled;
+  try {
+    localStorage.setItem(SOUNDS_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Persistencia indisponivel.
+  }
   if (enabled) {
     try {
-      resumeAudioContext();
+      getAudioContext().resume().catch(() => undefined);
     } catch {
       // Ignore
     }
@@ -80,7 +95,11 @@ export function getSoundsEnabled(): boolean {
 // Initialize: unlock audio on first user interaction
 function initAudioUnlock(): void {
   const unlock = (): void => {
-    resumeAudioContext();
+    try {
+      getAudioContext().resume().catch(() => undefined);
+    } catch {
+      // Ignore
+    }
     document.removeEventListener('click', unlock);
     document.removeEventListener('touchend', unlock);
   };

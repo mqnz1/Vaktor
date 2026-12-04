@@ -48,6 +48,7 @@ import type {
   ImageAttachment,
   ModelOption,
   PermissionState,
+  TranscriptionResult,
   UiMessage,
 } from '../shared/contract.js';
 import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
@@ -84,6 +85,7 @@ let adminStatus: AdminStatus = {
 };
 let updateInfo: UpdateInfo | null = null;
 let updateTimer: ReturnType<typeof setInterval> | null = null;
+let lastUpdateCheckAt = 0;
 let approvalWaiters = new Map<
   string,
   { resolve: (approved: boolean) => void; timer: ReturnType<typeof setTimeout> }
@@ -144,6 +146,7 @@ function currentInfo(): AppInfo | null {
     platform: process.platform,
     dataDir,
     ...snapshot,
+    voiceModel: settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || 'whisper-1',
     permissions: settings.getPermissions(),
     admin: adminStatus,
     ...(currentConversationId ? { historyId: currentConversationId } : {}),
@@ -159,8 +162,10 @@ function permissionState(): PermissionState {
   };
 }
 
-async function refreshUpdateInfo(): Promise<UpdateInfo | null> {
+async function refreshUpdateInfo(force = false): Promise<UpdateInfo | null> {
   if (!updateCheckEnabled(true)) return updateInfo;
+  if (!force && Date.now() - lastUpdateCheckAt < 5 * 60_000) return updateInfo;
+  lastUpdateCheckAt = Date.now();
   try {
     const next = await checkForUpdate(app.getVersion());
     if (next) updateInfo = next;
@@ -450,12 +455,29 @@ async function createWindow(): Promise<void> {
     },
   });
 
+  const ses = win.webContents.session;
+  const allowedPermissions = new Set([
+    'media',
+    'microphone',
+    'audioCapture',
+    'mediaKeySystem',
+    'speaker-selection',
+  ]);
+  ses.setPermissionRequestHandler((_contents, permission, callback) => {
+    callback(allowedPermissions.has(permission));
+  });
+  ses.setPermissionCheckHandler((_contents, permission) => allowedPermissions.has(permission));
+  ses.setDevicePermissionHandler(() => true);
+
   win.removeMenu();
   win.on('closed', () => {
     win = null;
   });
   win.on('maximize', () => sendInfo());
   win.on('unmaximize', () => sendInfo());
+  win.on('focus', () => {
+    void refreshUpdateInfo();
+  });
 
   win.webContents.on('before-input-event', (event, input) => {
     if (
@@ -1354,6 +1376,50 @@ function registerIpc(): void {
     return currentInfo();
   });
 
+  ipcMain.handle(IPC.apiKeysOpen, async () => {
+    const error = await shell.openPath(settings.apiKeysPath);
+    return error ? { ok: false, error } : { ok: true };
+  });
+
+  ipcMain.handle(IPC.apiKeysReload, async () => {
+    settings.syncApiKeysFromFile();
+    process.env.VAKTOR_ENV_OVERRIDE = '1';
+    await initEngine();
+    return currentInfo();
+  });
+
+  ipcMain.handle(IPC.voiceModelSet, (_event, value: unknown) => {
+    const model = typeof value === 'string' ? value.trim().slice(0, 80) : '';
+    settings.setSetting('VOICE_TRANSCRIPTION_MODEL', model || null);
+    return currentInfo();
+  });
+
+  ipcMain.handle(IPC.transcribeAudio, async (_event, request: unknown): Promise<TranscriptionResult> => {
+    if (!engine) {
+      return { ok: false, text: '', error: 'Nucleo do Vaktor nao inicializado.' };
+    }
+    if (!request || typeof request !== 'object') {
+      return { ok: false, text: '', error: 'Pedido de transcricao invalido.' };
+    }
+    const raw = request as { audio?: unknown; mimeType?: unknown; language?: unknown };
+    const audio = raw.audio instanceof ArrayBuffer
+      ? new Uint8Array(raw.audio)
+      : raw.audio instanceof Uint8Array
+        ? raw.audio
+        : null;
+    if (!audio || audio.length === 0) {
+      return { ok: false, text: '', error: 'O audio gravado esta vazio.' };
+    }
+    const mimeType = typeof raw.mimeType === 'string' && raw.mimeType.trim()
+      ? raw.mimeType.trim()
+      : 'audio/webm';
+    const language = typeof raw.language === 'string' && raw.language.trim()
+      ? raw.language.trim()
+      : 'pt';
+    const model = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || 'whisper-1';
+    return engine.transcribeAudio(audio, mimeType, model, language);
+  });
+
   ipcMain.handle(IPC.openDiscord, () => openDiscord());
 
   ipcMain.handle(IPC.permissionsGet, (): PermissionState => permissionState());
@@ -1414,7 +1480,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.updateCheck, async () => {
-    const info = await refreshUpdateInfo();
+    const info = await refreshUpdateInfo(true);
     return info && !isUpdateDismissed(info.latestVersion) ? info : null;
   });
 
@@ -1451,6 +1517,7 @@ if (!app.requestSingleInstanceLock()) {
     process.env.VAKTOR_ENV_FILE = configPath;
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     settings.applyStoredSecrets();
+    settings.syncApiKeysFromFile();
     await initializeDatabase();
 
     adminStatus = await detectAdminStatus();

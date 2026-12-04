@@ -105,6 +105,56 @@
             <div class="settings-label">Dados do aplicativo</div>
             <div class="settings-path" id="settings-data-dir">%LOCALAPPDATA%\Vaktor</div>
           </section>
+          <section class="settings-section">
+            <div class="settings-label">Sons da interface</div>
+            <button class="settings-value" id="settings-sounds" type="button">Ativados</button>
+          </section>
+          <section class="settings-section">
+            <div class="settings-label">Microfone</div>
+            <div class="mic-select" id="settings-mic-wrap">
+              <button
+                class="settings-value mic-trigger"
+                id="settings-mic"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                  <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/>
+                  <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>
+                </svg>
+                <span class="mic-trigger-label" id="settings-mic-label">Padrão do sistema</span>
+                <svg class="mic-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+              <div class="mic-popover" id="settings-mic-popover" hidden>
+                <div class="mic-popover-head">
+                  <span>Dispositivos de entrada</span>
+                  <button class="mic-refresh" id="settings-mic-refresh" type="button">Atualizar</button>
+                </div>
+                <div class="mic-options" id="settings-mic-options" role="listbox" aria-label="Microfones"></div>
+              </div>
+              <div class="mic-level">
+                <span class="mic-level-label">Nível</span>
+                <div class="mic-level-track">
+                  <i class="mic-level-fill" id="settings-mic-level"></i>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="settings-section">
+            <div class="settings-label">Modelo de transcrição</div>
+            <input
+              class="settings-value settings-input"
+              id="settings-voice-model"
+              type="text"
+              value="whisper-1"
+              placeholder="whisper-1"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </section>
           <button class="button wide" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
           <button class="button wide" id="settings-discord" type="button">Discord</button>
           <button class="button wide" id="settings-reload" type="button">Recarregar núcleo</button>
@@ -113,7 +163,9 @@
 
         <div class="api-editor" id="api-editor" hidden>
           <button class="back-button" id="api-back" type="button">Voltar</button>
-          <p class="settings-hint">As chaves ficam em <span id="api-data-dir">%LOCALAPPDATA%\Vaktor</span> e são protegidas pelo safeStorage quando disponível.</p>
+          <p class="settings-hint">As chaves ficam em <span id="api-data-dir">%LOCALAPPDATA%\Vaktor</span> e são protegidas pelo safeStorage quando disponível. O arquivo <code>api-keys.txt</code> permite edição externa.</p>
+          <button class="button wide" id="api-open-file" type="button">Abrir api-keys.txt</button>
+          <button class="button wide" id="api-reload-file" type="button">Recarregar chaves do arquivo</button>
           <div class="api-key-list" id="api-key-list"></div>
           <button class="button wide" id="api-key-add" type="button">Adicionar chave personalizada</button>
           <button class="button primary wide" id="api-save" type="button">Salvar chaves</button>

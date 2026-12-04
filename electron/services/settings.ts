@@ -29,6 +29,7 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
   { key: 'KILO_API_KEY', label: 'Kilo', group: 'Roteadores' },
   { key: 'FTAI_API_KEY', label: 'FT AI', group: 'Roteadores' },
   { key: 'NVIDIA_API_KEY', label: 'NVIDIA', group: 'Provedores' },
+  { key: 'APINEX_API_KEY', label: 'APINEX', group: 'Provedores' },
   { key: 'OPENCODE_API_KEY', label: 'OpenCode', group: 'Roteadores' },
   { key: 'HARBOR_API_KEY', label: 'Harbor', group: 'Roteadores' },
   { key: 'AGENTROUTER_API_KEY', label: 'AgentRouter', group: 'Roteadores' },
@@ -87,6 +88,7 @@ export class SettingsStore {
   readonly settingsPath: string;
   readonly secretsPath: string;
   readonly legacySecretsPath: string;
+  readonly apiKeysPath: string;
   readonly runsDir: string;
   readonly logsDir: string;
 
@@ -94,6 +96,7 @@ export class SettingsStore {
     this.settingsPath = join(dataDir, 'settings.ini');
     this.secretsPath = join(dataDir, 'secrets.bin');
     this.legacySecretsPath = join(dataDir, 'secrets.json');
+    this.apiKeysPath = join(dataDir, 'api-keys.txt');
     this.runsDir = join(dataDir, 'runs');
     this.logsDir = join(dataDir, 'logs');
   }
@@ -104,6 +107,19 @@ export class SettingsStore {
     mkdirSync(this.logsDir, { recursive: true });
     for (const file of [join(this.logsDir, 'vaktor.log'), join(this.logsDir, 'error.log')]) {
       if (!existsSync(file)) writeFileSync(file, '', 'utf8');
+    }
+    if (!existsSync(this.apiKeysPath)) {
+      writeFileSync(
+        this.apiKeysPath,
+        [
+          '# Vaktor - chaves de API',
+          '# Formato: NOME_DA_CHAVE=valor',
+          '# Linhas em branco ou com # sao ignoradas.',
+          '# Edite este arquivo e use "Recarregar chaves" no aplicativo.',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
     }
     if (!existsSync(this.settingsPath)) {
       const template = templateCandidates.find(candidate => existsSync(candidate));
@@ -290,8 +306,48 @@ export class SettingsStore {
     return secrets;
   }
 
+  readApiKeyFile(): Record<string, string> {
+    const values: Record<string, string> = {};
+    for (const line of parseSettings(readText(this.apiKeysPath))) {
+      const key = line.key.toUpperCase();
+      if (!ENV_KEY.test(key)) continue;
+      values[key] = line.value;
+    }
+    return values;
+  }
+
+  mergeApiKeyFile(secrets: Record<string, string>): Record<string, string> {
+    const fileKeys = this.readApiKeyFile();
+    for (const [key, value] of Object.entries(fileKeys)) {
+      if (value) secrets[key] = value;
+      else delete secrets[key];
+    }
+    return secrets;
+  }
+
+  syncApiKeysFromFile(): Record<string, string> {
+    const secrets = this.mergeApiKeyFile(this.readSecrets());
+    this.saveSecrets(secrets);
+    this.applySecrets(secrets);
+    return secrets;
+  }
+
+  private writeApiKeyFile(secrets: Record<string, string>): void {
+    const lines = [
+      '# Vaktor - chaves de API',
+      '# Formato: NOME_DA_CHAVE=valor',
+      '# Linhas em branco ou com # sao ignoradas.',
+      '',
+      ...Object.keys(secrets)
+        .sort()
+        .map(key => `${key}=${secrets[key]}`),
+      '',
+    ];
+    writeAtomic(this.apiKeysPath, lines.join('\n'));
+  }
+
   listApiKeys(): ApiKeyEntry[] {
-    const secrets = this.readSecrets();
+    const secrets = this.mergeApiKeyFile(this.readSecrets());
     const entries: ApiKeyEntry[] = KNOWN_KEYS.map(entry => ({
       ...entry,
       value: secrets[entry.key] ?? '',
@@ -318,6 +374,7 @@ export class SettingsStore {
       if (value) secrets[key] = value;
     }
     this.saveSecrets(secrets);
+    this.writeApiKeyFile(secrets);
   }
 
   appendLog(stream: 'vaktor' | 'error', message: string): void {

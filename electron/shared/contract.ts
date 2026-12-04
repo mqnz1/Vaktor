@@ -100,6 +100,7 @@ export interface AppInfo {
   cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
   historyId?: string;
+  voiceModel: string;
   update?: AppUpdate;
   permissions: PermissionSettings;
   admin: AdminStatus;
@@ -184,6 +185,19 @@ export interface ApiKeyEntry {
   custom?: boolean;
 }
 
+export interface TranscriptionRequest {
+  audio: ArrayBuffer;
+  mimeType: string;
+  language?: string;
+}
+
+export interface TranscriptionResult {
+  ok: boolean;
+  text: string;
+  error?: string;
+  provider?: string;
+}
+
 export const IPC = {
   info: 'vaktor:info',
   reloadEngine: 'vaktor:engine-reload',
@@ -206,6 +220,10 @@ export const IPC = {
   historyDelete: 'vaktor:history-delete',
   apiKeysList: 'vaktor:api-keys-list',
   apiKeysSave: 'vaktor:api-keys-save',
+  apiKeysOpen: 'vaktor:api-keys-open',
+  apiKeysReload: 'vaktor:api-keys-reload',
+  voiceModelSet: 'vaktor:voice-model-set',
+  transcribeAudio: 'vaktor:transcribe-audio',
   openDiscord: 'vaktor:open-discord',
   permissionsGet: 'vaktor:permissions-get',
   permissionsSave: 'vaktor:permissions-save',
@@ -269,6 +287,10 @@ export interface VaktorApi {
   deleteHistory(id: string): Promise<HistoryConversation[]>;
   listApiKeys(): Promise<ApiKeyEntry[]>;
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
+  openApiKeysFile(): Promise<{ ok: boolean; error?: string }>;
+  reloadApiKeysFile(): Promise<AppInfo>;
+  setVoiceModel(model: string): Promise<AppInfo>;
+  transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
   openDiscord(): Promise<{ ok: boolean; error?: string }>;
   getPermissions(): Promise<PermissionState>;
   savePermissions(settings: PermissionSettings): Promise<PermissionState>;

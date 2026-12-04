@@ -19,6 +19,45 @@ function cleanOutput(value: string): string {
     .trim();
 }
 
+function decodeUtf16Be(buffer: Buffer): string {
+  const swapped = new Uint8Array(buffer);
+  for (let index = 0; index + 1 < swapped.length; index += 2) {
+    const first = swapped[index];
+    swapped[index] = swapped[index + 1];
+    swapped[index + 1] = first;
+  }
+  return Buffer.from(swapped).toString('utf16le');
+}
+
+function decodeOutput(chunks: readonly Uint8Array[]): string {
+  const buffer = Buffer.concat(chunks.map(chunk => new Uint8Array(chunk)));
+  if (buffer.length === 0) return '';
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer.subarray(2).toString('utf16le');
+  }
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+    return decodeUtf16Be(buffer.subarray(2));
+  }
+  if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    return buffer.subarray(3).toString('utf8');
+  }
+
+  const sample = buffer.subarray(0, Math.min(buffer.length, 4096));
+  let evenZeros = 0;
+  let oddZeros = 0;
+  for (let index = 0; index + 1 < sample.length; index += 2) {
+    if (sample[index] === 0) evenZeros += 1;
+    if (sample[index + 1] === 0) oddZeros += 1;
+  }
+  if (oddZeros > sample.length / 8 && oddZeros > evenZeros * 4) {
+    return buffer.toString('utf16le').replace(/^\uFEFF/, '');
+  }
+  if (evenZeros > sample.length / 8 && evenZeros > oddZeros * 4) {
+    return decodeUtf16Be(buffer).replace(/^\uFEFF/, '');
+  }
+  return buffer.toString('utf8').replace(/^\uFEFF/, '');
+}
+
 function stripQuotes(value: string): string {
   return value.trim().replace(/^["']|["']$/g, '').trim();
 }
@@ -144,14 +183,20 @@ export class CmdRunner {
       : ['-lc', trimmed];
 
     return new Promise<CmdResult>(resolvePromise => {
-      let output = '';
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
       let timedOut = false;
       let canceled = false;
       let settled = false;
 
       const child = spawn(file, args, {
         cwd: this.cwd,
-        env: { ...process.env },
+        env: {
+          ...process.env,
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+          NO_COLOR: '1',
+        },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -164,9 +209,13 @@ export class CmdRunner {
         clearTimeout(timer);
         this.child = null;
         this.cancelCurrent = null;
+        const decoded = decodeOutput(chunks);
+        const clipped = decoded.length > MAX_OUTPUT
+          ? `${decoded.slice(0, MAX_OUTPUT)}\n...[saída truncada]`
+          : decoded;
         const result: CmdResult = {
           ok: !timedOut && !canceled && exitCode === 0,
-          output: cleanOutput(output) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
+          output: cleanOutput(clipped) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
           exitCode,
           cwd: this.cwd,
           durationMs: Date.now() - started,
@@ -179,28 +228,13 @@ export class CmdRunner {
       };
 
       const append = (chunk: Buffer): void => {
-        if (output.length < MAX_OUTPUT) output += chunk.toString('utf8');
-      };
-
-      let streamsEnded = 0;
-
-      const checkFinish = (): void => {
-        if (streamsEnded === 2 && !settled && child.exitCode !== null) {
-          finish(child.exitCode);
-        }
+        if (totalBytes >= MAX_OUTPUT * 4) return;
+        chunks.push(new Uint8Array(chunk));
+        totalBytes += chunk.length;
       };
 
       child.stdout?.on('data', append);
-      child.stdout?.on('end', () => {
-        streamsEnded += 1;
-        checkFinish();
-      });
-
       child.stderr?.on('data', append);
-      child.stderr?.on('end', () => {
-        streamsEnded += 1;
-        checkFinish();
-      });
 
       const killTree = (): void => {
         if (!child.pid) return;
@@ -233,13 +267,11 @@ export class CmdRunner {
       }, Math.max(5_000, Math.min(timeoutMs, 600_000)));
 
       child.on('error', error => {
-        output += `\n${error.message}`;
+        chunks.push(new Uint8Array(Buffer.from(`\n${error.message}`, 'utf8')));
         finish(1);
       });
       child.on('close', code => {
-        if (streamsEnded === 2) {
-          finish(code);
-        }
+        finish(code);
       });
     });
   }

@@ -19,26 +19,17 @@ import type {
 } from '../shared/contract.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import {
-  formatMemoryForDisplay,
-  formatPlanForDisplay,
-} from '../../src/agent/cognition-format.js';
-import {
+  getSoundsEnabled,
   playMessageSentSound,
   playModeSwitchSound,
   playCompletionSound,
+  setSoundsEnabled,
 } from './audio-feedback.js';
 
 declare global {
   interface Window {
     vaktor: VaktorApi;
   }
-}
-
-interface Activity {
-  id: string;
-  text: string;
-  state: 'running' | 'ok' | 'bad';
-  title?: string;
 }
 
 interface StreamingSource {
@@ -52,19 +43,13 @@ interface Streaming {
   article: HTMLElement;
   body: HTMLElement;
   statusEl: HTMLElement;
-  activityEl: HTMLElement;
-  cognitionEl: HTMLDetailsElement;
-  cognitionTextEl: HTMLElement;
   reasoningEl: HTMLDetailsElement;
   reasoningTextEl: HTMLElement;
   sourcesEl: HTMLElement;
   sourceListEl: HTMLElement;
   sourceCountEl: HTMLElement;
   actionsEl: HTMLElement;
-  followupsEl: HTMLElement;
   sources: StreamingSource[];
-  /** Pergunta que originou esta resposta (para sugestões contextuais). */
-  prompt: string;
   revealedWords: number;
   /** HTML-fonte de cada bloco já renderizado (para atualizar só o que mudou). */
   blocks: string[];
@@ -72,7 +57,6 @@ interface Streaming {
   committedWords: number;
   raw: string;
   reasoning: string;
-  activities: Activity[];
   frame: number | null;
 }
 
@@ -139,6 +123,15 @@ const settingsMain = byId<HTMLElement>('settings-main');
 const settingsWorkdir = byId<HTMLButtonElement>('settings-workdir');
 const settingsDataDir = byId<HTMLElement>('settings-data-dir');
 const settingsVersion = byId<HTMLElement>('settings-version');
+const settingsSounds = byId<HTMLButtonElement>('settings-sounds');
+const settingsMic = byId<HTMLButtonElement>('settings-mic');
+const settingsMicWrap = byId<HTMLElement>('settings-mic-wrap');
+const settingsMicLabel = byId<HTMLElement>('settings-mic-label');
+const settingsMicPopover = byId<HTMLElement>('settings-mic-popover');
+const settingsMicOptions = byId<HTMLElement>('settings-mic-options');
+const settingsMicRefresh = byId<HTMLButtonElement>('settings-mic-refresh');
+const settingsMicLevel = byId<HTMLElement>('settings-mic-level');
+const settingsVoiceModel = byId<HTMLInputElement>('settings-voice-model');
 const openApiKeys = byId<HTMLButtonElement>('open-api-keys');
 const settingsDiscord = byId<HTMLButtonElement>('settings-discord');
 const settingsReload = byId<HTMLButtonElement>('settings-reload');
@@ -147,6 +140,8 @@ const apiBack = byId<HTMLButtonElement>('api-back');
 const apiDataDir = byId<HTMLElement>('api-data-dir');
 const apiKeyList = byId<HTMLElement>('api-key-list');
 const apiKeyAdd = byId<HTMLButtonElement>('api-key-add');
+const apiOpenFile = byId<HTMLButtonElement>('api-open-file');
+const apiReloadFile = byId<HTMLButtonElement>('api-reload-file');
 const apiSave = byId<HTMLButtonElement>('api-save');
 const approvalOverlay = byId<HTMLElement>('approval-overlay');
 const approvalKicker = byId<HTMLElement>('approval-kicker');
@@ -228,25 +223,29 @@ const ARROW_ICON = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const STOP_ICON = '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>';
 const MIC_ICON = '<path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>';
 
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
+let micActive = false;
+let transcribing = false;
+let recordStream: MediaStream | null = null;
+let recordRecorder: MediaRecorder | null = null;
+let recordChunks: Blob[] = [];
+let recordMimeType = '';
+let previewStream: MediaStream | null = null;
+let previewAudioContext: AudioContext | null = null;
+let previewFrame = 0;
+let micDevices: MediaDeviceInfo[] = [];
+let lastPrompt = '';
+
+const MIC_DEVICE_KEY = 'vaktor.micDevice';
+
+function readMicDevice(): string {
+  try {
+    return localStorage.getItem(MIC_DEVICE_KEY) ?? '';
+  } catch {
+    return '';
+  }
 }
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-let speechRecognition: SpeechRecognitionLike | null = null;
-let micActive = false;
-let micStream: MediaStream | null = null;
-let micAudioContext: AudioContext | null = null;
-let micFrame = 0;
-let lastPrompt = '';
+let selectedMicDeviceId = readMicDevice();
 
 function uid(): string {
   return globalThis.crypto?.randomUUID?.()
@@ -362,31 +361,6 @@ function renderMarkdown(source: string): string {
   return renderMarkdownBlocks(source).join('');
 }
 
-function commandElement(message: UiMessage): HTMLElement {
-  const block = document.createElement('div');
-  block.className = `cmd-block${message.error ? ' error' : ''}`;
-  const head = document.createElement('div');
-  head.className = 'cmd-head';
-  const label = document.createElement('span');
-  label.className = 'cmd-label';
-  label.textContent = 'CMD';
-  const command = document.createElement('code');
-  command.className = 'cmd-command';
-  command.textContent = message.command ?? '';
-  const status = document.createElement('span');
-  status.className = 'cmd-status';
-  status.textContent = [
-    message.exitCode === undefined ? '' : `exit ${message.exitCode}`,
-    message.durationMs === undefined ? '' : `${message.durationMs} ms`,
-  ].filter(Boolean).join(' · ');
-  head.append(label, command, status);
-  const output = document.createElement('pre');
-  output.className = 'cmd-output';
-  output.textContent = message.content || '(sem saída)';
-  block.append(head, output);
-  return block;
-}
-
 function imagesElement(images: readonly ImageAttachment[]): HTMLElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'msg-images';
@@ -406,8 +380,7 @@ function messageElement(message: UiMessage): HTMLElement {
   article.dataset.id = message.id;
 
   if (message.kind === 'command') {
-    article.classList.add('command-message');
-    article.append(commandElement(message));
+    article.hidden = true;
     return article;
   }
 
@@ -657,18 +630,6 @@ function renderActions(target: Streaming): void {
         composer.focus();
       },
     },
-    {
-      label: 'bom',
-      title: 'Resposta útil',
-      icon: '<path d="M7 10v10H4V10h3Zm0 0 4-7a2 2 0 0 1 3 2l-1 5h5a2 2 0 0 1 2 2l-2 7a2 2 0 0 1-2 1H7"/>',
-      run: () => toast('Obrigado pelo feedback.'),
-    },
-    {
-      label: 'ruim',
-      title: 'Resposta problemática',
-      icon: '<path d="M7 14V4H4v10h3Zm0 0 4 7a2 2 0 0 0 3-2l-1-5h5a2 2 0 0 0 2-2l-2-7a2 2 0 0 0-2-1H7"/>',
-      run: () => toast('Feedback registrado. Tente /ultrareview para revisar.'),
-    },
   ];
   for (const action of actions) {
     const button = document.createElement('button');
@@ -687,215 +648,6 @@ function renderActions(target: Streaming): void {
     button.addEventListener('click', () => target.sourcesEl.classList.toggle('open'));
     target.actionsEl.append(button);
   }
-}
-
-function normalizeTopic(raw: string): string {
-  let topic = raw
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^[\s"'“”‘’(\[]+/, '')
-    .replace(/[\s"'“”‘’)\].?!:;,]+$/, '')
-    .trim();
-  topic = topic.replace(/^(?:o|a|os|as|um|uma|uns|umas|de|do|da|dos|das|sobre|acerca de)\s+/i, '').trim();
-  topic = topic.replace(/^que\s+/i, '').trim();
-  if (topic.length > 64) {
-    const cut = topic.slice(0, 64);
-    const space = cut.lastIndexOf(' ');
-    topic = cut.slice(0, space > 20 ? space : 64).trim();
-  }
-  return topic;
-}
-
-function ptPlural(word: string): string {
-  const clean = word.trim();
-  if (!clean) return clean;
-  if (/(?:s|x|z)$/i.test(clean)) return clean;
-  if (/ão$/i.test(clean)) return clean.replace(/ão$/i, 'ões');
-  if (/m$/i.test(clean)) return `${clean}ns`;
-  if (/[rlz]$/i.test(clean)) return `${clean}es`;
-  return `${clean}s`;
-}
-
-function pluralTopic(topic: string): string {
-  const parts = topic.split(' ').filter(Boolean);
-  if (parts.length === 0) return topic;
-  const last = parts.pop() as string;
-  return [...parts, ptPlural(last)].join(' ');
-}
-
-function extractTopic(question: string, answer: string): string {
-  const quoted = question.match(/["“'‘]([^"”'’]{2,60})["”'’]/);
-  if (quoted?.[1]) {
-    const topic = normalizeTopic(quoted[1]);
-    if (topic) return topic;
-  }
-
-  const clean = question.replace(/^\/\w+\s*/, '').trim();
-  const patterns = [
-    /^(?:o que (?:é|são|significa|quer dizer|seria)|o que seria|me (?:explique|fale|conte)(?: sobre)?|explique(?:-me)?(?: o que é)?|fale sobre|conte sobre|defina|definição de|definicao de|conceito de|significado de)\s+(.+)$/i,
-    /^(?:como (?:funciona(?:m)?|é|são|foi|foram|se formam?|se forma|se faz|fazer|faz|posso|podemos|usar|criar|crie|construir|montar)|de que forma)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
-    /^(?:por que|porque|porquê)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
-    /^(?:qual|quais)\s+(?:é|são|foi|foram|era|eram)\s+(?:o |a |os |as |um |uma )?(?:principal |principais |melhor |melhores )?(?:diferença(?:s)? entre\s+)?(.+)$/i,
-    /^(?:quando|onde|quem)\s+(?:o |a |os |as |um |uma )?(.+)$/i,
-    /^(?:diferença(?:s)? entre|comparação entre|compare|comparar)\s+(.+)$/i,
-  ];
-  for (const pattern of patterns) {
-    const match = clean.match(pattern);
-    if (match?.[1]) {
-      const topic = normalizeTopic(match[1]);
-      if (topic) return topic;
-    }
-  }
-
-  const whole = normalizeTopic(clean);
-  if (whole && whole.split(' ').length <= 8) return whole;
-
-  const heading = answer.match(/^\s*#{1,4}\s+([^\n#]{3,60})/m);
-  if (heading?.[1]) return normalizeTopic(heading[1]);
-  return '';
-}
-
-type SuggestionKind = 'code' | 'news' | 'compare' | 'natural' | 'how' | 'why' | 'definition' | 'generic';
-
-function suggestionKind(
-  question: string,
-  answer: string,
-  sources: readonly StreamingSource[],
-): SuggestionKind {
-  const q = question.toLowerCase();
-  const both = `${question}\n${answer}`.toLowerCase();
-  if (/```(?:ts|tsx|js|jsx|py|python|go|rs|rust|java|c|cpp|cs|php|rb|ruby|sql|sh|bash)\b/i.test(answer)
-    || /\b(código|codigo|função|funcao|classe|typescript|javascript|python|react|api|bug|erro|refator|implement|algoritmo)\b/.test(q)) {
-    return 'code';
-  }
-  if (sources.length > 0 || /\b(notícia|noticia|atual|hoje|ontem|fonte|fontes|internet|web|202[4-9])\b/.test(q)) {
-    return 'news';
-  }
-  if (/\b(diferença|diferenças|comparar|compare|versus|vs\.?|melhor que)\b/.test(q)) {
-    return 'compare';
-  }
-  if (/\b(iceberg|vulcão|vulcao|montanha|oceano|mar|gelo|clima|planeta|animal|espécie|especie|floresta|rio|terremoto|tsunami|furacão|furacao|buraco negro|estrela|galáxia|galaxia)\b/.test(both)) {
-    return 'natural';
-  }
-  if (/^(como|de que forma)\b/.test(q.trim())) return 'how';
-  if (/^(por que|porque|porquê)\b/.test(q.trim())) return 'why';
-  if (/\b(o que é|o que são|explique|definição|definicao|conceito|significa)\b/.test(q)) {
-    return 'definition';
-  }
-  return 'generic';
-}
-
-function buildFollowups(
-  question: string,
-  answer: string,
-  sources: readonly StreamingSource[],
-): string[] {
-  const topic = extractTopic(question, answer);
-  const kind = suggestionKind(question, answer, sources);
-  const plural = topic ? pluralTopic(topic) : '';
-  const contextual = (value: string): string => (topic ? value : value.replace(/\s+de\s*$/, '').trim());
-  let suggestions: string[] = [];
-
-  switch (kind) {
-    case 'code':
-      suggestions = [
-        'Adicione testes para esse código',
-        'Refatore para melhorar a legibilidade',
-        'Aponte riscos e problemas de segurança',
-        topic ? `Como implementar ${topic} com segurança?` : 'Explique o desempenho e a complexidade',
-      ];
-      break;
-    case 'news':
-      suggestions = [
-        'Resuma as fontes encontradas',
-        'Compare as perspectivas das fontes',
-        'Quais são as implicações práticas?',
-        topic ? `Aprofunde ${topic} com mais fontes` : 'Quais são os fatos confirmados?',
-      ];
-      break;
-    case 'compare':
-      suggestions = [
-        topic ? `Compare ${topic} em custo e desempenho` : 'Compare as alternativas em custo e desempenho',
-        'Quando usar cada alternativa?',
-        'Quais são as vantagens e desvantagens?',
-        topic ? `Mostre um exemplo prático de ${topic}` : 'Mostre um exemplo prático de escolha',
-      ];
-      break;
-    case 'natural':
-      suggestions = [
-        topic ? `Como ${plural} se formam?` : 'Como isso se forma?',
-        /iceberg|gelo|submers|oceano|mar/i.test(`${question}\n${answer}`)
-          ? 'Qual é a diferença entre a parte visível e a submersa?'
-          : 'Quais são as causas e consequências?',
-        topic
-          ? /iceberg|gelo|navega|oceano|mar/i.test(`${question}\n${answer}`)
-            ? `Quais riscos ${plural} representam para a navegação?`
-            : `Quais são os riscos e impactos de ${topic}?`
-          : 'Quais são os riscos e impactos?',
-        topic ? `Quais são exemplos famosos de ${plural}?` : 'Quais são exemplos reais?',
-      ];
-      break;
-    case 'how':
-      suggestions = [
-        'Detalhe o passo a passo',
-        'Quais são os pré-requisitos?',
-        'Quais erros comuns devo evitar?',
-        topic ? `Mostre um exemplo completo de ${topic}` : 'Mostre um exemplo completo',
-      ];
-      break;
-    case 'why':
-      suggestions = [
-        'Quais são as causas principais?',
-        'Quais são as consequências?',
-        'Como isso pode ser comprovado?',
-        'Quais são as exceções?',
-      ];
-      break;
-    case 'definition':
-      suggestions = [
-        topic ? `Como ${topic} funciona na prática?` : 'Como isso funciona na prática?',
-        'Quais são as principais características?',
-        topic ? `Qual é a diferença entre ${topic} e conceitos próximos?` : 'Qual é a diferença para conceitos próximos?',
-        topic ? `Quais são exemplos reais de ${topic}?` : 'Quais são exemplos reais?',
-      ];
-      break;
-    default:
-      suggestions = [
-        topic ? `Explique ${topic} com mais profundidade` : 'Explique com mais profundidade',
-        'Mostre um exemplo prático',
-        'Quais são os pontos principais?',
-        'Quais são os riscos ou limitações?',
-      ];
-  }
-
-  const seen = new Set<string>();
-  return suggestions
-    .map(suggestion => contextual(suggestion.trim()))
-    .filter(suggestion => {
-      if (!suggestion || seen.has(suggestion)) return false;
-      seen.add(suggestion);
-      return true;
-    })
-    .slice(0, 3);
-}
-
-function renderFollowups(target: Streaming): void {
-  target.followupsEl.replaceChildren();
-  const question = target.prompt || lastPrompt || '';
-  const suggestions = buildFollowups(question, target.raw, target.sources);
-  suggestions.forEach((suggestion, index) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'followup';
-    button.style.setProperty('--i', String(index));
-    button.textContent = suggestion;
-    button.addEventListener('click', () => {
-      composer.value = suggestion;
-      resizeComposer();
-      composer.focus();
-    });
-    target.followupsEl.append(button);
-  });
 }
 
 function startImageReveal(target: Streaming, outputPath: string): void {
@@ -956,7 +708,7 @@ function startImageReveal(target: Streaming, outputPath: string): void {
   }, 3000);
 }
 
-function createStreaming(message: UiMessage, prompt = ''): Streaming {
+function createStreaming(message: UiMessage): Streaming {
   const article = document.createElement('article');
   article.className = 'msg assistant streaming is-thinking';
   article.dataset.id = message.id;
@@ -975,18 +727,6 @@ function createStreaming(message: UiMessage, prompt = ''): Streaming {
 
   const body = document.createElement('div');
   body.className = 'msg-body';
-
-  const activityEl = document.createElement('div');
-  activityEl.className = 'activity-list';
-
-  const cognition = document.createElement('details');
-  cognition.className = 'reasoning cognition-details';
-  cognition.hidden = true;
-  const cognitionSummary = document.createElement('summary');
-  cognitionSummary.textContent = 'Ver raciocínio';
-  const cognitionText = document.createElement('p');
-  cognitionText.className = 'cognition-text';
-  cognition.append(cognitionSummary, cognitionText);
 
   const reasoning = document.createElement('details');
   reasoning.className = 'reasoning';
@@ -1017,13 +757,8 @@ function createStreaming(message: UiMessage, prompt = ''): Streaming {
 
   const actionsEl = document.createElement('div');
   actionsEl.className = 'msg-actions';
-  const followupsEl = document.createElement('div');
-  followupsEl.className = 'followups';
 
-  article.append(
-    statusEl, head, body, activityEl, cognition, reasoning,
-    sourcesEl, actionsEl, followupsEl,
-  );
+  article.append(statusEl, head, body, reasoning, sourcesEl, actionsEl);
   messagesEl.append(article);
 
   return {
@@ -1032,24 +767,18 @@ function createStreaming(message: UiMessage, prompt = ''): Streaming {
     article,
     body,
     statusEl,
-    activityEl,
-    cognitionEl: cognition,
-    cognitionTextEl: cognitionText,
     reasoningEl: reasoning,
     reasoningTextEl: reasoningText,
     sourcesEl,
     sourceListEl: sourceList,
     sourceCountEl: count,
     actionsEl,
-    followupsEl,
     sources: [],
-    prompt,
     revealedWords: 0,
     blocks: [],
     committedWords: 0,
     raw: '',
     reasoning: '',
-    activities: [],
     frame: null,
   };
 }
@@ -1128,9 +857,6 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
   const count = blocks.length;
   const prevCount = previous.length;
 
-  const cursor = target.body.querySelector<HTMLElement>(':scope > .stream-cursor');
-  cursor?.remove();
-
   let common = 0;
   const maxCommon = Math.min(count, prevCount);
   while (common < maxCommon && blocks[common] === previous[common]) common += 1;
@@ -1139,15 +865,11 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
   const tailOnly = prevCount > 0 && count >= prevCount && common === prevCount - 1;
   const prefixStable = prevCount > 0 && count > prevCount && common === prevCount;
 
-  if (unchanged) {
-    if (cursor) target.body.append(cursor);
-    return;
-  }
+  if (unchanged) return;
 
   if (!tailOnly && !prefixStable) {
     rebuildBody(target, blocks);
     target.blocks = blocks;
-    if (cursor) target.body.append(cursor);
     return;
   }
 
@@ -1156,7 +878,6 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
   if (!tailEl && tailOnly) {
     rebuildBody(target, blocks);
     target.blocks = blocks;
-    if (cursor) target.body.append(cursor);
     return;
   }
 
@@ -1186,8 +907,6 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
   target.committedWords = lastStart;
   target.revealedWords = index;
   target.blocks = blocks;
-
-  if (cursor) target.body.append(cursor);
 }
 
 function renderStream(): void {
@@ -1200,113 +919,11 @@ function renderStream(): void {
     }
   }
   applyStreamBlocks(streaming, blocks);
-  if (!streaming.body.querySelector('.stream-cursor')) {
-    const cursor = document.createElement('span');
-    cursor.className = 'stream-cursor';
-    streaming.body.append(cursor);
-  }
   syncThinkingState(streaming);
   streaming.reasoningEl.hidden = streaming.reasoning.trim().length === 0;
   streaming.reasoningTextEl.textContent = streaming.reasoning;
-  renderActivities(streaming);
   renderSources(streaming);
   if (stick) scrollToBottom(true);
-}
-
-function renderActivities(target: Streaming): void {
-  const codeMode = info?.mode === 'code';
-  target.article.dataset.mode = codeMode ? 'code' : 'chat';
-  target.activityEl.hidden = !codeMode;
-  if (!codeMode) {
-    target.activityEl.replaceChildren();
-    return;
-  }
-  target.activityEl.innerHTML = target.activities
-    .filter(activity => !activity.id.startsWith('tool:') && !activity.id.startsWith('verify:'))
-    .map(activity => {
-      const title = activity.title ? ` title="${escapeAttr(activity.title)}"` : '';
-      return `<span class="activity ${activity.state}"${title}>${escapeHtml(activity.text)}</span>`;
-    })
-    .join('');
-}
-
-function activitySummary(args: Record<string, unknown>): string {
-  const candidates = ['command', 'path', 'query', 'url', 'action', 'selector', 'mode', 'type', 'pattern', 'name'];
-  for (const key of candidates) {
-    const value = args[key];
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim().replace(/\s+/g, ' ').slice(0, 90);
-    }
-  }
-  return '';
-}
-
-const BROWSER_ACTIVITY_LABELS: Record<string, string> = {
-  browser_navigate: 'Navegando',
-  browser_act: 'Interagindo na página',
-  browser_extract: 'Extraindo página',
-  browser_inspect: 'Inspecionando página',
-  browser_close: 'Fechando navegador',
-};
-
-// Status sutil durante buscas e leituras na internet; nada é aberto na tela.
-const WEB_ACTIVITY_LABELS: Record<string, string> = {
-  web_search: 'Pesquisando na internet...',
-  web_fetch: 'Lendo página...',
-};
-
-const WEB_RESULT_LABELS: Record<string, string> = {
-  web_search: 'Busca na internet',
-  web_fetch: 'Leitura de página',
-};
-
-function webStatusLabel(name: string): string | null {
-  return WEB_ACTIVITY_LABELS[name] ?? null;
-}
-
-function toolActivityName(name: string): string {
-  return WEB_RESULT_LABELS[name] ?? BROWSER_ACTIVITY_LABELS[name] ?? name;
-}
-
-function addActivity(text: string, state: Activity['state'], title?: string, id?: string): void {
-  if (!streaming) return;
-  const key = id ?? `${text}:${streaming.activities.length}`;
-  const existing = streaming.activities.find(activity => activity.id === key);
-  if (existing) {
-    existing.text = text;
-    existing.state = state;
-    if (title) existing.title = title;
-  } else {
-    streaming.activities.push({
-      id: key,
-      text,
-      state,
-      ...(title ? { title } : {}),
-    });
-    if (streaming.activities.length > 9) streaming.activities.shift();
-  }
-  renderActivities(streaming);
-}
-
-function appendStreamingCommand(
-  command: string,
-  output: string,
-  ok: boolean,
-  durationMs?: number,
-): void {
-  if (!streaming) return;
-  const element = commandElement({
-    id: uid(),
-    role: 'system',
-    content: output,
-    createdAt: Date.now(),
-    kind: 'command',
-    command,
-    ...(ok ? { exitCode: 0 } : { exitCode: 1, error: true }),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-  });
-  streaming.article.append(element);
-  scrollToBottom();
 }
 
 function handleToken(event: ChatTokenEvent): void {
@@ -1322,100 +939,14 @@ function handleToken(event: ChatTokenEvent): void {
 function handleAgent(event: ChatAgentEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   const tool = event.event;
-
-  switch (tool.type) {
-    case 'tool_start': {
-      const webLabel = webStatusLabel(tool.name);
-      const summary = webLabel ? '' : activitySummary(tool.args);
-      addActivity(
-        `${webLabel ?? toolActivityName(tool.name)}${summary ? ` · ${summary}` : ''}`,
-        'running',
-        JSON.stringify(tool.args).slice(0, 600),
-        `tool:${tool.name}:${streaming.activities.length}`,
-      );
-      break;
-    }
-    case 'tool_end': {
-      const running = [...streaming.activities]
-        .reverse()
-        .find(activity => activity.id.startsWith(`tool:${tool.name}:`) && activity.state === 'running');
-      if (running) {
-        running.state = tool.ok ? 'ok' : 'bad';
-        running.text = `${toolActivityName(tool.name)} · ${tool.ok ? 'ok' : 'falhou'}`;
-        const nextTitle = tool.preview || running.title;
-        if (nextTitle) running.title = nextTitle;
-        renderActivities(streaming);
-      } else {
-        addActivity(`${toolActivityName(tool.name)} · ${tool.ok ? 'ok' : 'falhou'}`, tool.ok ? 'ok' : 'bad', tool.preview);
-      }
-      if (tool.name === 'cmd_exec' || tool.name === 'terminal_exec') {
-        const command = typeof tool.args.command === 'string' ? tool.args.command : '';
-        const duration = typeof tool.args.durationMs === 'number' ? tool.args.durationMs : undefined;
-        appendStreamingCommand(command, tool.output ?? tool.preview, tool.ok, duration);
-      }
-      if (tool.name === 'generate_image' && tool.ok) {
-        const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
-        const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
-        const path = fromArgs || fromPreview;
-        if (path) startImageReveal(streaming, path);
-      }
-      break;
-    }
-    case 'verify_start':
-      addActivity(`verificando · ${tool.command.slice(0, 70)}`, 'running', tool.command);
-      break;
-    case 'verify_end':
-      addActivity(
-        tool.ok ? 'verificação ok' : 'verificação falhou',
-        tool.ok ? 'ok' : 'bad',
-        tool.output.slice(0, 600),
-      );
-      break;
-    case 'repair':
-      addActivity(
-        `reparo ${tool.attempt}/${tool.maxAttempts}`,
-        'running',
-        tool.errors.join('\n').slice(0, 600),
-      );
-      break;
-    case 'cognition': {
-      const labels: Record<typeof tool.phase, string> = {
-        classify: 'Analisando',
-        plan: 'Planejando',
-        execute: 'Executando',
-        review: 'Revisão de código',
-        critic: 'Revisão crítica',
-        verify: 'Validando resultado',
-        compact: 'Compactando contexto',
-      };
-      const label = labels[tool.phase] ?? 'Cognição';
-      addActivity(
-        `${label}${tool.detail ? ` · ${tool.detail}` : ''}`.slice(0, 180),
-        'running',
-        tool.detail,
-        'cognition',
-      );
-      const blocks: string[] = [];
-      if (tool.plan) blocks.push(`Plano\n${formatPlanForDisplay(tool.plan)}`);
-      if (tool.memory) blocks.push(`Memória de trabalho\n${formatMemoryForDisplay(tool.memory)}`);
-      if (blocks.length === 0 && tool.detail) blocks.push(tool.detail);
-      if (blocks.length > 0) {
-        streaming.cognitionTextEl.textContent = blocks.join('\n\n');
-        streaming.cognitionEl.hidden = false;
-      }
-      break;
-    }
-    case 'error':
-      addActivity(`erro · ${tool.message.slice(0, 80)}`, 'bad', tool.message);
-      break;
-    case 'done':
-      addActivity(`agente · ${tool.iterations} passos`, 'ok');
-      break;
-    default:
-      break;
+  if (tool.type !== 'tool_end') return;
+  if (tool.name === 'generate_image' && tool.ok) {
+    const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
+    const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
+    const path = fromArgs || fromPreview;
+    if (path) startImageReveal(streaming, path);
   }
 }
-
 function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   const current = streaming;
@@ -1425,32 +956,15 @@ function finishStreaming(result: ChatDone): void {
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
   current.article.classList.remove('streaming', 'is-thinking');
+  current.body.querySelector('.stream-cursor')?.remove();
   rebuildBody(current, renderMarkdownBlocks(current.raw));
   current.statusEl.hidden = true;
   current.statusEl.textContent = '';
   current.reasoningEl.hidden = !current.reasoning.trim();
   current.reasoningTextEl.textContent = current.reasoning;
-  renderActivities(current);
   renderSources(current);
   renderActions(current);
-  renderFollowups(current);
   playCompletionSound();
-
-  if (result.agent) {
-    addActivity(
-      `concluído · ${result.agent.toolCalls} ferramentas`,
-      result.agent.ok ? 'ok' : 'bad',
-      result.agent.modifiedFiles.join('\n'),
-    );
-  }
-
-  const cognitiveActivity = current.activities.find(activity => activity.id === 'cognition');
-  if (cognitiveActivity) {
-    cognitiveActivity.state = result.agent?.ok === false ? 'bad' : 'ok';
-    cognitiveActivity.text = `cognição · ${result.agent?.ok === false ? 'falhou' : 'concluída'}`;
-    renderActivities(current);
-  }
-
   streaming = null;
   busy = false;
   updateSendButton();
@@ -1458,7 +972,6 @@ function finishStreaming(result: ChatDone): void {
   scrollToBottom();
   composer.focus();
 }
-
 function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
   const current = streaming;
@@ -1473,14 +986,9 @@ function failStreaming(event: ChatErrorEvent): void {
   );
   current.message.content = message;
   current.message.error = true;
+  current.body.querySelector('.stream-cursor')?.remove();
   rebuildBody(current, renderMarkdownBlocks(message));
   current.reasoningEl.hidden = !current.reasoning.trim();
-  const cognitiveActivity = current.activities.find(activity => activity.id === 'cognition');
-  if (cognitiveActivity) {
-    cognitiveActivity.state = 'bad';
-    cognitiveActivity.text = 'cognição · interrompida';
-    renderActivities(current);
-  }
   streaming = null;
   busy = false;
   updateSendButton();
@@ -1488,114 +996,356 @@ function failStreaming(event: ChatErrorEvent): void {
   scrollToBottom();
   composer.focus();
 }
-
-function speechCtor(): SpeechRecognitionCtor | null {
-  const scope = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+function errorDetail(error: unknown): string {
+  if (error instanceof Error) return `${error.name || 'Erro'}: ${error.message || 'sem detalhe'}`;
+  return String(error);
 }
 
-function stopMicAudio(): void {
-  cancelAnimationFrame(micFrame);
-  micFrame = 0;
-  micStream?.getTracks().forEach(track => track.stop());
-  micStream = null;
-  void micAudioContext?.close().catch(() => undefined);
-  micAudioContext = null;
+function stopStream(stream: MediaStream | null): void {
+  stream?.getTracks().forEach(track => track.stop());
 }
 
-async function startMicAudio(): Promise<void> {
+function micDeviceLabel(deviceId: string): string {
+  const index = micDevices.findIndex(device => device.deviceId === deviceId);
+  if (index < 0) return 'Padrao do sistema';
+  return micDevices[index]?.label || `Microfone ${index + 1}`;
+}
+
+function persistMicDevice(deviceId: string): void {
   try {
-    if (!navigator.mediaDevices?.getUserMedia) return;
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (deviceId) localStorage.setItem(MIC_DEVICE_KEY, deviceId);
+    else localStorage.removeItem(MIC_DEVICE_KEY);
+  } catch {
+    // Persistencia indisponivel.
+  }
+}
+
+function updateMicTrigger(): void {
+  settingsMicLabel.textContent = selectedMicDeviceId ? micDeviceLabel(selectedMicDeviceId) : 'Padrao do sistema';
+  settingsMic.setAttribute('aria-expanded', String(!settingsMicPopover.hidden));
+}
+
+function renderMicOptions(): void {
+  settingsMicOptions.replaceChildren();
+  const choices = [
+    { id: '', label: 'Padrao do sistema' },
+    ...micDevices
+      .filter(device => device.deviceId && device.deviceId !== 'default' && device.deviceId !== 'communications')
+      .map((device, index) => ({ id: device.deviceId, label: device.label || `Microfone ${index + 1}` })),
+  ];
+  for (const choice of choices) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'mic-option';
+    option.dataset['deviceId'] = choice.id;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', String((choice.id || '') === selectedMicDeviceId));
+    const check = document.createElement('span');
+    check.className = 'mic-option-check';
+    check.textContent = (choice.id || '') === selectedMicDeviceId ? '✓' : '';
+    const label = document.createElement('span');
+    label.className = 'mic-option-label';
+    label.textContent = choice.label;
+    option.append(check, label);
+    option.addEventListener('click', () => {
+      selectedMicDeviceId = choice.id;
+      persistMicDevice(choice.id);
+      updateMicTrigger();
+      renderMicOptions();
+      setMicPopover(false);
+      if (micActive) stopMic();
+      void startMicPreview();
+    });
+    settingsMicOptions.append(option);
+  }
+}
+
+function setMicPopover(open: boolean): void {
+  if (open && (micActive || transcribing)) return;
+  settingsMicPopover.hidden = !open;
+  settingsMic.setAttribute('aria-expanded', String(open));
+  if (open) {
+    void refreshMicDevices();
+    void startMicPreview();
+  } else {
+    stopMicPreview();
+  }
+}
+
+function micErrorMessage(error: unknown): string {
+  const name = error instanceof Error ? error.name : '';
+  const detail = errorDetail(error);
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return `Permissao de microfone negada. Libere o acesso nas configuracoes do Windows (${detail}).`;
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return `Nenhum microfone encontrado (${detail}).`;
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return `O microfone esta em uso por outro aplicativo (${detail}).`;
+  }
+  return `Nao foi possivel acessar o microfone (${detail}).`;
+}
+
+async function requestMicStream(): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new DOMException('getUserMedia indisponivel', 'NotSupportedError');
+  }
+  const audioDevices = (await navigator.mediaDevices.enumerateDevices())
+    .filter(device => device.kind === 'audioinput');
+  micDevices = audioDevices;
+  const valid = audioDevices.some(device => device.deviceId === selectedMicDeviceId);
+  if (!valid && selectedMicDeviceId) {
+    selectedMicDeviceId = '';
+    persistMicDevice('');
+    updateMicTrigger();
+    renderMicOptions();
+  }
+
+  if (valid) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { ideal: selectedMicDeviceId } },
+      });
+      if (stream.getAudioTracks().some(track => track.readyState === 'live')) return stream;
+      stopStream(stream);
+    } catch (error) {
+      if (!(error instanceof Error && (error.name === 'NotFoundError' || error.name === 'NotReadableError'))) {
+        throw error;
+      }
+    }
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (stream.getAudioTracks().some(track => track.readyState === 'live')) return stream;
+    stopStream(stream);
+  } catch (error) {
+    if (!(error instanceof Error && (error.name === 'NotFoundError' || error.name === 'NotReadableError'))) {
+      throw error;
+    }
+  }
+
+  let lastError: unknown = new DOMException('Nenhum dispositivo de audio disponivel', 'NotFoundError');
+  for (const device of audioDevices) {
+    if (!device.deviceId) continue;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: device.deviceId } },
+      });
+      if (stream.getAudioTracks().some(track => track.readyState === 'live')) return stream;
+      stopStream(stream);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+async function refreshMicDevices(): Promise<void> {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    micDevices = devices.filter(device => device.kind === 'audioinput');
+    if (selectedMicDeviceId && !micDevices.some(device => device.deviceId === selectedMicDeviceId)) {
+      selectedMicDeviceId = '';
+      persistMicDevice('');
+    }
+    updateMicTrigger();
+    renderMicOptions();
+  } catch {
+    // Lista indisponivel sem permissao; o padrao continua valido.
+  }
+}
+
+function stopMicPreview(): void {
+  cancelAnimationFrame(previewFrame);
+  previewFrame = 0;
+  stopStream(previewStream);
+  previewStream = null;
+  void previewAudioContext?.close().catch(() => undefined);
+  previewAudioContext = null;
+  settingsMicLevel.style.width = '0%';
+}
+
+async function startMicPreview(): Promise<void> {
+  if (micActive || transcribing || settingsPanel.hidden) return;
+  stopMicPreview();
+  try {
+    previewStream = await requestMicStream();
     const AudioCtor = window.AudioContext
       ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtor) return;
-    micAudioContext = new AudioCtor();
-    const source = micAudioContext.createMediaStreamSource(micStream);
-    const analyser = micAudioContext.createAnalyser();
+    previewAudioContext = new AudioCtor();
+    if (previewAudioContext.state === 'suspended') void previewAudioContext.resume();
+    const source = previewAudioContext.createMediaStreamSource(previewStream);
+    const analyser = previewAudioContext.createAnalyser();
     analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.7;
     source.connect(analyser);
     const values = new Uint8Array(analyser.frequencyBinCount);
-    const bars = [...micBars.querySelectorAll<HTMLElement>('i')];
     const tick = (): void => {
-      if (!micActive) return;
+      if (!previewStream) return;
       analyser.getByteFrequencyData(values);
-      bars.forEach((bar, index) => {
-        const value = values[Math.min(values.length - 1, 6 + index * 9)] ?? 0;
-        bar.style.transform = `scaleY(${Math.max(0.6, value / 90)})`;
-      });
-      micFrame = requestAnimationFrame(tick);
+      let sum = 0;
+      for (const value of values) sum += value;
+      const level = Math.min(100, Math.round((sum / values.length) * 1.8));
+      settingsMicLevel.style.width = `${level}%`;
+      previewFrame = requestAnimationFrame(tick);
     };
-    micFrame = requestAnimationFrame(tick);
-  } catch {
-    // Sem permissão de microfone: as barras continuam com animação CSS.
+    previewFrame = requestAnimationFrame(tick);
+    void refreshMicDevices();
+  } catch (error) {
+    settingsMicLevel.style.width = '0%';
+    toast(micErrorMessage(error));
   }
+}
+
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  for (const type of ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg']) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return '';
+}
+
+async function finishRecording(): Promise<void> {
+  const chunks = recordChunks;
+  const mimeType = recordMimeType || 'audio/webm';
+  recordChunks = [];
+  recordRecorder = null;
+  stopStream(recordStream);
+  recordStream = null;
+  if (chunks.length === 0) {
+    micActive = false;
+    transcribing = false;
+    updateSendButton();
+    toast('Nenhum audio foi gravado.');
+    return;
+  }
+  transcribing = true;
+  micActive = false;
+  updateSendButton();
+  try {
+    const blob = new Blob(chunks, { type: mimeType });
+    const result = await api.transcribeAudio({
+      audio: await blob.arrayBuffer(),
+      mimeType,
+      language: 'pt',
+    });
+    if (!result.ok) throw new Error(result.error || 'O provedor nao retornou transcricao.');
+    insertTranscript(result.text);
+  } catch (error) {
+    toast(`Transcricao: ${errorDetail(error)}`);
+  } finally {
+    transcribing = false;
+    updateSendButton();
+  }
+}
+
+function insertTranscript(text: string): void {
+  const clean = text.trim();
+  if (!clean) {
+    toast('A transcricao veio vazia.');
+    return;
+  }
+  const prefix = composer.value.trim() ? `${composer.value.trimEnd()} ` : '';
+  composer.value = `${prefix}${clean}`;
+  resizeComposer();
+  composer.focus();
+  composer.selectionStart = composer.value.length;
+  composer.selectionEnd = composer.value.length;
+  toast('Transcricao inserida.');
 }
 
 function stopMic(): void {
-  speechRecognition?.stop();
-  speechRecognition = null;
+  const recorder = recordRecorder;
+  recordRecorder = null;
   micActive = false;
-  stopMicAudio();
+  if (recorder && recorder.state !== 'inactive') {
+    transcribing = true;
+    try {
+      recorder.stop();
+    } catch (error) {
+      transcribing = false;
+      recordChunks = [];
+      toast(`Gravacao: ${errorDetail(error)}`);
+    }
+  }
+  stopStream(recordStream);
+  recordStream = null;
   updateSendButton();
 }
 
-function startMic(): void {
-  const Ctor = speechCtor();
-  if (!Ctor) {
-    toast('Reconhecimento de voz indisponível neste navegador; digite a mensagem.');
+async function startMic(): Promise<void> {
+  if (micActive || transcribing) return;
+  if (typeof MediaRecorder === 'undefined') {
+    toast('MediaRecorder indisponivel neste ambiente.');
     return;
   }
-  const recognition = new Ctor();
-  recognition.lang = 'pt-BR';
-  recognition.continuous = false;
-  recognition.interimResults = true;
-  recognition.onresult = event => {
-    const result = event.results[0]?.[0];
-    if (result) {
-      composer.value = result.transcript;
-      resizeComposer();
-    }
-  };
-  recognition.onerror = () => {
-    toast('Microfone indisponível; digite a mensagem.');
-    stopMic();
-  };
-  recognition.onend = () => {
-    micActive = false;
-    stopMicAudio();
-    updateSendButton();
-  };
   try {
-    recognition.start();
-    speechRecognition = recognition;
+    stopMicPreview();
+    const stream = await requestMicStream();
+    if (!stream.getAudioTracks().some(track => track.readyState === 'live')) {
+      stopStream(stream);
+      throw new Error('Nenhum track de audio ativo.');
+    }
+    const mimeType = pickRecorderMimeType();
+    const recorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+    recordStream = stream;
+    recordRecorder = recorder;
+    recordChunks = [];
+    recordMimeType = recorder.mimeType || mimeType || 'audio/webm';
+    recorder.addEventListener('dataavailable', event => {
+      if (event.data.size > 0) recordChunks.push(event.data);
+    });
+    recorder.addEventListener('stop', () => {
+      void finishRecording();
+    });
+    recorder.addEventListener('error', event => {
+      const error = (event as Event & { error?: DOMException }).error;
+      toast(`Gravacao: ${errorDetail(error ?? event)}`);
+      stopMic();
+    });
+    recorder.start(250);
     micActive = true;
     updateSendButton();
-    void startMicAudio();
-  } catch {
-    toast('Não foi possível iniciar o microfone.');
+    void refreshMicDevices();
+  } catch (error) {
+    stopStream(recordStream);
+    recordStream = null;
+    recordRecorder = null;
+    recordChunks = [];
+    micActive = false;
+    transcribing = false;
+    updateSendButton();
+    toast(micErrorMessage(error));
   }
 }
 
 function updateSendButton(): void {
   sendButton.classList.toggle('stop', busy);
   sendButton.classList.toggle('mic-active', micActive && !busy);
-  sendButton.disabled = false;
-  sendIcon.hidden = micActive && !busy;
+  sendButton.classList.toggle('transcribing', transcribing);
+  sendButton.disabled = transcribing;
+  sendIcon.hidden = (micActive && !busy) || transcribing;
   micBars.hidden = !(micActive && !busy);
-  const label = busy ? 'Parar resposta' : micActive ? 'Parar gravação' : 'Enviar';
+  const label = transcribing
+    ? 'Transcrevendo audio'
+    : busy
+      ? 'Parar resposta'
+      : micActive
+        ? 'Parar gravacao'
+        : composer.value.trim()
+          ? 'Enviar'
+          : 'Gravar audio';
   sendButton.title = label;
   sendButton.setAttribute('aria-label', label);
   sendIcon.innerHTML = busy ? STOP_ICON : ARROW_ICON;
-  if (!micActive && !busy) {
-    sendIcon.innerHTML = composer.value.trim()
-      ? ARROW_ICON
-      : speechCtor()
-        ? MIC_ICON
-        : ARROW_ICON;
+  if (!micActive && !busy && !transcribing) {
+    sendIcon.innerHTML = composer.value.trim() ? ARROW_ICON : MIC_ICON;
   }
   for (const bar of micBars.querySelectorAll<HTMLElement>('i')) bar.style.transform = '';
 }
@@ -1604,7 +1354,7 @@ function updateStatusDot(): void {
   statusDot.classList.toggle('busy', busy);
   statusDot.classList.toggle('ready', !busy && Boolean(info?.ready));
   statusDot.title = busy
-    ? 'Respondendo'
+    ? 'Processando'
     : !info?.ready
       ? 'Falha na inicialização'
       : info.hasApiKey
@@ -1624,6 +1374,8 @@ function applyInfo(next: AppInfo | null): void {
   settingsDataDir.textContent = next.dataDir;
   apiDataDir.textContent = next.dataDir;
   settingsVersion.textContent = `Version ${next.version}`;
+  settingsVoiceModel.value = next.voiceModel || 'whisper-1';
+  modelOptions = null;
   updateModelBadge();
   updateCognitionToggle();
   updateStatusDot();
@@ -1632,8 +1384,6 @@ function applyInfo(next: AppInfo | null): void {
   const mode = next.mode === 'code' ? 'code' : 'chat';
   for (const article of messagesEl.querySelectorAll<HTMLElement>('.msg.assistant')) {
     article.dataset.mode = mode;
-    const activities = article.querySelector<HTMLElement>('.activity-list');
-    if (activities) activities.hidden = mode !== 'code';
   }
 
   if (!next.ready && next.engineError) {
@@ -1722,7 +1472,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     createdAt: Date.now(),
   };
   messages.push(assistant);
-  streaming = createStreaming(assistant, text);
+  streaming = createStreaming(assistant);
   setBusy(true);
   scrollToBottom(true);
 
@@ -1878,12 +1628,20 @@ async function openConversation(id: string): Promise<void> {
   }
 }
 
+function updateSoundsButton(): void {
+  settingsSounds.textContent = getSoundsEnabled() ? 'Ativados' : 'Desativados';
+  settingsSounds.classList.toggle('off', !getSoundsEnabled());
+}
+
 function openSettings(): void {
   closePanels();
   settingsOverlay.hidden = false;
   settingsPanel.hidden = false;
   apiEditor.hidden = true;
   settingsMain.hidden = false;
+  settingsVoiceModel.value = info?.voiceModel || 'whisper-1';
+  updateSoundsButton();
+  void refreshMicDevices();
 }
 
 async function openApiEditor(): Promise<void> {
@@ -1988,6 +1746,32 @@ function collectApiKeys(): ApiKeyEntry[] {
   return entries;
 }
 
+async function openApiKeysFile(): Promise<void> {
+  try {
+    const result = await api.openApiKeysFile();
+    if (!result.ok) toast(result.error || 'Nao foi possivel abrir o arquivo de chaves.');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function reloadApiKeysFile(): Promise<void> {
+  apiReloadFile.disabled = true;
+  apiReloadFile.textContent = 'Recarregando...';
+  try {
+    const next = await api.reloadApiKeysFile();
+    applyInfo(next);
+    apiEntries = await api.listApiKeys();
+    renderApiKeys();
+    showToast('Chaves recarregadas do arquivo.');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  } finally {
+    apiReloadFile.disabled = false;
+    apiReloadFile.textContent = 'Recarregar chaves do arquivo';
+  }
+}
+
 async function saveApiKeys(): Promise<void> {
   apiSave.disabled = true;
   apiSave.textContent = 'Salvando...';
@@ -2006,6 +1790,7 @@ async function saveApiKeys(): Promise<void> {
 }
 
 function closePanels(): void {
+  setMicPopover(false);
   historyPanel.hidden = true;
   settingsPanel.hidden = true;
   settingsOverlay.hidden = true;
@@ -2206,9 +1991,14 @@ function executeSlashCommand(command: SlashCommand): void {
     composer.focus();
     return;
   }
+  const draft = composer.value.trimStart().startsWith('/') ? '' : composer.value;
   composer.value = '';
   resizeComposer();
   void runSlash(command.cmd).finally(() => {
+    if (command.cmd === '/mode' && draft) {
+      composer.value = draft;
+      resizeComposer();
+    }
     if (!modelPaletteOpen) composer.focus();
   });
 }
@@ -2616,6 +2406,7 @@ function applyUpdate(): void {
   const update = info?.update ?? null;
   if (update && (!lastUpdate || lastUpdate.latestVersion !== update.latestVersion)) {
     updateToastHidden = false;
+    playCompletionSound();
   }
   lastUpdate = update;
   updateBadge.hidden = !update;
@@ -2657,6 +2448,18 @@ function resizeComposer(): void {
   if (!busy && !micActive) updateSendButton();
 }
 
+async function saveVoiceModelSetting(): Promise<void> {
+  const value = settingsVoiceModel.value.trim();
+  try {
+    const next = await api.setVoiceModel(value);
+    settingsVoiceModel.value = next.voiceModel;
+    applyInfo(next);
+    toast(`Modelo de transcricao: ${next.voiceModel}`);
+  } catch (error) {
+    toast(`Nao foi possivel salvar o modelo: ${errorDetail(error)}`);
+  }
+}
+
 function wireEvents(): void {
   sendButton.addEventListener('click', () => {
     if (busy) {
@@ -2668,8 +2471,8 @@ function wireEvents(): void {
       stopMic();
       return;
     }
-    if (!composer.value.trim() && speechCtor()) {
-      startMic();
+    if (!composer.value.trim()) {
+      void startMic();
       return;
     }
     void submit();
@@ -2956,11 +2759,45 @@ function wireEvents(): void {
     settingsMain.hidden = false;
   });
   apiKeyAdd.addEventListener('click', addCustomApiRow);
+  apiOpenFile.addEventListener('click', () => {
+    void openApiKeysFile();
+  });
+  apiReloadFile.addEventListener('click', () => {
+    void reloadApiKeysFile();
+  });
   apiSave.addEventListener('click', () => {
     void saveApiKeys();
   });
   settingsReload.addEventListener('click', () => {
     void reloadEngine();
+  });
+  settingsSounds.addEventListener('click', () => {
+    setSoundsEnabled(!getSoundsEnabled());
+    updateSoundsButton();
+    playModeSwitchSound();
+  });
+  settingsMic.addEventListener('click', () => {
+    setMicPopover(settingsMicPopover.hidden);
+    updateMicTrigger();
+  });
+  settingsMicRefresh.addEventListener('click', event => {
+    event.stopPropagation();
+    void refreshMicDevices();
+    void startMicPreview();
+  });
+  settingsVoiceModel.addEventListener('change', () => {
+    void saveVoiceModelSetting();
+  });
+  settingsVoiceModel.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      settingsVoiceModel.blur();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (settingsMicPopover.hidden) return;
+    const target = event.target as Node;
+    if (!settingsMicWrap.contains(target)) setMicPopover(false);
   });
 
   settingsWorkdir.addEventListener('click', chooseWorkdir);
@@ -3144,6 +2981,7 @@ async function boot(): Promise<void> {
   buildIntro();
   wireEvents();
   subscribe();
+  updateSoundsButton();
   resizeComposer();
   try {
     const [current, stored] = await Promise.all([api.info(), api.hydrate()]);

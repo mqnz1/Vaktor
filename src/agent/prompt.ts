@@ -45,6 +45,7 @@ const COGNITIVE_BLOCK = [
   '- EXECUTE: cada chamada de ferramenta precisa produzir evidência. Se falhar, leia o erro e corrija; não invente resultados.',
   '- CRITIC + VERIFY: revise bugs lógicos, imports/tipos, edge cases, recusas indevidas, zero `---` e zero tabelas com `|`; valide código com typecheck/build/testes reais antes da resposta final.',
   '- Modelos leves, rápidos ou gratuitos devem seguir exatamente esse rigor; a estrutura compensate a ausência de raciocínio nativo.',
+  '- Não anuncie etapas internas nem escreva status como "Raciocinando", "Pesquisando", "Respondendo", "Analisando" ou "Executando". Execute as ferramentas em silêncio e entregue apenas a resposta final completa.',
 ].join('\n');
 
 const CODE_QUALITY_BLOCK = [

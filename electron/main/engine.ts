@@ -27,6 +27,7 @@ import { SKILLS } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import { transcribeAudio as transcribeAudioFile, type TranscriptionResult } from '../../src/transcription/index.js';
 import type {
   ChatImage,
   ChatMessage,
@@ -253,6 +254,22 @@ export class VaktorEngine {
     if (!this.controller) throw new Error('Núcleo do Vaktor não inicializado');
     this.controller.setModel(id);
     this.onModelChange?.(id);
+  }
+
+  async transcribeAudio(
+    audio: Uint8Array,
+    mimeType: string,
+    model: string,
+    language: string,
+  ): Promise<TranscriptionResult> {
+    const activeModel = this.controller?.getState().activeModel ?? '';
+    return transcribeAudioFile({
+      activeModel,
+      model: model.trim() || 'whisper-1',
+      language: language.trim() || 'pt',
+      mimeType,
+      audio,
+    });
   }
 
 

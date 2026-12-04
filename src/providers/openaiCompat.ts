@@ -205,9 +205,18 @@ export async function sendOpenAiCompatible(
 
     if (!response.ok) {
       const error = await response.text().catch(() => '');
-      throw new Error(
-        `${config.providerName} API error: ${response.status} - ${redactSecrets(error).slice(0, 400)}`,
-      );
+      const detail = redactSecrets(error).slice(0, 400);
+      const lowered = detail.toLowerCase();
+      if (
+        response.status === 402
+        || /billing_error|insufficient_quota|credit balance|insufficient credits|payment required/.test(lowered)
+      ) {
+        throw new Error(
+          `${config.providerName} sem creditos ou cobranca recusada (HTTP ${response.status}). `
+          + `Troque de modelo/provedor ou adicione creditos. Detalhe: ${detail}`,
+        );
+      }
+      throw new Error(`${config.providerName} API error: ${response.status} - ${detail}`);
     }
 
     let content = '';

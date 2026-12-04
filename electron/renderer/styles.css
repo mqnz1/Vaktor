@@ -352,6 +352,10 @@ html[data-platform="win32"] .titlebar {
   gap: 14px;
 }
 
+.msg[hidden] {
+  display: none;
+}
+
 .msg {
   animation: msgIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -582,58 +586,6 @@ html[data-platform="win32"] .titlebar {
   tab-size: 2;
 }
 
-.activity-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 10px;
-}
-
-/* Badges de passos/ferramentas só existem no modo código. */
-.activity-list[hidden],
-.msg[data-mode="chat"] .activity-list {
-  display: none;
-}
-
-.activity {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 3px 7px;
-  border: 1px solid #222226;
-  border-radius: 5px;
-  background: #0f0f11;
-  color: #7f7f84;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  line-height: 1.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.activity.ok {
-  color: #8fae99;
-}
-
-.activity.bad {
-  color: #c99a9a;
-}
-
-.activity.running {
-  color: #b8b8b5;
-}
-
-.activity.running::before {
-  content: "";
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: statusPulse 1s ease-in-out infinite;
-}
-
 .reasoning {
   margin-top: 10px;
   padding-top: 2px;
@@ -767,6 +719,23 @@ html[data-platform="win32"] .titlebar {
 .send-button svg {
   width: 14px;
   height: 14px;
+}
+
+.send-button.transcribing:disabled {
+  opacity: 0.9;
+  cursor: progress;
+  background: #18181b;
+  color: #dedede;
+}
+
+.send-button.transcribing::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid #3b3b40;
+  border-top-color: #e7e7e5;
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
 }
 
 .composer-hint {
@@ -1763,6 +1732,7 @@ html[data-platform="win32"] .titlebar {
 
 .settings-value {
   overflow: hidden;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1771,6 +1741,189 @@ html[data-platform="win32"] .titlebar {
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+select.settings-value {
+  cursor: pointer;
+}
+
+.mic-select {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mic-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  cursor: pointer;
+}
+
+.mic-trigger svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: #8b8b91;
+}
+
+.mic-trigger-label {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mic-chevron {
+  margin-left: auto;
+  transition: transform 160ms ease;
+}
+
+.mic-trigger[aria-expanded="true"] .mic-chevron {
+  transform: rotate(180deg);
+}
+
+.mic-popover {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  left: 0;
+  z-index: 30;
+  max-height: 236px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #2a2a2f;
+  border-radius: 9px;
+  background: #151517;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+
+.mic-popover[hidden] {
+  display: none;
+}
+
+.mic-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 5px 7px;
+  color: #77777d;
+  font-size: 10px;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.mic-refresh {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #9a9aa0;
+  font-size: 10px;
+  text-transform: none;
+}
+
+.mic-refresh:hover {
+  background: #232327;
+  color: #e2e2e0;
+}
+
+.mic-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mic-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #c9c9c7;
+  font-size: 12px;
+  text-align: left;
+}
+
+.mic-option:hover {
+  background: #222226;
+  color: #ffffff;
+}
+
+.mic-option[aria-selected="true"] {
+  background: #242428;
+  color: #ffffff;
+}
+
+.mic-option-check {
+  width: 12px;
+  flex: 0 0 auto;
+  color: #8ad6a2;
+  font-size: 11px;
+}
+
+.mic-option-label {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mic-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mic-level-label {
+  color: #66666c;
+  font-size: 10px;
+}
+
+.mic-level-track {
+  position: relative;
+  overflow: hidden;
+  height: 4px;
+  flex: 1;
+  border-radius: 999px;
+  background: #202024;
+}
+
+.mic-level-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4a9b68, #8ad6a2);
+  transition: width 70ms linear;
+}
+
+.settings-input {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid #26262b;
+  border-radius: 7px;
+  outline: none;
+  background: #0b0b0d;
+  color: #d8d8d6;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.settings-input:focus {
+  border-color: #3a3a41;
+}
+
+.settings-value.off {
+  color: #8a8a90;
 }
 
 .settings-path {
@@ -1885,84 +2038,6 @@ html[data-platform="win32"] .titlebar {
 .api-remove:hover {
   opacity: 1;
   color: var(--danger);
-}
-
-.cmd-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  margin: 10px 0;
-  overflow: hidden;
-  border: 1px solid #252529;
-  border-radius: 9px;
-  background: #101012;
-}
-
-.cmd-block.error {
-  border-color: #3b292b;
-}
-
-.cmd-block.pending {
-  opacity: 0.72;
-}
-
-.cmd-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 7px 10px;
-  border-bottom: 1px solid #202024;
-  background: #141416;
-}
-
-.cmd-label {
-  flex: 0 0 auto;
-  padding: 1px 5px;
-  border: 1px solid #2c2c31;
-  border-radius: 4px;
-  color: #929298;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.06em;
-}
-
-.cmd-command {
-  overflow: hidden;
-  flex: 1;
-  color: #c8c8c6;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cmd-status {
-  flex: 0 0 auto;
-  color: #6c6c72;
-  font-family: var(--mono);
-  font-size: 9.5px;
-}
-
-.cmd-output {
-  max-height: 310px;
-  margin: 0;
-  overflow: auto;
-  padding: 10px;
-  color: #c4c4c2;
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.cmd-block.error .cmd-output {
-  color: #d8a5a5;
-}
-
-.command-message {
-  max-width: 100%;
 }
 
 @media (max-width: 720px) {
@@ -2663,16 +2738,6 @@ html[data-platform="win32"] .titlebar {
   display: none;
 }
 
-.status-line::before {
-  content: "";
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #8f8f94;
-  animation: statusPulse 1.1s ease-in-out infinite;
-}
-
 /* Revelação suave de tokens e cursor de streaming */
 .msg-body .stream-token {
   display: inline;
@@ -2690,27 +2755,6 @@ html[data-platform="win32"] .titlebar {
     opacity: 1;
     filter: blur(0);
     transform: translateY(0);
-  }
-}
-
-.stream-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 2px;
-  background: #d4d4d2;
-  vertical-align: -2px;
-  animation: cursorBlink 1.05s steps(1, end) infinite;
-}
-
-@keyframes cursorBlink {
-  0%,
-  48% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0.12;
   }
 }
 
@@ -2838,37 +2882,6 @@ html[data-platform="win32"] .titlebar {
 }
 
 .source-list a:hover { color: #e7e7e4; }
-
-/* Follow-ups com entrada escalonada */
-.followups {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.followup {
-  padding: 5px 9px;
-  border: 1px solid #26262b;
-  border-radius: 999px;
-  background: #141416;
-  color: #adadb2;
-  font-size: 10.5px;
-  cursor: pointer;
-  animation: fadeUp 350ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  animation-delay: calc(var(--i) * 70ms);
-}
-
-.followup:hover {
-  border-color: #3a3a41;
-  background: #1b1b1f;
-  color: #ececea;
-}
-
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 
 /* Gaveta de anexos atrás do input e modal ampliado */
 .composer-attachments {
@@ -3080,6 +3093,5 @@ html[data-platform="win32"] .titlebar {
 @media (prefers-reduced-motion: reduce) {
   .mic-bars i,
   .source-chip,
-  .followup,
   .msg-body .stream-token { animation: none; }
 }
