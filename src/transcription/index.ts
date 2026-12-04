@@ -166,6 +166,12 @@ function classify(status: number, detail: string): Attempt {
   if (status === 404 || status === 405) {
     return { ok: false, retry: false, unsupported: true, error };
   }
+  if (
+    status === 400
+    && /unknown model|model_not_found|invalid_request_error|unsupported model|model.*(?:not|não).*support/i.test(detail)
+  ) {
+    return { ok: false, retry: false, unsupported: true, error };
+  }
   if (status === 401 || status === 402 || status === 403 || status === 408 || status === 429 || status >= 500) {
     return { ok: false, retry: true, unsupported: false, error };
   }
@@ -220,7 +226,7 @@ async function tryMultipart(
   const form = new FormData();
   const blob = new Blob([input.audio], { type: input.mimeType || 'audio/webm' });
   form.append('file', blob, `audio.${audioExtension(input.mimeType)}`);
-  form.append('model', input.model || 'whisper-1');
+  form.append('model', input.model.trim() || target.modelId || 'whisper-1');
   form.append('language', input.language || 'pt');
   form.append('response_format', 'json');
 

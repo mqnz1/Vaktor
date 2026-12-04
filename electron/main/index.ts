@@ -146,7 +146,7 @@ function currentInfo(): AppInfo | null {
     platform: process.platform,
     dataDir,
     ...snapshot,
-    voiceModel: settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || 'whisper-1',
+    voiceModel: settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || '',
     permissions: settings.getPermissions(),
     admin: adminStatus,
     ...(currentConversationId ? { historyId: currentConversationId } : {}),
@@ -507,11 +507,6 @@ async function createWindow(): Promise<void> {
   });
 
   await win.loadFile(join(__dirname, 'renderer', 'index.html'));
-
-  if (isSmoke) {
-    win.showInactive();
-    await runSmoke(win);
-  }
 }
 
 async function runSmoke(target: BrowserWindow): Promise<void> {
@@ -1369,6 +1364,7 @@ function registerIpc(): void {
         value: entry.value,
         ...(typeof entry.group === 'string' ? { group: entry.group } : {}),
         ...(entry.custom ? { custom: true } : {}),
+        ...(typeof entry.pool === 'string' ? { pool: entry.pool } : {}),
       }));
     settings.saveApiKeys(sanitized);
     process.env.VAKTOR_ENV_OVERRIDE = '1';
@@ -1416,7 +1412,7 @@ function registerIpc(): void {
     const language = typeof raw.language === 'string' && raw.language.trim()
       ? raw.language.trim()
       : 'pt';
-    const model = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || 'whisper-1';
+    const model = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || '';
     return engine.transcribeAudio(audio, mimeType, model, language);
   });
 
@@ -1535,9 +1531,18 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     settings.appendLog('vaktor', `iniciando ${app.getVersion()} data=${dataDir} workdir=${workdir}`);
-    await initEngine();
     registerIpc();
+    const engineTask = Promise.resolve().then(() => initEngine());
     await createWindow();
+    if (isSmoke) {
+      await engineTask;
+      win?.showInactive();
+      if (win) await runSmoke(win);
+    } else {
+      void engineTask.catch(error => {
+        settings.appendLog('error', `engine init: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      });
+    }
     scheduleUpdateChecks();
 
     app.on('activate', () => {

@@ -7,7 +7,6 @@ import type { SettingsStore } from './settings.js';
 
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
-const MAX_OUTPUT = 240_000;
 
 function cleanOutput(value: string): string {
   return value
@@ -179,12 +178,11 @@ export class CmdRunner {
     const isWindows = process.platform === 'win32';
     const file = isWindows ? process.env.ComSpec || 'cmd.exe' : process.env.SHELL || '/bin/sh';
     const args = isWindows
-      ? ['/d', '/s', '/c', `chcp 65001>nul & ${trimmed}`]
+      ? ['/d', '/s', '/c', `chcp 65001>nul & set "PYTHONIOENCODING=utf-8" & set "PYTHONUTF8=1" & ${trimmed}`]
       : ['-lc', trimmed];
 
     return new Promise<CmdResult>(resolvePromise => {
       const chunks: Uint8Array[] = [];
-      let totalBytes = 0;
       let timedOut = false;
       let canceled = false;
       let settled = false;
@@ -210,12 +208,9 @@ export class CmdRunner {
         this.child = null;
         this.cancelCurrent = null;
         const decoded = decodeOutput(chunks);
-        const clipped = decoded.length > MAX_OUTPUT
-          ? `${decoded.slice(0, MAX_OUTPUT)}\n...[saída truncada]`
-          : decoded;
         const result: CmdResult = {
           ok: !timedOut && !canceled && exitCode === 0,
-          output: cleanOutput(clipped) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
+          output: cleanOutput(decoded) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
           exitCode,
           cwd: this.cwd,
           durationMs: Date.now() - started,
@@ -228,9 +223,7 @@ export class CmdRunner {
       };
 
       const append = (chunk: Buffer): void => {
-        if (totalBytes >= MAX_OUTPUT * 4) return;
         chunks.push(new Uint8Array(chunk));
-        totalBytes += chunk.length;
       };
 
       child.stdout?.on('data', append);

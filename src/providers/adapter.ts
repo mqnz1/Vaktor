@@ -44,6 +44,27 @@ import type { ProviderCallOpts } from './http.js';
 import type { ProviderId } from '../thinking/types.js';
 
 const ECHO_POOL_MAX_ATTEMPTS = 6;
+const INTERNAL_KEY_POOLS = new Set(['echo', 'nightrouter', 'vyceai', 'proxygatellm', 'puter']);
+
+function readKeyPool(prefix: string, primary: string): string[] {
+  const keys: string[] = [];
+  const add = (value: string | undefined): void => {
+    for (const part of (value ?? '').split(/[,;\r\n]+/)) {
+      const key = part.trim();
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+  };
+  add(primary);
+  add(process.env[`${prefix}_API_KEY`]);
+  add(process.env[`${prefix}_API_KEYS`]);
+  add(process.env[`${prefix}_API_KEY_POOL`]);
+  return keys;
+}
+
+function shouldRotateKey(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /(?:HTTP\s*)?(?:401|402|403|408|429|5\d\d)|unauthor|invalid.*(?:api.?key|credential)|quota|rate.?limit|forbidden/i.test(text);
+}
 
 function isEchoPoolError(error: unknown): error is EchoError {
   if (!(error instanceof EchoError)) return false;
@@ -114,46 +135,50 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
     );
   }
 
-  // `ownerOf` define o provedor E a chave na mesma ordem — os dois nunca
-  // divergem, mesmo quando o ID existe em mais de um catálogo. Quando o ID
-  // vem qualificado (`puter::gpt-5`), o provedor explícito vence.
-  switch (owner) {
+  const keyPool = envPrefix && !INTERNAL_KEY_POOLS.has(owner)
+    ? readKeyPool(envPrefix, apiKey)
+    : [apiKey];
+  const dispatchWithKey = async (key: string): Promise<RouterResponse> => {
+    // `ownerOf` define o provedor E a chave na mesma ordem �?" os dois nunca
+    // divergem, mesmo quando o ID existe em mais de um catǭlogo. Quando o ID
+    // vem qualificado (`puter::gpt-5`), o provedor expl��cito vence.
+    switch (owner) {
     case 'proxygatellm':
       return sendToProxyGateLLM(normalized, modelId, maxTokens, thinking, temperature, opts);
 
     case 'agentrouter':
       return sendToAgentRouter(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'numes':
       return sendToNumes(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'nightrouter':
       return sendToNightRouter(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'requesty':
       return sendToRequesty(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'kilo':
       return sendToKilo(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'fta':
       return sendToFta(
-        normalized, modelId, maxTokens, apiKey, thinking, temperature, opts,
+        normalized, modelId, maxTokens, key, thinking, temperature, opts,
       );
 
     case 'openrouter': {
       const response = await sendToOpenRouter(
-        normalized, modelId, maxTokens, apiKey, thinking,
+        normalized, modelId, maxTokens, key, thinking,
         systemPrompt.length > 0 ? systemPrompt : undefined,
         temperature,
         opts,
@@ -162,8 +187,8 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
     }
 
     case 'gemini':
-      if (apiKey.length > 0) {
-        return sendToGemini(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      if (key.length > 0) {
+        return sendToGemini(normalized, modelId, maxTokens, key, thinking, temperature, opts);
       }
       // Sem GEMINI_API_KEY: deflexão para o Echo Free, que opera os
       // mesmos IDs gemini-2.5-*; se o ID for exclusivo da API nativa,
@@ -184,7 +209,7 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
       // normalizadas. O bootstrap de credencial avisa a UI uma única vez.
       const poolSize = echoPoolSize();
       const maxAttempts = poolSize > 0 ? Math.min(poolSize, ECHO_POOL_MAX_ATTEMPTS) : 1;
-      let key = poolSize > 0 ? (readEchoCredential()?.token || apiKey) : apiKey;
+      let echoKey = poolSize > 0 ? (readEchoCredential()?.token || key) : key;
       let lastError: unknown;
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -193,7 +218,7 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
             normalized,
             modelId,
             maxTokens,
-            key,
+            echoKey,
             thinking,
             temperature,
             attempt === 0 ? onNotice : undefined,
@@ -205,13 +230,13 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
 
           nextEchoRotation();
           resetEchoBoot();
-          // O cooldown de auth é global; ao trocar de chave ele não vale mais.
+          // O cooldown de auth Ǹ global; ao trocar de chave ele nǜo vale mais.
           resetEchoGuard();
           if (attempt >= maxAttempts - 1) break;
 
           const nextKey = readEchoCredential()?.token || '';
-          if (!nextKey || nextKey === key) break;
-          key = nextKey;
+          if (!nextKey || nextKey === echoKey) break;
+          echoKey = nextKey;
         }
       }
 
@@ -219,43 +244,57 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
     }
 
     case 'deepai':
-      return sendToDeepAI(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToDeepAI(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'vyceai':
-      return sendToVyceAI(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToVyceAI(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'nvidia':
-      return sendToNvidia(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToNvidia(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'opencode':
-      return sendToOpenCode(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToOpenCode(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'harbor':
-      return sendToHarbor(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToHarbor(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'iteracompute':
-      return sendToIteraCompute(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToIteraCompute(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'qoder':
-      return sendToQoder(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToQoder(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'qronos':
-      return sendToQronos(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToQronos(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'zro':
-      return sendToZro(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToZro(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'unorouter':
-      return sendToUnoRouter(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToUnoRouter(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'apinex':
-      return sendToApinex(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToApinex(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'llmsrelay':
-      return sendToLlmsRelay(normalized, modelId, maxTokens, apiKey, thinking, temperature, opts);
+      return sendToLlmsRelay(normalized, modelId, maxTokens, key, thinking, temperature, opts);
 
     case 'puter':
     default:
       return sendToPuter(normalized, modelId, maxTokens, thinking, temperature, opts);
+    }
+  };
+
+  if (keyPool.length <= 1) return dispatchWithKey(keyPool[0] ?? apiKey);
+
+  let lastError: unknown;
+  for (const poolKey of keyPool) {
+    try {
+      return await dispatchWithKey(poolKey);
+    } catch (error) {
+      lastError = error;
+      if (!shouldRotateKey(error)) throw error;
+    }
   }
+  throw lastError;
 }

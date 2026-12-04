@@ -40,6 +40,23 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
 
 const KNOWN_KEY_NAMES = new Set(KNOWN_KEYS.map(entry => entry.key));
 
+function poolKeyFor(key: string): string {
+  return key.endsWith('_API_KEY') ? `${key.slice(0, -8)}_API_KEYS` : `${key}_POOL`;
+}
+
+function isPoolKey(key: string): boolean {
+  return key.endsWith('_API_KEYS') || key.endsWith('_API_KEY_POOL');
+}
+
+function normalizePool(value: string): string {
+  const keys: string[] = [];
+  for (const part of value.split(/[,;\r\n]+/)) {
+    const key = part.trim();
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  return keys.join(',');
+}
+
 let appliedSecretKeys = new Set<string>();
 
 function writeAtomic(path: string, data: string | Uint8Array | Buffer): void {
@@ -351,9 +368,10 @@ export class SettingsStore {
     const entries: ApiKeyEntry[] = KNOWN_KEYS.map(entry => ({
       ...entry,
       value: secrets[entry.key] ?? '',
+      pool: secrets[poolKeyFor(entry.key)] ?? '',
     }));
     const custom = Object.keys(secrets)
-      .filter(key => !KNOWN_KEY_NAMES.has(key))
+      .filter(key => !KNOWN_KEY_NAMES.has(key) && !isPoolKey(key))
       .sort()
       .map(key => ({
         key,
@@ -361,6 +379,7 @@ export class SettingsStore {
         value: secrets[key] ?? '',
         group: 'Personalizadas',
         custom: true,
+        pool: secrets[poolKeyFor(key)] ?? '',
       }));
     return [...entries, ...custom];
   }
@@ -372,6 +391,8 @@ export class SettingsStore {
       if (!ENV_KEY.test(key)) continue;
       const value = entry.value.trim();
       if (value) secrets[key] = value;
+      const pool = normalizePool(entry.pool ?? '');
+      if (pool) secrets[poolKeyFor(key)] = pool;
     }
     this.saveSecrets(secrets);
     this.writeApiKeyFile(secrets);

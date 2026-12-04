@@ -131,7 +131,8 @@ const settingsMicPopover = byId<HTMLElement>('settings-mic-popover');
 const settingsMicOptions = byId<HTMLElement>('settings-mic-options');
 const settingsMicRefresh = byId<HTMLButtonElement>('settings-mic-refresh');
 const settingsMicLevel = byId<HTMLElement>('settings-mic-level');
-const settingsVoiceModel = byId<HTMLInputElement>('settings-voice-model');
+const settingsVoiceModel = byId<HTMLSelectElement>('settings-voice-model');
+const settingsVoiceModelCustom = byId<HTMLInputElement>('settings-voice-model-custom');
 const openApiKeys = byId<HTMLButtonElement>('open-api-keys');
 const settingsDiscord = byId<HTMLButtonElement>('settings-discord');
 const settingsReload = byId<HTMLButtonElement>('settings-reload');
@@ -143,6 +144,13 @@ const apiKeyAdd = byId<HTMLButtonElement>('api-key-add');
 const apiOpenFile = byId<HTMLButtonElement>('api-open-file');
 const apiReloadFile = byId<HTMLButtonElement>('api-reload-file');
 const apiSave = byId<HTMLButtonElement>('api-save');
+const apiPoolOverlay = byId<HTMLElement>('api-pool-overlay');
+const apiPoolTitle = byId<HTMLElement>('api-pool-title');
+const apiPoolTextarea = byId<HTMLTextAreaElement>('api-pool-textarea');
+const apiPoolCount = byId<HTMLElement>('api-pool-count');
+const apiPoolClose = byId<HTMLButtonElement>('api-pool-close');
+const apiPoolCancel = byId<HTMLButtonElement>('api-pool-cancel');
+const apiPoolSave = byId<HTMLButtonElement>('api-pool-save');
 const approvalOverlay = byId<HTMLElement>('approval-overlay');
 const approvalKicker = byId<HTMLElement>('approval-kicker');
 const approvalTitle = byId<HTMLElement>('approval-title');
@@ -198,6 +206,8 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let currentApproval: ApprovalRequest | null = null;
 let messageMenuTarget: UiMessage | null = null;
 let apiEntries: ApiKeyEntry[] = [];
+let apiPoolRow: HTMLElement | null = null;
+let apiPoolTrigger: HTMLElement | null = null;
 let commandPaletteOpen = false;
 let commandPaletteIndex = 0;
 type ModelFilter = 'all' | 'free' | 'paid';
@@ -299,6 +309,66 @@ function renderCodeBlock(language: string, code: string): string {
   ].join('');
 }
 
+function splitTableRow(line: string): string[] {
+  const value = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  let escaped = false;
+  for (const char of value) {
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (char === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function tableAlignment(cell: string): 'left' | 'center' | 'right' {
+  const value = cell.trim();
+  if (value.startsWith(':') && value.endsWith(':')) return 'center';
+  if (value.endsWith(':')) return 'right';
+  return 'left';
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell.trim()));
+}
+
+function renderMarkdownTable(block: string): string | null {
+  const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
+  if (lines.length < 2 || !lines[0]?.includes('|') || !isTableSeparator(lines[1] ?? '')) {
+    return null;
+  }
+  const headers = splitTableRow(lines[0] ?? '');
+  const aligns = splitTableRow(lines[1] ?? '').map(tableAlignment);
+  const head = headers
+    .map((cell, index) => `<th class="align-${aligns[index] ?? 'left'}">${renderInline(cell)}</th>`)
+    .join('');
+  const body = lines.slice(2)
+    .filter(line => line.includes('|'))
+    .map(line => {
+      const cells = splitTableRow(line);
+      return `<tr>${headers.map((_header, index) => (
+        `<td class="align-${aligns[index] ?? 'left'}">${renderInline(cells[index] ?? '')}</td>`
+      )).join('')}</tr>`;
+    })
+    .join('');
+  return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 function renderMarkdownBlocks(source: string): string[] {
   const codeBlocks: Array<{ language: string; code: string }> = [];
   let text = sanitizeMarkdownText(source).replace(/\r\n/g, '\n');
@@ -324,6 +394,12 @@ function renderMarkdownBlocks(source: string): string[] {
     if (/^#{1,6}\s/.test(trimmed)) {
       const level = Math.min(6, (trimmed.match(/^#+/)?.[0].length ?? 1) + 1);
       out.push(`<h${level}>${renderInline(trimmed.replace(/^#+\s*/, ''))}</h${level}>`);
+      continue;
+    }
+
+    const table = renderMarkdownTable(trimmed);
+    if (table) {
+      out.push(table);
       continue;
     }
 
@@ -596,7 +672,7 @@ function renderSources(target: Streaming): void {
       const avatar = document.createElement('span');
       avatar.className = 'source-avatar';
       avatar.textContent = source.title.slice(0, 1).toUpperCase();
-      avatar.title = source.title;
+      avatar.setAttribute('aria-hidden', 'true');
       avatars.append(avatar);
     }
   }
@@ -634,7 +710,6 @@ function renderActions(target: Streaming): void {
   for (const action of actions) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.title = action.title;
     button.setAttribute('aria-label', action.title);
     button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${action.icon}</svg>`;
     button.addEventListener('click', action.run);
@@ -708,6 +783,34 @@ function startImageReveal(target: Streaming, outputPath: string): void {
   }, 3000);
 }
 
+function startStatusWave(statusEl: HTMLElement): void {
+  const dots = Array.from(statusEl.querySelectorAll<HTMLElement>('.wave-dot'));
+  const supported = Boolean(
+    window.CSS?.supports?.('animation', 'statusWave 1.1s ease-in-out infinite'),
+  );
+  if (supported) return;
+
+  const started = performance.now();
+  const tick = (now: number): void => {
+    const time = (now - started) / 160;
+    dots.forEach((dot, index) => {
+      const wave = Math.sin(time + index * 0.9);
+      dot.style.transform = `translateY(${(wave * 2.4).toFixed(2)}px)`;
+      dot.style.opacity = String(0.45 + (wave + 1) * 0.27);
+    });
+    const frame = requestAnimationFrame(tick);
+    (statusEl as HTMLElement & { waveFrame?: number }).waveFrame = frame;
+  };
+  const frame = requestAnimationFrame(tick);
+  (statusEl as HTMLElement & { waveFrame?: number }).waveFrame = frame;
+}
+
+function stopStatusWave(statusEl: HTMLElement): void {
+  const frame = (statusEl as HTMLElement & { waveFrame?: number }).waveFrame;
+  if (typeof frame === 'number') cancelAnimationFrame(frame);
+  delete (statusEl as HTMLElement & { waveFrame?: number }).waveFrame;
+}
+
 function createStreaming(message: UiMessage): Streaming {
   const article = document.createElement('article');
   article.className = 'msg assistant streaming is-thinking';
@@ -715,8 +818,13 @@ function createStreaming(message: UiMessage): Streaming {
   article.dataset.mode = info?.mode === 'code' ? 'code' : 'chat';
 
   const statusEl = document.createElement('div');
-  statusEl.className = 'shining-text status-line';
-  statusEl.textContent = '...';
+  statusEl.className = 'status-wave status-line';
+  for (let index = 0; index < 3; index += 1) {
+    const dot = document.createElement('i');
+    dot.className = 'wave-dot';
+    statusEl.append(dot);
+  }
+  startStatusWave(statusEl);
 
   const head = document.createElement('div');
   head.className = 'msg-head';
@@ -956,10 +1064,10 @@ function finishStreaming(result: ChatDone): void {
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
   current.article.classList.remove('streaming', 'is-thinking');
-  current.body.querySelector('.stream-cursor')?.remove();
+  stopStatusWave(current.statusEl);
   rebuildBody(current, renderMarkdownBlocks(current.raw));
   current.statusEl.hidden = true;
-  current.statusEl.textContent = '';
+  current.statusEl.replaceChildren();
   current.reasoningEl.hidden = !current.reasoning.trim();
   current.reasoningTextEl.textContent = current.reasoning;
   renderSources(current);
@@ -977,8 +1085,9 @@ function failStreaming(event: ChatErrorEvent): void {
   const current = streaming;
   current.article.classList.remove('streaming', 'is-thinking');
   current.article.classList.add('error');
+  stopStatusWave(current.statusEl);
   current.statusEl.hidden = true;
-  current.statusEl.textContent = '';
+  current.statusEl.replaceChildren();
   const message = sanitizeMarkdownText(
     event.aborted
       ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
@@ -986,7 +1095,6 @@ function failStreaming(event: ChatErrorEvent): void {
   );
   current.message.content = message;
   current.message.error = true;
-  current.body.querySelector('.stream-cursor')?.remove();
   rebuildBody(current, renderMarkdownBlocks(message));
   current.reasoningEl.hidden = !current.reasoning.trim();
   streaming = null;
@@ -1341,7 +1449,6 @@ function updateSendButton(): void {
         : composer.value.trim()
           ? 'Enviar'
           : 'Gravar audio';
-  sendButton.title = label;
   sendButton.setAttribute('aria-label', label);
   sendIcon.innerHTML = busy ? STOP_ICON : ARROW_ICON;
   if (!micActive && !busy && !transcribing) {
@@ -1353,13 +1460,13 @@ function updateSendButton(): void {
 function updateStatusDot(): void {
   statusDot.classList.toggle('busy', busy);
   statusDot.classList.toggle('ready', !busy && Boolean(info?.ready));
-  statusDot.title = busy
+  statusDot.setAttribute('aria-label', busy
     ? 'Processando'
     : !info?.ready
       ? 'Falha na inicialização'
       : info.hasApiKey
         ? 'Pronto'
-        : 'Pronto — sem chave de API (adicione quando precisar)';
+        : 'Pronto, sem chave de API');
 }
 
 function applyInfo(next: AppInfo | null): void {
@@ -1368,13 +1475,12 @@ function applyInfo(next: AppInfo | null): void {
   document.documentElement.dataset.platform = next.platform;
   const folder = next.workdir.split(/[\\/]/).filter(Boolean).pop() || next.workdir;
   workdirButton.textContent = folder;
-  workdirButton.title = next.workdir;
+  workdirButton.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
   settingsWorkdir.textContent = next.workdir;
-  settingsWorkdir.title = next.workdir;
+  settingsWorkdir.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
   settingsDataDir.textContent = next.dataDir;
   apiDataDir.textContent = next.dataDir;
   settingsVersion.textContent = `Version ${next.version}`;
-  settingsVoiceModel.value = next.voiceModel || 'whisper-1';
   modelOptions = null;
   updateModelBadge();
   updateCognitionToggle();
@@ -1592,7 +1698,6 @@ function renderHistory(conversations: HistoryConversation[]): void {
     const remove = document.createElement('button');
     remove.className = 'icon-button history-delete';
     remove.type = 'button';
-    remove.title = 'Excluir conversa';
     remove.setAttribute('aria-label', 'Excluir conversa');
     remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg>';
     remove.addEventListener('click', async event => {
@@ -1633,13 +1738,64 @@ function updateSoundsButton(): void {
   settingsSounds.classList.toggle('off', !getSoundsEnabled());
 }
 
+const VOICE_MODEL_PRESETS = [
+  'whisper-1',
+  'whisper-large-v3',
+  'gpt-4o-mini-transcribe',
+  'gpt-4o-transcribe',
+];
+
+function updateVoiceModelOptions(): void {
+  const selected = info?.voiceModel?.trim() ?? '';
+  const ids = new Set<string>(VOICE_MODEL_PRESETS);
+  for (const model of modelOptions ?? []) {
+    if (/audio|whisper|transcri/i.test(model.id)) ids.add(model.id);
+  }
+  if (selected) ids.add(selected);
+
+  settingsVoiceModel.replaceChildren();
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = 'Automático — usar modelo ativo no chat';
+  settingsVoiceModel.append(auto);
+  for (const id of ids) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = id;
+    settingsVoiceModel.append(option);
+  }
+  const custom = document.createElement('option');
+  custom.value = '__custom__';
+  custom.textContent = 'Personalizado…';
+  settingsVoiceModel.append(custom);
+
+  const known = !selected || ids.has(selected);
+  settingsVoiceModel.value = known ? selected : '__custom__';
+  settingsVoiceModelCustom.hidden = known;
+  settingsVoiceModelCustom.value = known ? '' : selected;
+}
+
+async function loadVoiceModels(): Promise<void> {
+  if (modelOptions) {
+    updateVoiceModelOptions();
+    return;
+  }
+  try {
+    modelOptions = await api.listModels();
+  } catch {
+    modelOptions = [];
+  }
+  updateVoiceModelOptions();
+}
+
 function openSettings(): void {
   closePanels();
   settingsOverlay.hidden = false;
   settingsPanel.hidden = false;
   apiEditor.hidden = true;
   settingsMain.hidden = false;
-  settingsVoiceModel.value = info?.voiceModel || 'whisper-1';
+  updateVoiceModelOptions();
+  void loadVoiceModels();
   updateSoundsButton();
   void refreshMicDevices();
 }
@@ -1703,18 +1859,74 @@ function apiRow(entry: ApiKeyEntry): HTMLElement {
   input.autocomplete = 'off';
   input.spellcheck = false;
 
+  const pool = document.createElement('input');
+  pool.type = 'hidden';
+  pool.className = 'api-key-pool';
+  pool.value = entry.pool ?? '';
+
+  const poolButton = document.createElement('button');
+  poolButton.className = 'icon-button api-pool';
+  poolButton.type = 'button';
+  poolButton.setAttribute('aria-label', `Pool Keys (${entry.label || entry.key})`);
+  poolButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="15" r="3"/><path d="m10.5 12.5 7-7M15 5l3 3M13 7l2 2"/></svg>';
+  poolButton.addEventListener('click', () => openApiPool(row, entry, poolButton));
+
   const remove = document.createElement('button');
   remove.className = 'icon-button api-remove';
   remove.type = 'button';
-  remove.title = 'Remover chave';
   remove.setAttribute('aria-label', 'Remover chave');
   remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>';
   remove.addEventListener('click', () => {
     row.remove();
   });
 
-  row.append(meta, input, remove);
+  row.append(meta, input, pool, poolButton, remove);
   return row;
+}
+
+function openApiPool(row: HTMLElement, entry: ApiKeyEntry, trigger: HTMLElement): void {
+  apiPoolTrigger?.setAttribute('aria-expanded', 'false');
+  apiPoolRow = row;
+  apiPoolTrigger = trigger;
+  const label = entry.label || entry.key || 'provedor';
+  apiPoolTitle.textContent = `Pool Keys (${label})`;
+  const hidden = row.querySelector<HTMLInputElement>('.api-key-pool');
+  apiPoolTextarea.value = (hidden?.value ?? entry.pool ?? '')
+    .split(/[,;\r\n]+/)
+    .map(value => value.trim())
+    .filter(Boolean)
+    .join('\n');
+  updateApiPoolCount();
+  apiPoolOverlay.hidden = false;
+  requestAnimationFrame(() => {
+    apiPoolTextarea.focus();
+    apiPoolTextarea.setSelectionRange(apiPoolTextarea.value.length, apiPoolTextarea.value.length);
+  });
+  trigger.setAttribute('aria-expanded', 'true');
+}
+
+function closeApiPool(): void {
+  apiPoolOverlay.hidden = true;
+  apiPoolTrigger?.setAttribute('aria-expanded', 'false');
+  apiPoolTrigger = null;
+  apiPoolRow = null;
+}
+
+function normalizeApiPool(value: string): string {
+  const keys: string[] = [];
+  for (const part of value.split(/[,;\r\n]+/)) {
+    const key = part.trim();
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  return keys.join(',');
+}
+
+function updateApiPoolCount(): void {
+  const total = apiPoolTextarea.value
+    .split(/[,;\r\n]+/)
+    .map(value => value.trim())
+    .filter(Boolean).length;
+  apiPoolCount.textContent = total === 1 ? '1 chave no pool' : `${total} chaves no pool`;
 }
 
 function addCustomApiRow(): void {
@@ -1735,12 +1947,14 @@ function collectApiKeys(): ApiKeyEntry[] {
       ? (row.querySelector<HTMLInputElement>('.api-key-name')?.value ?? row.dataset.key ?? '').trim().toUpperCase()
       : row.dataset.key ?? '';
     const value = row.querySelector<HTMLInputElement>('.api-key-value')?.value.trim() ?? '';
-    if (!key && !value) continue;
+    const pool = row.querySelector<HTMLInputElement>('.api-key-pool')?.value.trim() ?? '';
+    if (!key && !value && !pool) continue;
     entries.push({
       key,
       label: row.querySelector('.api-key-label')?.textContent ?? key,
       value,
       ...(custom ? { custom: true } : {}),
+      ...(pool ? { pool } : {}),
     });
   }
   return entries;
@@ -2015,7 +2229,7 @@ function updateModelBadge(): void {
   const empty = !model || model === '—';
   modelBadge.textContent = modelBadgeLabel(model);
   modelBadge.classList.toggle('placeholder', empty);
-  modelBadge.title = empty ? 'Selecionar modelo' : `${model} — clique para trocar`;
+  modelBadge.setAttribute('aria-label', empty ? 'Selecionar modelo' : `Modelo atual: ${model}`);
 }
 
 function updateCognitionToggle(): void {
@@ -2024,11 +2238,11 @@ function updateCognitionToggle(): void {
   cognitionToggle.classList.toggle('active', mode === 'deep');
   cognitionToggle.classList.toggle('fast', mode === 'off');
   cognitionToggle.setAttribute('aria-pressed', mode === 'deep' ? 'true' : 'false');
-  cognitionToggle.title = mode === 'deep'
-    ? 'Deep Brain ativo: raciocínio profundo forçado. Clique para usar o modo Rápido.'
+  cognitionToggle.setAttribute('aria-label', mode === 'deep'
+    ? 'Deep Brain ativo'
     : mode === 'off'
-      ? 'Rápido: respostas diretas sem pipeline profundo. Clique para voltar ao modo Auto.'
-      : 'Auto: tarefas técnicas ativam raciocínio profundo automaticamente. Clique para forçar Deep Brain.';
+      ? 'Modo Rápido ativo'
+      : 'Modo cognitivo automático');
 }
 
 function modelMatches(): ModelOption[] {
@@ -2081,7 +2295,7 @@ function renderModelPalette(): void {
     item.className = 'model-item';
     item.setAttribute('role', 'option');
     item.dataset.index = String(index);
-    item.title = model.id;
+    item.setAttribute('aria-label', `${model.name} (${model.providerLabel})`);
     const main = document.createElement('span');
     main.className = 'model-item-main';
     const name = document.createElement('span');
@@ -2277,7 +2491,7 @@ function renderAttachments(): void {
   for (const image of pendingImages) {
     const thumb = document.createElement('div');
     thumb.className = 'attachment-thumb';
-    thumb.title = `${image.name}${image.size ? ` · ${Math.round(image.size / 1024)} KB` : ''}`;
+    thumb.setAttribute('aria-label', `${image.name}${image.size ? ` · ${Math.round(image.size / 1024)} KB` : ''}`);
     const img = document.createElement('img');
     img.src = image.dataUrl;
     img.alt = image.name;
@@ -2288,7 +2502,6 @@ function renderAttachments(): void {
     remove.className = 'attachment-remove';
     remove.type = 'button';
     remove.dataset.remove = image.id;
-    remove.title = 'Remover imagem';
     remove.setAttribute('aria-label', 'Remover imagem');
     remove.textContent = '×';
     img.addEventListener('click', () => openAttachmentModal(image.dataUrl, thumb));
@@ -2412,7 +2625,7 @@ function applyUpdate(): void {
   updateBadge.hidden = !update;
   if (update) {
     updateBadgeVersion.textContent = update.latestVersion;
-    updateBadge.title = `Atualização v${update.latestVersion} disponível — clique para atualizar`;
+    updateBadge.setAttribute('aria-label', `Atualização v${update.latestVersion} disponível`);
     updateToastVersion.textContent = update.latestVersion;
   }
   updateToast.hidden = !update || updateToastHidden;
@@ -2449,14 +2662,16 @@ function resizeComposer(): void {
 }
 
 async function saveVoiceModelSetting(): Promise<void> {
-  const value = settingsVoiceModel.value.trim();
+  const value = settingsVoiceModel.value === '__custom__'
+    ? settingsVoiceModelCustom.value.trim()
+    : settingsVoiceModel.value.trim();
   try {
     const next = await api.setVoiceModel(value);
-    settingsVoiceModel.value = next.voiceModel;
     applyInfo(next);
-    toast(`Modelo de transcricao: ${next.voiceModel}`);
+    updateVoiceModelOptions();
+    toast(value ? `Modelo de transcrição: ${value}` : 'Transcrição automática ativada.');
   } catch (error) {
-    toast(`Nao foi possivel salvar o modelo: ${errorDetail(error)}`);
+    toast(`Não foi possível salvar o modelo: ${errorDetail(error)}`);
   }
 }
 
@@ -2768,6 +2983,19 @@ function wireEvents(): void {
   apiSave.addEventListener('click', () => {
     void saveApiKeys();
   });
+  apiPoolTextarea.addEventListener('input', updateApiPoolCount);
+  apiPoolClose.addEventListener('click', closeApiPool);
+  apiPoolCancel.addEventListener('click', closeApiPool);
+  apiPoolOverlay.addEventListener('click', event => {
+    if (event.target === apiPoolOverlay) closeApiPool();
+  });
+  apiPoolSave.addEventListener('click', () => {
+    if (apiPoolRow) {
+      const hidden = apiPoolRow.querySelector<HTMLInputElement>('.api-key-pool');
+      if (hidden) hidden.value = normalizeApiPool(apiPoolTextarea.value);
+    }
+    closeApiPool();
+  });
   settingsReload.addEventListener('click', () => {
     void reloadEngine();
   });
@@ -2786,12 +3014,21 @@ function wireEvents(): void {
     void startMicPreview();
   });
   settingsVoiceModel.addEventListener('change', () => {
+    const custom = settingsVoiceModel.value === '__custom__';
+    settingsVoiceModelCustom.hidden = !custom;
+    if (custom) {
+      settingsVoiceModelCustom.focus();
+      return;
+    }
     void saveVoiceModelSetting();
   });
-  settingsVoiceModel.addEventListener('keydown', event => {
+  settingsVoiceModelCustom.addEventListener('change', () => {
+    void saveVoiceModelSetting();
+  });
+  settingsVoiceModelCustom.addEventListener('keydown', event => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      settingsVoiceModel.blur();
+      settingsVoiceModelCustom.blur();
     }
   });
   document.addEventListener('click', event => {
@@ -2871,6 +3108,11 @@ function wireEvents(): void {
         event.preventDefault();
         setCommandPalette(false);
         composer.focus();
+        return;
+      }
+      if (!apiPoolOverlay.hidden) {
+        event.preventDefault();
+        closeApiPool();
         return;
       }
       if (!permissionsAlertOverlay.hidden) {

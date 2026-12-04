@@ -265,7 +265,7 @@ export class VaktorEngine {
     const activeModel = this.controller?.getState().activeModel ?? '';
     return transcribeAudioFile({
       activeModel,
-      model: model.trim() || 'whisper-1',
+      model: model.trim(),
       language: language.trim() || 'pt',
       mimeType,
       audio,

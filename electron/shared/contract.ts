@@ -183,6 +183,7 @@ export interface ApiKeyEntry {
   value: string;
   group?: string;
   custom?: boolean;
+  pool?: string;
 }
 
 export interface TranscriptionRequest {
