@@ -83,6 +83,11 @@ function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/+$/, '');
 }
 
+function selectedModel(value: string): string {
+  const model = value.trim();
+  return model.toLowerCase() === 'auto' ? '' : model;
+}
+
 function envKeyPool(prefix: string): string[] {
   const names = [`${prefix}_API_KEY`, `${prefix}_API_KEYS`, `${prefix}_API_KEY_POOL`];
   const keys: string[] = [];
@@ -226,7 +231,7 @@ async function tryMultipart(
   const form = new FormData();
   const blob = new Blob([input.audio], { type: input.mimeType || 'audio/webm' });
   form.append('file', blob, `audio.${audioExtension(input.mimeType)}`);
-  form.append('model', input.model.trim() || target.modelId || 'whisper-1');
+  form.append('model', selectedModel(input.model) || target.modelId);
   form.append('language', input.language || 'pt');
   form.append('response_format', 'json');
 
@@ -317,16 +322,27 @@ export async function transcribeAudio(input: TranscriptionInput): Promise<Transc
     return { ok: false, text: '', error: 'O audio excede o limite de 25 MB.' };
   }
 
+  const activeRef = parseModelRef(input.activeModel);
+  const separator = input.activeModel.indexOf('::');
+  const activeModelId = (activeRef.provider
+    ? activeRef.id
+    : separator >= 0
+      ? input.activeModel.slice(separator + 2)
+      : input.activeModel).trim();
+  const speechModel = selectedModel(input.model) || activeModelId;
+  if (!speechModel) {
+    return { ok: false, text: '', error: 'Nenhum modelo ativo para transcrever o audio.' };
+  }
+
   const targets: TranscriptionTarget[] = [];
   let lastError = '';
   const primaryTarget = resolveTarget(input.activeModel);
   if ('error' in primaryTarget) lastError = primaryTarget.error;
   else targets.push(primaryTarget);
 
-  const fallbackModel = input.model.trim() || 'whisper-1';
   for (const provider of FALLBACK_PROVIDERS) {
     if (targets.some(target => target.provider === provider)) continue;
-    const target = resolveProviderTarget(provider, fallbackModel);
+    const target = resolveProviderTarget(provider, activeModelId);
     if (target) targets.push(target);
   }
 

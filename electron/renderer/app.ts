@@ -1340,6 +1340,7 @@ async function finishRecording(): Promise<void> {
       audio: await blob.arrayBuffer(),
       mimeType,
       language: 'pt',
+      model: info?.voiceModel ?? '',
     });
     if (!result.ok) throw new Error(result.error || 'O provedor nao retornou transcricao.');
     insertTranscript(result.text);
@@ -1739,14 +1740,15 @@ function updateSoundsButton(): void {
 }
 
 const VOICE_MODEL_PRESETS = [
-  'whisper-1',
   'whisper-large-v3',
+  'whisper-large-v3-turbo',
   'gpt-4o-mini-transcribe',
   'gpt-4o-transcribe',
 ];
 
 function updateVoiceModelOptions(): void {
-  const selected = info?.voiceModel?.trim() ?? '';
+  const rawSelected = info?.voiceModel?.trim() ?? '';
+  const selected = rawSelected.toLowerCase() === 'auto' ? '' : rawSelected;
   const ids = new Set<string>(VOICE_MODEL_PRESETS);
   for (const model of modelOptions ?? []) {
     if (/audio|whisper|transcri/i.test(model.id)) ids.add(model.id);

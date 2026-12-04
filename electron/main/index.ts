@@ -1385,7 +1385,8 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.voiceModelSet, (_event, value: unknown) => {
-    const model = typeof value === 'string' ? value.trim().slice(0, 80) : '';
+    const requested = typeof value === 'string' ? value.trim().slice(0, 80) : '';
+    const model = requested.toLowerCase() === 'auto' ? '' : requested;
     settings.setSetting('VOICE_TRANSCRIPTION_MODEL', model || null);
     return currentInfo();
   });
@@ -1397,7 +1398,7 @@ function registerIpc(): void {
     if (!request || typeof request !== 'object') {
       return { ok: false, text: '', error: 'Pedido de transcricao invalido.' };
     }
-    const raw = request as { audio?: unknown; mimeType?: unknown; language?: unknown };
+    const raw = request as { audio?: unknown; mimeType?: unknown; language?: unknown; model?: unknown };
     const audio = raw.audio instanceof ArrayBuffer
       ? new Uint8Array(raw.audio)
       : raw.audio instanceof Uint8Array
@@ -1412,7 +1413,10 @@ function registerIpc(): void {
     const language = typeof raw.language === 'string' && raw.language.trim()
       ? raw.language.trim()
       : 'pt';
-    const model = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || '';
+    const requestedModel = typeof raw.model === 'string' ? raw.model.trim().slice(0, 80) : '';
+    const requestModel = requestedModel.toLowerCase() === 'auto' ? '' : requestedModel;
+    const storedModel = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() ?? '';
+    const model = requestModel || (storedModel.toLowerCase() === 'auto' ? '' : storedModel);
     return engine.transcribeAudio(audio, mimeType, model, language);
   });
 

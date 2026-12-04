@@ -190,6 +190,7 @@ export interface TranscriptionRequest {
   audio: ArrayBuffer;
   mimeType: string;
   language?: string;
+  model?: string;
 }
 
 export interface TranscriptionResult {
