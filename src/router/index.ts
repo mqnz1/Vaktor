@@ -46,7 +46,13 @@ import {
   loadResources,
 } from '../resources/index.js';
 import type { ProviderCallOpts } from '../providers/http.js';
-import { runAgent, type AgentEvent } from '../agent/index.js';
+import {
+  buildChatSystemPrompt,
+  loadCodeSystemPrompt,
+  runAgent,
+  CHAT_SYSTEM_MARKER,
+  type AgentEvent,
+} from '../agent/index.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
   isProjectCreationRequest,
@@ -592,6 +598,31 @@ export class AIRouter {
     }
   }
 
+  // Prompt fixo do modo Chat: conversa sem contexto local nem ferramentas de projeto.
+  private applyChatSystemPrompt(messages: ChatMessage[]): ChatMessage[] {
+    const cleaned = messages.filter(
+      message => !(message.role === 'system' && message.content.includes(CHAT_SYSTEM_MARKER)),
+    );
+    return [
+      { role: 'system', content: buildChatSystemPrompt(), timestamp: Date.now() },
+      ...cleaned,
+    ];
+  }
+
+  // Fallback do modo Código quando o loop de agente está desabilitado.
+  private applyCodeSystemPrompt(messages: ChatMessage[]): ChatMessage[] {
+    const content = loadCodeSystemPrompt();
+    if (!content) return messages;
+    const marker = '[Vaktor code mode]';
+    const cleaned = messages.filter(
+      message => !(message.role === 'system' && message.content.startsWith(marker)),
+    );
+    return [
+      { role: 'system', content: `${marker}\n${content}`, timestamp: Date.now() },
+      ...cleaned,
+    ];
+  }
+
   // Injeta as skills selecionadas como mensagem de sistema
   private applySkills(messages: ChatMessage[], input: string): ChatMessage[] {
     if (!this.config.enableSkills || !this.state.skillsEnabled) return messages;
@@ -916,10 +947,11 @@ export class AIRouter {
     streaming: CompleteOptions = {},
   ): Promise<RouterResponse> {
     const agentMode = this.state.appMode === 'code' && this.config.agent.enabled;
+    const chatMode = this.state.appMode === 'chat';
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
 
     // Modo chat: pedidos de criação de projeto não geram código.
-    if (this.state.appMode === 'chat' && isProjectCreationRequest(lastUserMsg)) {
+    if (chatMode && isProjectCreationRequest(lastUserMsg)) {
       return {
         text: CHAT_MODE_PROJECT_REPLY,
         model: this.state.activeModel,
@@ -932,9 +964,14 @@ export class AIRouter {
 
     const budgeted = agentMode ? messages : await this.prepareChatContext(messages);
     const truncated = this.truncateContext(budgeted);
-    const withSkills = this.applySkills(truncated, lastUserMsg);
-    const withResources = this.applyResourcesProfile(withSkills);
-    const withSecurity = this.applySecurityProfile(withResources);
+    const withSkills = chatMode ? truncated : this.applySkills(truncated, lastUserMsg);
+    const withResources = chatMode ? withSkills : this.applyResourcesProfile(withSkills);
+    const withSecurity = chatMode ? withResources : this.applySecurityProfile(withResources);
+    const withModePrompt = chatMode
+      ? this.applyChatSystemPrompt(withSecurity)
+      : !agentMode
+        ? this.applyCodeSystemPrompt(withSecurity)
+        : withSecurity;
 
     // Modo chat também precisa pesquisar: sem isto o modelo nunca recebe as
     // ferramentas web e responde que não tem internet. Usamos o mesmo loop do
@@ -945,18 +982,25 @@ export class AIRouter {
       || permissions.web
       || permissions.network;
     if (!agentMode && this.config.agent.enabled && this.config.agent.allowNetwork && webAllowed) {
-      const chatSystem = withSecurity.find(message => message.role === 'system')?.content;
-      return this.complete(withSecurity, {
+      const chatSystem = withModePrompt.find(message => message.role === 'system')?.content;
+      return this.complete(withModePrompt, {
         ...streaming,
         bypassCache: skipCache,
         agentMode: true,
-        allowedTools: ['web_search', 'web_fetch', 'generate_image'],
+        chatMode,
+        allowedTools: ['web_search', 'web_fetch'],
         verify: false,
+        allowWrite: false,
         ...(chatSystem ? { systemPrompt: chatSystem } : {}),
       });
     }
 
-    return this.complete(withSecurity, { bypassCache: skipCache, ...streaming });
+    return this.complete(withModePrompt, {
+      bypassCache: skipCache,
+      ...streaming,
+      chatMode,
+      ...(chatMode ? { allowWrite: false } : {}),
+    });
   }
 
   /**
@@ -1079,6 +1123,7 @@ export class AIRouter {
             model: requestedModel,
             provider: requestedProvider,
             codeMode: this.state.appMode === 'code',
+            chatMode: options.chatMode === true,
             ...(systemPrompt ? { systemPrompt } : {}),
             ...(options.allowedTools ? { allowedTools: options.allowedTools } : {}),
             ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
@@ -1160,9 +1205,16 @@ export class AIRouter {
 
     // === MODE CHAT: NORMAL LLM ===
     const baseMessages = this.config.runtimeContext
-      ? withRuntimeContext(incoming, new Date(), this.state.workdir)
+      ? withRuntimeContext(incoming, new Date(), this.state.workdir, {
+          includeEnvironment: options.chatMode !== true,
+        })
       : incoming;
-    const messages = this.applyJailbreakProfile(baseMessages);
+    const withProfile = this.applyJailbreakProfile(baseMessages);
+    const messages = options.chatMode === true
+      ? this.applyChatSystemPrompt(baseMessages)
+      : this.state.appMode === 'code' && options.agentMode !== false
+        ? this.applyCodeSystemPrompt(withProfile)
+        : withProfile;
     const bypassCache = options.bypassCache === true;
     const useThinking = options.thinking ?? this.state.thinkingEnabled;
     const maxTokens = options.maxTokens ?? this.config.maxTokensPerRequest;

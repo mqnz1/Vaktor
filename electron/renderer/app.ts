@@ -192,6 +192,7 @@ const updateLater = byId<HTMLButtonElement>('update-later');
 const updateClose = byId<HTMLButtonElement>('update-close');
 const modelBadge = byId<HTMLButtonElement>('model-badge');
 const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
+const modeToggle = byId<HTMLButtonElement>('mode-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
 const modelList = byId<HTMLElement>('model-list');
 const modelSearch = byId<HTMLInputElement>('model-search');
@@ -1576,6 +1577,21 @@ function updateStatusDot(): void {
         : 'Pronto, sem chave de API');
 }
 
+function updateModeUi(): void {
+  const code = info?.mode === 'code';
+  modeToggle.textContent = code ? 'Código' : 'Chat';
+  modeToggle.dataset.mode = code ? 'code' : 'chat';
+  modeToggle.classList.toggle('code', code);
+  modeToggle.setAttribute(
+    'aria-label',
+    code ? 'Alternar para o modo Chat' : 'Alternar para o modo Código',
+  );
+  composer.placeholder = code
+    ? 'Descreva uma tarefa técnica ou comando no diretório ativo...'
+    : 'Envie uma mensagem para o Vaktor...';
+  document.documentElement.dataset.mode = code ? 'code' : 'chat';
+}
+
 function applyInfo(next: AppInfo | null): void {
   if (!next) return;
   info = next;
@@ -1591,6 +1607,7 @@ function applyInfo(next: AppInfo | null): void {
   modelOptions = null;
   updateModelBadge();
   updateCognitionToggle();
+  updateModeUi();
   updateStatusDot();
   updateSendButton();
   applyUpdate();
@@ -1623,7 +1640,7 @@ async function submit(): Promise<void> {
   if (text.startsWith('/') && attachments.length === 0) {
     // For /mode command, extract and preserve any trailing text
     if (text.trim().startsWith('/mode')) {
-      const modeMatch = text.match(/^\/mode\s+(\w+)\s*(.*)/);
+      const modeMatch = text.match(/^\/mode\s+(\S+)\s*(.*)/);
       if (modeMatch) {
         const remaining = modeMatch[2] || '';
         composer.value = remaining;
@@ -3147,6 +3164,16 @@ function wireEvents(): void {
 
   settingsWorkdir.addEventListener('click', chooseWorkdir);
   workdirButton.addEventListener('click', chooseWorkdir);
+
+  modeToggle.addEventListener('click', () => {
+    const draft = composer.value;
+    const next = info?.mode === 'code' ? 'chat' : 'codigo';
+    void runSlash(`/mode ${next}`).finally(() => {
+      composer.value = draft;
+      resizeComposer();
+      composer.focus();
+    });
+  });
 
   approvalApprove.addEventListener('click', () => resolveApproval(true));
   approvalDeny.addEventListener('click', () => resolveApproval(false));

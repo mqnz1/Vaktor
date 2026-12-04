@@ -70,6 +70,10 @@
       {
         "from": ".env.example",
         "to": "defaults/.env.example"
+      },
+      {
+        "from": "VAKTOR_SYSTEM_PROMPT.md",
+        "to": "defaults/VAKTOR_SYSTEM_PROMPT.md"
       }
     ],
     "asar": true,

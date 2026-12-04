@@ -206,6 +206,8 @@ export interface CompleteOptions {
   allowedTools?: string[];
   /** Força execução via agente mesmo fora do modo code. */
   agentMode?: boolean;
+  /** Chat conversacional: sem contexto local nem ferramentas de arquivo/terminal. */
+  chatMode?: boolean;
   maxIterations?: number;
   maxToolCalls?: number;
   verify?: boolean;

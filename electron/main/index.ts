@@ -535,6 +535,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         hasCmdApi: 'runCmd' in window.vaktor || 'cancelCmd' in window.vaktor,
         hasRawTerminal: Boolean(document.querySelector('.xterm')),
         shortcuts: ['Ctrl+U', '@arquivo', 'Tab'].every(item => text.includes(item)),
+        modeToggle: document.getElementById('mode-toggle')?.textContent ?? '',
+        placeholder: document.getElementById('composer')?.getAttribute('placeholder') ?? '',
         version: document.getElementById('settings-version')?.textContent ?? '',
         titlebarText: titlebar?.textContent ?? ''
       };
@@ -962,7 +964,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     const remainingAfterRevert = getConversationMessages(menuConversation.id).map(message => message.id);
     checks.messageMenu = { ...menuUi, remaining: remainingAfterRevert };
 
-    const dom = checks.dom as Record<string, boolean>;
+    const dom = checks.dom as Record<string, boolean | string>;
     const settingsCheck = checks.settings as Record<string, boolean | string>;
     const escapeCheck = checks.escapeClose as Record<string, boolean>;
     const outsideCheck = checks.outsideClose as Record<string, boolean>;
@@ -1082,6 +1084,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && !dom.hasCmdApi
       && !dom.hasRawTerminal
       && Boolean(dom.shortcuts)
+      && dom.modeToggle === 'Chat'
+      && /Envie uma mensagem/.test(String(dom.placeholder))
       && Boolean(paletteCheck.closedInitially)
       && Boolean(paletteCheck.open)
       && Boolean(paletteCheck.closedByToggle)

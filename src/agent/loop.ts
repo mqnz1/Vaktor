@@ -189,6 +189,7 @@ export async function runAgent(
   const maxIterations = Math.max(1, Math.min(20, Math.floor(options.maxIterations)));
   const maxToolCalls = Math.max(1, Math.min(100, Math.floor(options.maxToolCalls)));
   const emit = (event: AgentEvent): void => options.onEvent(event);
+  const chatMode = options.chatMode === true && options.codeMode !== true;
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
   const baseToolset: readonly ToolSpec[] = withAgentTools(
@@ -196,36 +197,42 @@ export async function runAgent(
   );
   const toolset = filterToolsByPermissions(baseToolset, permissions);
   const permissionFiltered = toolset.length !== baseToolset.length;
-  const allowedTools = options.allowedTools !== undefined
-    ? options.allowedTools.filter(name => toolset.some(tool => tool.name === name))
-    : permissionFiltered
-      ? toolset.map(tool => tool.name)
-      : undefined;
+  const allowedTools = chatMode
+    ? (options.allowedTools ?? [])
+        .filter(name => name === 'web_search' || name === 'web_fetch')
+        .filter(name => toolset.some(tool => tool.name === name))
+    : options.allowedTools !== undefined
+      ? options.allowedTools.filter(name => toolset.some(tool => tool.name === name))
+      : permissionFiltered
+        ? toolset.map(tool => tool.name)
+        : undefined;
 
-  const contextFiles = options.context?.inject ? buildRepoMap(workdir, 150) : [];
+  const contextFiles = !chatMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
   const contextBudget = Math.max(1000, options.context?.maxChars ?? 4000);
-  const selectedMap = options.context?.inject
+  const selectedMap = !chatMode && options.context?.inject
     ? (selectContext(input, contextFiles, contextBudget) || renderRepoMap(contextFiles, contextBudget))
     : '';
-  const memory = loadProjectInstructions(
-    workdir,
-    Math.min(2600, contextBudget),
-    options.memoryFile ?? 'VAKTOR.md',
-  );
-  const resources = options.resourcesEnabled === false
+  const memory = chatMode
+    ? ''
+    : loadProjectInstructions(
+        workdir,
+        Math.min(2600, contextBudget),
+        options.memoryFile ?? 'VAKTOR.md',
+      );
+  const resources = chatMode || options.resourcesEnabled === false
     ? ''
     : loadResources(
         workdir,
         Math.min(2200, contextBudget),
         options.resourcesFile ?? 'RESOURCES.md',
       );
-  const security = options.securityEnabled
+  const security = !chatMode && options.securityEnabled
     ? loadSecurityProfile(workdir, Math.min(2500, contextBudget), options.securityFile ?? 'SECURITY.md')
     : '';
-  const jailbreak = loadJailbreakProfile(workdir);
+  const jailbreak = chatMode ? '' : loadJailbreakProfile(workdir);
 
   // Cliente MCP injetado pela sessão (o loop nunca cria o próprio).
-  const mcpClient = options.mcpEnabled ? options.mcpClient : undefined;
+  const mcpClient = !chatMode && options.mcpEnabled ? options.mcpClient : undefined;
 
   // Catálogo dinâmico das tools MCP (descoberta automática via tools/list).
   // Vai como mensagem system dedicada, fora do teto do system prompt.
@@ -241,6 +248,7 @@ export async function runAgent(
   const systemPrompt = buildAgentSystemPrompt({
     workdir,
     codeMode: options.codeMode === true,
+    chatMode,
     permissions,
     ...(selectedMap ? { repoMap: selectedMap } : {}),
     ...(memory ? { memory } : {}),
@@ -251,7 +259,7 @@ export async function runAgent(
     ...(allowedTools !== undefined ? { allowedTools } : {}),
     ...(extraTools.length > 0 ? { extraTools } : {}),
     tools: toolset,
-    ...(security || resources || jailbreak
+    ...(!options.codeMode && (security || resources || jailbreak)
       ? {
           maxChars:
             MAX_AGENT_SYSTEM_CHARS +

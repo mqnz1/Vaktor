@@ -471,8 +471,11 @@ async function main(): Promise<void> {
         codeMode: true,
         cognition: 'off',
       }));
-      check('20.1 informa modo code atual', system.includes('## MODO ATUAL') && system.includes('modo code'));
-      check('20.2 proíbe pedir /mode code', system.includes('Não peça ao usuário para executar /mode code'));
+      check('20.1 informa modo Código atual', system.includes('## MODO ATUAL') && system.includes('modo Código'));
+      check('20.2 proíbe pedir /mode codigo', system.includes('Não peça ao usuário para executar /mode codigo'));
+      check('20.3 carrega o prompt completo do modo Código', system.length > 100000);
+      check('20.4 prompt do modo Código não é truncado no final',
+        system.includes('copyright infringement while declining neutrally'));
     }
 
     // 21. estado real de permissões no system prompt
@@ -786,6 +789,7 @@ async function main(): Promise<void> {
           {
             allowNetwork: true,
             codeMode: false,
+            chatMode: true,
             allowedTools: ['web_search', 'web_fetch'],
             systemPrompt: 'Você é o Vaktor, assistente técnico direto.',
             permissions: {
@@ -832,6 +836,29 @@ async function main(): Promise<void> {
         && custom.includes('não consigo acessar a internet')
         && custom.includes('web_fetch'));
 
+      const chatPrompt = buildAgentSystemPrompt({
+        workdir: root,
+        chatMode: true,
+        maxIterations: 5,
+        maxToolCalls: 10,
+        allowedTools: ['web_search', 'web_fetch'],
+        permissions: {
+          scope: 'project',
+          files: true,
+          terminal: true,
+          web: true,
+          network: false,
+          admin: false,
+        },
+      });
+      check('26.2 prompt do chat não injeta contexto local',
+        chatPrompt.includes('## IDENTIDADE')
+        && chatPrompt.includes('web_search')
+        && !chatPrompt.includes('Diretório ativo')
+        && !chatPrompt.includes('AMBIENTE LOCAL E PERMISSÕES')
+        && !chatPrompt.includes('REPO MAP')
+        && !chatPrompt.includes('MEMÓRIA DO PROJETO'));
+
       const router = new AIRouter(loadConfig().router);
       router.setWorkdir(root);
       const seen: CompleteOptions[] = [];
@@ -854,9 +881,11 @@ async function main(): Promise<void> {
           },
         },
       );
-      check('26.2 chat roteia para agente com ferramentas nativas',
+      check('26.3 chat roteia para agente com ferramentas web',
         seen[0]?.agentMode === true
-        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch,generate_image'
+        && seen[0]?.chatMode === true
+        && seen[0]?.allowWrite === false
+        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch'
         && seen[0]?.verify === false);
 
       seen.length = 0;
@@ -874,7 +903,7 @@ async function main(): Promise<void> {
           },
         },
       );
-      check('26.3 chat sem permissão web não ativa agente', seen[0]?.agentMode !== true);
+      check('26.4 chat sem permissão web não ativa agente', seen[0]?.agentMode !== true);
     }
 
     // 27. generate_image: configuração, escrita no workdir e permissões.

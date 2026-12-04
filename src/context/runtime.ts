@@ -47,21 +47,33 @@ function timeZone(): string {
   }
 }
 
-export function buildRuntimeBlock(now: Date = new Date(), workdir: string = process.cwd()): string {
+export interface RuntimeContextOptions {
+  includeEnvironment?: boolean;
+}
+
+export function buildRuntimeBlock(
+  now: Date = new Date(),
+  workdir: string = process.cwd(),
+  options: RuntimeContextOptions = {},
+): string {
   const date = formatLocalDate(now);
   const offset = formatOffset(now);
   const zone = timeZone();
   const platform = PLATFORM_LABEL[process.platform] ?? process.platform;
-
-  return [
+  const lines = [
     RUNTIME_MARKER,
     `Agora: ${date} (${offset} · ${zone})`,
-    `Ambiente: ${platform} · Node ${process.version} · diretório ${workdir}`,
+  ];
+  if (options.includeEnvironment !== false) {
+    lines.push(`Ambiente: ${platform} · Node ${process.version} · diretório ${workdir}`);
+  }
+  lines.push(
     'Use esses dados quando a pergunta depender de data, hora ou ambiente.',
     'Nunca diga que não tem acesso à data atual: o valor acima é a fonte de verdade.',
     'Se perguntarem seu corte de conhecimento, não invente uma data exata: '
       + 'diga apenas que o treino tem defasagem e ofereça buscar informação atualizada.',
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 /**
@@ -72,8 +84,9 @@ export function withRuntimeContext<T extends { role: string; content: string; ti
   messages: T[],
   now: Date = new Date(),
   workdir: string = process.cwd(),
+  options: RuntimeContextOptions = {},
 ): T[] {
-  const block = buildRuntimeBlock(now, workdir);
+  const block = buildRuntimeBlock(now, workdir, options);
   const cleaned = messages.filter(
     message => !(message.role === 'system' && message.content.startsWith(RUNTIME_MARKER)),
   );

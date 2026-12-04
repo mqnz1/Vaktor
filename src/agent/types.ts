@@ -129,6 +129,7 @@ export interface AgentOptions {
   provider?: ProviderId;
   systemPrompt?: string;
   codeMode?: boolean;
+  chatMode?: boolean;
   allowedTools?: string[];
   maxTokens?: number;
   temperature?: number;
