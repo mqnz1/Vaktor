@@ -121,9 +121,19 @@ function providerHasCredential(provider: ProviderId): boolean {
   const prefix = PROVIDER_ENV_KEYS[provider];
   if (!prefix) return false;
   if (prefix === 'GROQ') {
-    return Boolean(process.env['GROQ_API_KEY'] || process.env['PROXYGATELLM_API_KEY']);
+    return Boolean(
+      process.env['GROQ_API_KEY']
+      || process.env['GROQ_API_KEYS']
+      || process.env['GROQ_API_KEY_POOL']
+      || process.env['PROXYGATELLM_API_KEY'],
+    );
   }
-  return Boolean(process.env[`${prefix}_API_KEY`] || process.env[prefix]);
+  return Boolean(
+    process.env[`${prefix}_API_KEY`]
+    || process.env[`${prefix}_API_KEYS`]
+    || process.env[`${prefix}_API_KEY_POOL`]
+    || process.env[prefix],
+  );
 }
 
 // Modelos baratos para prompts triviais. `gpt-4o-mini` pertence ao Echo e

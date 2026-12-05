@@ -24,6 +24,8 @@
 // Em 401 a chave entra em espera e o erro diz o que corrigir — sem loop.
 // =============================================================
 
+import { readProviderKeyPool } from './keyPool.js';
+
 // ── Proveniência (auditável em runtime e nos testes) ──────────────────────────
 
 export const ECHO_HUNTER_PROVENANCE = {
@@ -140,32 +142,17 @@ export function readEchoCredential(explicit?: string | null): EchoCredential | n
     };
   }
 
-  // Se ECHO_API_KEY existe, usa (chave fixa)
-  const singleKey = process.env['ECHO_API_KEY']?.trim();
-  const poolStr = process.env['ECHO_API_KEY_POOL']?.trim();
-
-  // Se temos pool, prioriza pool em vez de chave fixa
-  if (poolStr) {
-    const pool = poolStr.split(',').map(k => k.trim()).filter(k => k.length > 0);
-    if (pool.length > 0) {
-      const rotationIndex = getEchoRotationIndex();
-      const selected = pool[rotationIndex % pool.length];
-      return {
-        token: selected,
-        masked: maskSecret(selected),
-        source: 'env',
-        formatOk: ECHO_KEY_PATTERN.test(selected),
-      };
-    }
-  }
-
-  // Se não temos pool mas temos chave fixa, usa
-  if (singleKey) {
+  // A UI salva o pool em ECHO_API_KEYS; aceitamos também o nome legado
+  // ECHO_API_KEY_POOL e a chave principal.
+  const pool = readProviderKeyPool('ECHO');
+  if (pool.length > 0) {
+    const rotationIndex = getEchoRotationIndex();
+    const selected = pool[rotationIndex % pool.length] as string;
     return {
-      token: singleKey,
-      masked: maskSecret(singleKey),
+      token: selected,
+      masked: maskSecret(selected),
       source: 'env',
-      formatOk: ECHO_KEY_PATTERN.test(singleKey),
+      formatOk: ECHO_KEY_PATTERN.test(selected),
     };
   }
 
@@ -188,9 +175,7 @@ export function resetEchoRotation(): void {
 }
 
 export function echoPoolSize(): number {
-  const poolStr = process.env['ECHO_API_KEY_POOL']?.trim();
-  if (!poolStr) return 0;
-  return poolStr.split(',').map(key => key.trim()).filter(key => key.length > 0).length;
+  return readProviderKeyPool('ECHO').length;
 }
 
 export interface EchoBootResult {

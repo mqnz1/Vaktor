@@ -3,6 +3,14 @@
 // requisição combinado com o cancelamento vindo da UI.
 // =============================================================
 
+/** Evento emitido quando uma chave falha e o pool avança para a próxima. */
+export interface KeyRotationEvent {
+  provider: string;
+  reason: string;
+  position: number;
+  total: number;
+}
+
 /** Opções opcionais repassadas por toda a camada de despacho. */
 export interface ProviderCallOpts {
   /** Cancelamento externo (Ctrl+C na TUI). */
@@ -11,6 +19,8 @@ export interface ProviderCallOpts {
   onToken?: ((chunk: string) => void) | undefined;
   /** Chunks parciais de raciocínio (reasoning-delta do provedor). */
   onReasoningToken?: ((chunk: string) => void) | undefined;
+  /** Aviso de rotação para a UI, sem entrar no histórico da conversa. */
+  onKeyRotation?: ((event: KeyRotationEvent) => void) | undefined;
 }
 
 /**

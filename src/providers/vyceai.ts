@@ -12,6 +12,7 @@ import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { openAiContent } from '../vision/multimodal.js';
 import { redactSecrets } from './extract.js';
+import { keyRotationReason, readProviderKeyPool } from './keyPool.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
@@ -21,12 +22,7 @@ const VYCEAI_TIMEOUT_MS = 120_000;
 
 // Monta o pool a partir da chave principal e da lista opcional do ambiente.
 function configuredKeyPool(primary: string): string[] {
-  const raw =
-    process.env['VYCEAI_API_KEYS'] ?? process.env['VYCEAI_API_KEY_POOL'] ?? '';
-  const keys = [primary, ...raw.split(/[,;\s]+/)]
-    .map(key => key.trim())
-    .filter(key => key.length > 0);
-  return [...new Set(keys)];
+  return readProviderKeyPool('VYCEAI', primary);
 }
 
 // Estado do pool de keys (índice atual e status de cada chave)
@@ -265,17 +261,6 @@ export async function sendToVyceAI(
         signal: withTimeout(VYCEAI_TIMEOUT_MS, callOpts?.signal),
       });
 
-      // Rate limit (429) ou autenticação falha (401): tenta próxima chave
-      if (response.status === 429 || response.status === 401) {
-        markKeyRateLimited(currentKey);
-        const error = await response.text().catch(() => '');
-        lastError = new Error(
-          `Vyce AI ${response.status}: ${redactSecrets(error).slice(0, 200)}`,
-        );
-        continue; // Tenta próxima chave
-      }
-
-      // Outro erro: falha
       if (!response.ok) {
         const error = await response.text().catch(() => '');
         throw new Error(
@@ -316,6 +301,18 @@ export async function sendToVyceAI(
     } catch (error) {
       lastError =
         error instanceof Error ? error : new Error(String(error));
+      const reason = keyRotationReason(lastError, callOpts?.signal);
+      if (reason === null) throw lastError;
+
+      markKeyRateLimited(currentKey);
+      if (attempt < keyPool.length - 1) {
+        callOpts?.onKeyRotation?.({
+          provider: 'Vyce AI',
+          reason,
+          position: attempt + 2,
+          total: keyPool.length,
+        });
+      }
     }
   }
 

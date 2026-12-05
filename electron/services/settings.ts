@@ -24,7 +24,7 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
   { key: 'OPENAI_API_KEY', label: 'OpenAI', group: 'Provedores' },
   { key: 'ANTHROPIC_API_KEY', label: 'Anthropic', group: 'Provedores' },
   { key: 'PUTER_API_KEY', label: 'Puter', group: 'Provedores' },
-  { key: 'ECHO_API_KEY', label: 'Echo', group: 'Provedores' },
+  { key: 'ECHO_API_KEY', label: 'Echo Free', group: 'Provedores' },
   { key: 'REQUESTY_API_KEY', label: 'Requesty', group: 'Roteadores' },
   { key: 'KILO_API_KEY', label: 'Kilo', group: 'Roteadores' },
   { key: 'FTAI_API_KEY', label: 'FT AI', group: 'Roteadores' },
@@ -35,6 +35,13 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
   { key: 'AGENTROUTER_API_KEY', label: 'AgentRouter', group: 'Roteadores' },
   { key: 'NUMES_API_KEY', label: 'Numes', group: 'Roteadores' },
   { key: 'NIGHTROUTER_API_KEY', label: 'NightRouter', group: 'Roteadores' },
+  { key: 'ITERACOMPUTE_API_KEY', label: 'Itera Compute', group: 'Provedores' },
+  { key: 'QODER_API_KEY', label: 'Qoder', group: 'Provedores' },
+  { key: 'QRONOS_API_KEY', label: 'Qronos AI', group: 'Provedores' },
+  { key: 'ZRO_API_KEY', label: 'Zro', group: 'Provedores' },
+  { key: 'UNOROUTER_API_KEY', label: 'UnoRouter', group: 'Provedores' },
+  { key: 'DEEPAI_API_KEY', label: 'DeepAI', group: 'Provedores' },
+  { key: 'VYCEAI_API_KEY', label: 'Vyce AI', group: 'Provedores' },
   { key: 'LLMSRELAY_API_KEY', label: 'LLMsRelay', group: 'Provedores' },
 ];
 
@@ -42,6 +49,10 @@ const KNOWN_KEY_NAMES = new Set(KNOWN_KEYS.map(entry => entry.key));
 
 function poolKeyFor(key: string): string {
   return key.endsWith('_API_KEY') ? `${key.slice(0, -8)}_API_KEYS` : `${key}_POOL`;
+}
+
+function alternatePoolKeyFor(key: string): string | null {
+  return key.endsWith('_API_KEY') ? `${key.slice(0, -8)}_API_KEY_POOL` : null;
 }
 
 function isPoolKey(key: string): boolean {
@@ -55,6 +66,13 @@ function normalizePool(value: string): string {
     if (key && !keys.includes(key)) keys.push(key);
   }
   return keys.join(',');
+}
+
+function storedPool(secrets: Record<string, string>, key: string): string {
+  const canonical = secrets[poolKeyFor(key)] ?? '';
+  const alternate = alternatePoolKeyFor(key);
+  const legacy = alternate ? secrets[alternate] ?? '' : '';
+  return normalizePool([canonical, legacy].filter(Boolean).join(','));
 }
 
 let appliedSecretKeys = new Set<string>();
@@ -105,7 +123,6 @@ export class SettingsStore {
   readonly settingsPath: string;
   readonly secretsPath: string;
   readonly legacySecretsPath: string;
-  readonly apiKeysPath: string;
   readonly runsDir: string;
   readonly logsDir: string;
 
@@ -113,7 +130,6 @@ export class SettingsStore {
     this.settingsPath = join(dataDir, 'settings.ini');
     this.secretsPath = join(dataDir, 'secrets.bin');
     this.legacySecretsPath = join(dataDir, 'secrets.json');
-    this.apiKeysPath = join(dataDir, 'api-keys.txt');
     this.runsDir = join(dataDir, 'runs');
     this.logsDir = join(dataDir, 'logs');
   }
@@ -125,19 +141,9 @@ export class SettingsStore {
     for (const file of [join(this.logsDir, 'vaktor.log'), join(this.logsDir, 'error.log')]) {
       if (!existsSync(file)) writeFileSync(file, '', 'utf8');
     }
-    if (!existsSync(this.apiKeysPath)) {
-      writeFileSync(
-        this.apiKeysPath,
-        [
-          '# Vaktor - chaves de API',
-          '# Formato: NOME_DA_CHAVE=valor',
-          '# Linhas em branco ou com # sao ignoradas.',
-          '# Edite este arquivo e use "Recarregar chaves" no aplicativo.',
-          '',
-        ].join('\n'),
-        'utf8',
-      );
-    }
+    // Remove o arquivo legado de edição externa. As chaves agora vivem
+    // exclusivamente no armazenamento seguro interno do Vaktor.
+    rmSync(join(this.dataDir, 'api-keys.txt'), { force: true });
     if (!existsSync(this.settingsPath)) {
       const template = templateCandidates.find(candidate => existsSync(candidate));
       if (template) {
@@ -323,52 +329,12 @@ export class SettingsStore {
     return secrets;
   }
 
-  readApiKeyFile(): Record<string, string> {
-    const values: Record<string, string> = {};
-    for (const line of parseSettings(readText(this.apiKeysPath))) {
-      const key = line.key.toUpperCase();
-      if (!ENV_KEY.test(key)) continue;
-      values[key] = line.value;
-    }
-    return values;
-  }
-
-  mergeApiKeyFile(secrets: Record<string, string>): Record<string, string> {
-    const fileKeys = this.readApiKeyFile();
-    for (const [key, value] of Object.entries(fileKeys)) {
-      if (value) secrets[key] = value;
-      else delete secrets[key];
-    }
-    return secrets;
-  }
-
-  syncApiKeysFromFile(): Record<string, string> {
-    const secrets = this.mergeApiKeyFile(this.readSecrets());
-    this.saveSecrets(secrets);
-    this.applySecrets(secrets);
-    return secrets;
-  }
-
-  private writeApiKeyFile(secrets: Record<string, string>): void {
-    const lines = [
-      '# Vaktor - chaves de API',
-      '# Formato: NOME_DA_CHAVE=valor',
-      '# Linhas em branco ou com # sao ignoradas.',
-      '',
-      ...Object.keys(secrets)
-        .sort()
-        .map(key => `${key}=${secrets[key]}`),
-      '',
-    ];
-    writeAtomic(this.apiKeysPath, lines.join('\n'));
-  }
-
   listApiKeys(): ApiKeyEntry[] {
-    const secrets = this.mergeApiKeyFile(this.readSecrets());
+    const secrets = this.readSecrets();
     const entries: ApiKeyEntry[] = KNOWN_KEYS.map(entry => ({
       ...entry,
       value: secrets[entry.key] ?? '',
-      pool: secrets[poolKeyFor(entry.key)] ?? '',
+      pool: storedPool(secrets, entry.key),
     }));
     const custom = Object.keys(secrets)
       .filter(key => !KNOWN_KEY_NAMES.has(key) && !isPoolKey(key))
@@ -379,7 +345,7 @@ export class SettingsStore {
         value: secrets[key] ?? '',
         group: 'Personalizadas',
         custom: true,
-        pool: secrets[poolKeyFor(key)] ?? '',
+        pool: storedPool(secrets, key),
       }));
     return [...entries, ...custom];
   }
@@ -395,7 +361,6 @@ export class SettingsStore {
       if (pool) secrets[poolKeyFor(key)] = pool;
     }
     this.saveSecrets(secrets);
-    this.writeApiKeyFile(secrets);
   }
 
   appendLog(stream: 'vaktor' | 'error', message: string): void {

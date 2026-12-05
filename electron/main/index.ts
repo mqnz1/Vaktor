@@ -685,6 +685,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         open: panel?.hidden === false && overlay?.hidden === false,
         version: document.getElementById('settings-version')?.textContent ?? '',
         hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
+        externalApiFileButtons: ['api-open-file', 'api-reload-file']
+          .filter(id => document.getElementById(id)).length,
         centered: Boolean(rect)
           && Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) <= 4
           && Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) <= 4,
@@ -1177,6 +1179,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && String(settingsCheck.backdrop).includes('blur(10px)')
       && String(settingsCheck.background).includes('rgba(9, 9, 11, 0.65)')
       && Boolean(settingsCheck.hasApiEditorButton)
+      && Number(settingsCheck.externalApiFileButtons) === 0
       && Boolean(escapeCheck.closed)
       && Boolean(outsideCheck.closed)
       && Boolean(permissionsCheck.closedInitially)
@@ -1438,18 +1441,6 @@ function registerIpc(): void {
     return currentInfo();
   });
 
-  ipcMain.handle(IPC.apiKeysOpen, async () => {
-    const error = await shell.openPath(settings.apiKeysPath);
-    return error ? { ok: false, error } : { ok: true };
-  });
-
-  ipcMain.handle(IPC.apiKeysReload, async () => {
-    settings.syncApiKeysFromFile();
-    process.env.VAKTOR_ENV_OVERRIDE = '1';
-    await initEngine();
-    return currentInfo();
-  });
-
   ipcMain.handle(IPC.voiceModelSet, (_event, value: unknown) => {
     const requested = typeof value === 'string' ? value.trim().slice(0, 80) : '';
     const model = requested.toLowerCase() === 'auto' ? '' : requested;
@@ -1583,7 +1574,6 @@ if (!app.requestSingleInstanceLock()) {
     process.env.VAKTOR_ENV_FILE = configPath;
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     settings.applyStoredSecrets();
-    settings.syncApiKeysFromFile();
     await initializeDatabase();
 
     adminStatus = await detectAdminStatus();

@@ -76,8 +76,9 @@ export async function sendToProxyGateLLM(
   thinking: ThinkingArg = false,
   temperature?: number,
   callOpts?: ProviderCallOpts,
+  apiKeyOverride?: string,
 ): Promise<RouterResponse> {
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = apiKeyOverride || process.env.GROQ_API_KEY;
 
   if (!apiKey) {
     throw new Error('GROQ_API_KEY não configurada no .env');

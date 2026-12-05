@@ -141,8 +141,6 @@ const apiBack = byId<HTMLButtonElement>('api-back');
 const apiDataDir = byId<HTMLElement>('api-data-dir');
 const apiKeyList = byId<HTMLElement>('api-key-list');
 const apiKeyAdd = byId<HTMLButtonElement>('api-key-add');
-const apiOpenFile = byId<HTMLButtonElement>('api-open-file');
-const apiReloadFile = byId<HTMLButtonElement>('api-reload-file');
 const apiSave = byId<HTMLButtonElement>('api-save');
 const apiPoolOverlay = byId<HTMLElement>('api-pool-overlay');
 const apiPoolTitle = byId<HTMLElement>('api-pool-title');
@@ -2088,32 +2086,6 @@ function collectApiKeys(): ApiKeyEntry[] {
   return entries;
 }
 
-async function openApiKeysFile(): Promise<void> {
-  try {
-    const result = await api.openApiKeysFile();
-    if (!result.ok) toast(result.error || 'Nao foi possivel abrir o arquivo de chaves.');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : String(error));
-  }
-}
-
-async function reloadApiKeysFile(): Promise<void> {
-  apiReloadFile.disabled = true;
-  apiReloadFile.textContent = 'Recarregando...';
-  try {
-    const next = await api.reloadApiKeysFile();
-    applyInfo(next);
-    apiEntries = await api.listApiKeys();
-    renderApiKeys();
-    showToast('Chaves recarregadas do arquivo.');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : String(error));
-  } finally {
-    apiReloadFile.disabled = false;
-    apiReloadFile.textContent = 'Recarregar chaves do arquivo';
-  }
-}
-
 async function saveApiKeys(): Promise<void> {
   apiSave.disabled = true;
   apiSave.textContent = 'Salvando...';
@@ -3102,12 +3074,6 @@ function wireEvents(): void {
     settingsMain.hidden = false;
   });
   apiKeyAdd.addEventListener('click', addCustomApiRow);
-  apiOpenFile.addEventListener('click', () => {
-    void openApiKeysFile();
-  });
-  apiReloadFile.addEventListener('click', () => {
-    void reloadApiKeysFile();
-  });
   apiSave.addEventListener('click', () => {
     void saveApiKeys();
   });

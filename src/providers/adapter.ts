@@ -38,33 +38,25 @@ import { sendToQronos } from './qronos.js';
 import { sendToZro } from './zro.js';
 import { sendToUnoRouter } from './unorouter.js';
 import { sendToLlmsRelay } from './llmsrelay.js';
-import { PROVIDER_ENV_KEYS, isCustomProviderId, ownerOf, parseModelRef } from './registry.js';
+import {
+  PROVIDER_ENV_KEYS,
+  isCustomProviderId,
+  ownerOf,
+  parseModelRef,
+  providerLabel,
+} from './registry.js';
 import { getCustomProvider, sendToCustomProvider } from './custom.js';
 import type { ProviderCallOpts } from './http.js';
 import type { ProviderId } from '../thinking/types.js';
+import {
+  formatKeyRotationNotice,
+  keyRotationReason,
+  readProviderKeyPool,
+} from './keyPool.js';
 
 const ECHO_POOL_MAX_ATTEMPTS = 6;
-const INTERNAL_KEY_POOLS = new Set(['echo', 'nightrouter', 'vyceai', 'proxygatellm', 'puter']);
-
-function readKeyPool(prefix: string, primary: string): string[] {
-  const keys: string[] = [];
-  const add = (value: string | undefined): void => {
-    for (const part of (value ?? '').split(/[,;\r\n]+/)) {
-      const key = part.trim();
-      if (key && !keys.includes(key)) keys.push(key);
-    }
-  };
-  add(primary);
-  add(process.env[`${prefix}_API_KEY`]);
-  add(process.env[`${prefix}_API_KEYS`]);
-  add(process.env[`${prefix}_API_KEY_POOL`]);
-  return keys;
-}
-
-function shouldRotateKey(error: unknown): boolean {
-  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
-  return /(?:HTTP\s*)?(?:401|402|403|408|429|5\d\d)|unauthor|invalid.*(?:api.?key|credential)|quota|rate.?limit|forbidden/i.test(text);
-}
+const INTERNAL_KEY_POOLS = new Set(['echo', 'nightrouter', 'vyceai', 'puter']);
+const keyPoolCursors = new Map<string, { signature: string; index: number }>();
 
 function isEchoPoolError(error: unknown): error is EchoError {
   if (!(error instanceof EchoError)) return false;
@@ -72,6 +64,8 @@ function isEchoPoolError(error: unknown): error is EchoError {
     || error.kind === 'forbidden'
     || error.kind === 'quota'
     || error.kind === 'rate-limit'
+    || error.kind === 'network'
+    || error.kind === 'upstream'
     || error.kind === 'upstream-auth';
 }
 
@@ -101,7 +95,22 @@ function adaptOpenRouterResponse(response: OpenRouterResponse, model: string): R
 }
 
 export async function dispatchToProvider(params: DispatchParams): Promise<RouterResponse> {
-  const { model, messages, thinking, maxTokens, temperature, providerOverride, opts, onNotice } = params;
+  const {
+    model,
+    messages,
+    thinking,
+    maxTokens,
+    temperature,
+    providerOverride,
+    opts: baseOpts,
+    onNotice,
+  } = params;
+  const opts: ProviderCallOpts | undefined = onNotice
+    ? {
+        ...(baseOpts ?? {}),
+        onKeyRotation: event => onNotice(formatKeyRotationNotice(event)),
+      }
+    : baseOpts;
 
   // O protocolo do agente usa role "tool"; os provedores só entendem
   // user/assistant/system, então normalizamos antes de qualquer chamada.
@@ -136,7 +145,7 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
   }
 
   const keyPool = envPrefix && !INTERNAL_KEY_POOLS.has(owner)
-    ? readKeyPool(envPrefix, apiKey)
+    ? readProviderKeyPool(envPrefix, apiKey)
     : [apiKey];
   const dispatchWithKey = async (key: string): Promise<RouterResponse> => {
     // `ownerOf` define o provedor E a chave na mesma ordem �?" os dois nunca
@@ -144,7 +153,7 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
     // vem qualificado (`puter::gpt-5`), o provedor expl��cito vence.
     switch (owner) {
     case 'proxygatellm':
-      return sendToProxyGateLLM(normalized, modelId, maxTokens, thinking, temperature, opts);
+      return sendToProxyGateLLM(normalized, modelId, maxTokens, thinking, temperature, opts, key);
 
     case 'agentrouter':
       return sendToAgentRouter(
@@ -226,17 +235,24 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
           );
         } catch (error) {
           lastError = error;
-          if (poolSize === 0 || !isEchoPoolError(error)) throw error;
+          const reason = keyRotationReason(error, opts?.signal);
+          if (!isEchoPoolError(error) || reason === null) throw error;
 
           nextEchoRotation();
           resetEchoBoot();
-          // O cooldown de auth Ǹ global; ao trocar de chave ele nǜo vale mais.
+          // O cooldown de auth é global; ao trocar de chave ele não vale mais.
           resetEchoGuard();
           if (attempt >= maxAttempts - 1) break;
 
           const nextKey = readEchoCredential()?.token || '';
           if (!nextKey || nextKey === echoKey) break;
           echoKey = nextKey;
+          opts?.onKeyRotation?.({
+            provider: 'Echo Free',
+            reason,
+            position: Math.min(poolSize, attempt + 2),
+            total: poolSize,
+          });
         }
       }
 
@@ -287,13 +303,34 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
 
   if (keyPool.length <= 1) return dispatchWithKey(keyPool[0] ?? apiKey);
 
+  const poolId = `${owner}:${envPrefix ?? ''}`;
+  const signature = keyPool.join('\u0000');
+  const savedCursor = keyPoolCursors.get(poolId);
+  const start = savedCursor?.signature === signature ? savedCursor.index : 0;
   let lastError: unknown;
-  for (const poolKey of keyPool) {
+
+  for (let attempt = 0; attempt < keyPool.length; attempt++) {
+    const index = (start + attempt) % keyPool.length;
+    const poolKey = keyPool[index] as string;
     try {
-      return await dispatchWithKey(poolKey);
+      const response = await dispatchWithKey(poolKey);
+      keyPoolCursors.set(poolId, { signature, index: (index + 1) % keyPool.length });
+      return response;
     } catch (error) {
       lastError = error;
-      if (!shouldRotateKey(error)) throw error;
+      const reason = keyRotationReason(error, opts?.signal);
+      if (reason === null) throw error;
+
+      const nextIndex = (index + 1) % keyPool.length;
+      keyPoolCursors.set(poolId, { signature, index: nextIndex });
+      if (attempt < keyPool.length - 1) {
+        opts?.onKeyRotation?.({
+          provider: providerLabel(owner),
+          reason,
+          position: nextIndex + 1,
+          total: keyPool.length,
+        });
+      }
     }
   }
   throw lastError;

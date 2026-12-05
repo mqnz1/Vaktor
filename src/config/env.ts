@@ -239,6 +239,8 @@ export function loadConfig(): AppConfig {
   const anyProviderKey =
     getEnv('GEMINI_API_KEY') ||
     getEnv('ECHO_API_KEY') ||
+    getEnv('ECHO_API_KEYS') ||
+    getEnv('ECHO_API_KEY_POOL') ||
     getEnv('GROQ_API_KEY') ||
     getEnv('OPENROUTER_API_KEY') ||
     getEnv('NUMES_API_KEY') ||
@@ -261,6 +263,8 @@ export function loadConfig(): AppConfig {
     getEnv('DEEPAI_CODE_API_KEY') ||
     getEnv('DEEPAI_API_KEY') ||
     getEnv('VYCEAI_API_KEY') ||
+    getEnv('VYCEAI_API_KEYS') ||
+    getEnv('VYCEAI_API_KEY_POOL') ||
     getEnv('LLMSRELAY_API_KEY');
 
   const warnings: string[] = [];

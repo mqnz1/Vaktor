@@ -1,6 +1,7 @@
 import type { ChatMessage, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { redactSecrets } from './extract.js';
+import { keyRotationReason, readProviderKeyPool } from './keyPool.js';
 import { sendOpenAiCompatible } from './openaiCompat.js';
 import type { ProviderCallOpts } from './http.js';
 
@@ -13,12 +14,7 @@ const NIGHTROUTER_CATALOG_TIMEOUT_MS = 15_000;
 const KEY_COOLDOWN_MS = 60_000;
 
 function configuredKeyPool(primary: string): string[] {
-  const raw =
-    (process.env['NIGHTROUTER_API_KEYS'] || process.env['NIGHTROUTER_API_KEY_POOL'] || '').trim();
-  const keys = [primary, ...raw.split(/[,;\s]+/)]
-    .map(key => key.trim())
-    .filter(key => key.length > 0);
-  return [...new Set(keys)];
+  return readProviderKeyPool('NIGHTROUTER', primary);
 }
 
 interface KeyPoolState {
@@ -67,11 +63,6 @@ export function nightRouterPrimaryKey(): string {
 /** Reset do round-robin; útil em testes e após trocar o pool no .env. */
 export function resetNightRouterKeyPool(): void {
   resetKeyPool();
-}
-
-function errorStatus(error: Error): number | null {
-  const match = error.message.match(/\b(401|402|403|429)\b/);
-  return match ? Number(match[1]) : null;
 }
 
 export interface NightRouterModel {
@@ -323,12 +314,18 @@ export async function sendToNightRouter(
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
       if (emittedToken) break;
-      const status = errorStatus(lastError);
-      if (status === 401 || status === 402 || status === 403 || status === 429) {
-        markKeyFailed(key);
-        continue;
+      const reason = keyRotationReason(lastError, callOpts?.signal);
+      if (reason === null) throw lastError;
+
+      markKeyFailed(key);
+      if (attempt < keyPool.length - 1) {
+        opts?.onKeyRotation?.({
+          provider: 'NightRouter',
+          reason,
+          position: attempt + 2,
+          total: keyPool.length,
+        });
       }
-      throw lastError;
     }
   }
 

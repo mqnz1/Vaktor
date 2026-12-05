@@ -52,8 +52,6 @@ const api: VaktorApi = {
   deleteHistory: id => ipcRenderer.invoke(IPC.historyDelete, id) as Promise<HistoryConversation[]>,
   listApiKeys: () => ipcRenderer.invoke(IPC.apiKeysList) as Promise<ApiKeyEntry[]>,
   saveApiKeys: entries => ipcRenderer.invoke(IPC.apiKeysSave, entries) as Promise<AppInfo>,
-  openApiKeysFile: () => ipcRenderer.invoke(IPC.apiKeysOpen) as Promise<{ ok: boolean; error?: string }>,
-  reloadApiKeysFile: () => ipcRenderer.invoke(IPC.apiKeysReload) as Promise<AppInfo>,
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
   transcribeAudio: request =>
     ipcRenderer.invoke(IPC.transcribeAudio, request) as Promise<TranscriptionResult>,

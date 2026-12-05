@@ -98,6 +98,11 @@ import {
 } from './nightrouter.js';
 import { sendOpenAiCompatible } from './openaiCompat.js';
 import { dispatchToProvider } from './adapter.js';
+import {
+  formatKeyRotationNotice,
+  keyRotationReason,
+  readProviderKeyPool,
+} from './keyPool.js';
 import { withTimeout } from './http.js';
 import { PROVIDER_LABELS } from './registry.js';
 import { hexToRgb, lerpHex, pulseColor, pulsePhase } from '../ui/neon.js';
@@ -1272,6 +1277,91 @@ async function main(): Promise<void> {
       resetEchoBoot();
       resetEchoGuard();
       resetEchoRotation();
+    }
+  }
+
+  {
+    const htmlError = new Error(
+      '<!DOCTYPE html><html><body><pre>Payment Required</pre></body></html>',
+    );
+    check('pool entende Payment Required dentro de HTML', keyRotationReason(htmlError) === 'payment');
+    check('pool entende 504 como rotação', keyRotationReason(new Error('HTTP 504 gateway timeout')) === '504');
+    check('pool entende fetch failed como rotação', keyRotationReason(new Error('fetch failed')) === 'network');
+    check('pool entende invalid como rotação', keyRotationReason(new Error('invalid credential')) === 'invalid');
+    check('pool ignora invalid model', keyRotationReason(new Error('400 invalid model')) === null);
+    const aborted = new Error('aborted');
+    aborted.name = 'AbortError';
+    check('pool não rotaciona cancelamento do usuário', keyRotationReason(aborted) === null);
+    check(
+      'aviso de rotação mostra posição do pool',
+      formatKeyRotationNotice({
+        provider: 'Teste',
+        reason: '402',
+        position: 2,
+        total: 5,
+      }) === 'Key esgotada (402) — alternando para a próxima key do pool (2/5)...',
+    );
+
+    const previousKeys = process.env['ECHO_API_KEYS'];
+    const previousPool = process.env['ECHO_API_KEY_POOL'];
+    const previousSingle = process.env['ECHO_API_KEY'];
+    process.env['ECHO_API_KEYS'] = 'echo-a,echo-b';
+    process.env['ECHO_API_KEY_POOL'] = 'echo-b,echo-c';
+    delete process.env['ECHO_API_KEY'];
+    try {
+      check(
+        'pool aceita ECHO_API_KEYS e ECHO_API_KEY_POOL',
+        readProviderKeyPool('ECHO').join(',') === 'echo-a,echo-b,echo-c',
+      );
+    } finally {
+      if (previousKeys === undefined) delete process.env['ECHO_API_KEYS'];
+      else process.env['ECHO_API_KEYS'] = previousKeys;
+      if (previousPool === undefined) delete process.env['ECHO_API_KEY_POOL'];
+      else process.env['ECHO_API_KEY_POOL'] = previousPool;
+      if (previousSingle === undefined) delete process.env['ECHO_API_KEY'];
+      else process.env['ECHO_API_KEY'] = previousSingle;
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    const originalKey = process.env['AGENTROUTER_API_KEY'];
+    const originalPool = process.env['AGENTROUTER_API_KEYS'];
+    process.env['AGENTROUTER_API_KEY'] = 'ar-key-1';
+    process.env['AGENTROUTER_API_KEYS'] = 'ar-key-2';
+    const usedKeys: string[] = [];
+    const notices: string[] = [];
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      usedKeys.push((new Headers(init?.headers).get('Authorization') ?? '').replace(/^Bearer\s+/, ''));
+      if (usedKeys.length === 1) {
+        return new Response('<!DOCTYPE html><html><body><pre>Payment Required</pre></body></html>', {
+          status: 402,
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'pool generic ok' } }],
+        usage: { prompt_tokens: 2, completion_tokens: 2 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const res = await dispatchToProvider({
+        model: 'agentrouter::claude-opus-4-8',
+        messages: [{ role: 'user', content: 'oi', timestamp: 1 }],
+        thinking: undefined,
+        maxTokens: 128,
+        onNotice: message => notices.push(message),
+      });
+      check('adapter rotaciona para a próxima key em 402 HTML', usedKeys.join(',') === 'ar-key-1,ar-key-2');
+      check('adapter entrega resposta da nova key', res.text === 'pool generic ok');
+      check('adapter emite aviso discreto de rotação', notices.length === 1
+        && notices[0]?.includes('(402)')
+        && notices[0]?.includes('(2/2)'));
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalKey === undefined) delete process.env['AGENTROUTER_API_KEY'];
+      else process.env['AGENTROUTER_API_KEY'] = originalKey;
+      if (originalPool === undefined) delete process.env['AGENTROUTER_API_KEYS'];
+      else process.env['AGENTROUTER_API_KEYS'] = originalPool;
     }
   }
 

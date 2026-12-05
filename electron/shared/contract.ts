@@ -222,8 +222,6 @@ export const IPC = {
   historyDelete: 'vaktor:history-delete',
   apiKeysList: 'vaktor:api-keys-list',
   apiKeysSave: 'vaktor:api-keys-save',
-  apiKeysOpen: 'vaktor:api-keys-open',
-  apiKeysReload: 'vaktor:api-keys-reload',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
   openDiscord: 'vaktor:open-discord',
@@ -289,8 +287,6 @@ export interface VaktorApi {
   deleteHistory(id: string): Promise<HistoryConversation[]>;
   listApiKeys(): Promise<ApiKeyEntry[]>;
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
-  openApiKeysFile(): Promise<{ ok: boolean; error?: string }>;
-  reloadApiKeysFile(): Promise<AppInfo>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
   openDiscord(): Promise<{ ok: boolean; error?: string }>;
