@@ -74,6 +74,10 @@
       {
         "from": "VAKTOR_SYSTEM_PROMPT.md",
         "to": "defaults/VAKTOR_SYSTEM_PROMPT.md"
+      },
+      {
+        "from": "VAKTOR_CODE_MODE.md",
+        "to": "defaults/VAKTOR_CODE_MODE.md"
       }
     ],
     "asar": true,

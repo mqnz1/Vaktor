@@ -475,11 +475,13 @@ export class VaktorEngine {
     if (command === '/mode' || command === '/modo') {
       const arg = restTokens[0]?.toLowerCase();
       const current = controller.getState().appMode;
-      const valid = !arg || arg === 'chat' || arg === 'code' || arg === 'codigo' || arg === 'código';
+      const codeArg = arg === 'code' || arg === 'codigo' || arg === 'código'
+        || arg === 'padrao' || arg === 'padrão';
+      const valid = !arg || arg === 'chat' || codeArg;
       if (!valid) return { text: 'Uso: /mode [chat|code]', error: true };
       const next = arg === 'chat'
         ? 'chat'
-        : arg === 'code' || arg === 'codigo' || arg === 'código'
+        : codeArg
           ? 'code'
           : current === 'chat'
             ? 'code'

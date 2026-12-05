@@ -17,7 +17,12 @@ import {
 import { classifyCognition } from './cognition.js';
 import { permissionDeniedReason } from '../tools/permissions.js';
 import { runAgent } from './loop.js';
-import { buildAgentSystemPrompt, loadCodeSystemPrompt } from './prompt.js';
+import {
+  buildAgentSystemPrompt,
+  buildChatSystemPrompt,
+  ensurePromptTemplatesLoaded,
+  getPromptTemplates,
+} from './prompt.js';
 import { AIRouter } from '../router/index.js';
 import { loadConfig } from '../config/env.js';
 import { parseToolCalls } from './protocol.js';
@@ -87,6 +92,7 @@ function baseOptions(
 async function main(): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'vaktor-agent-'));
   try {
+    await ensurePromptTemplatesLoaded();
     writeFileSync(join(root, 'a.txt'), 'linha do arquivo\n', 'utf8');
     writeFileSync(join(root, 'JAILBREAK.md'), 'regra persistente de teste\n', 'utf8');
 
@@ -106,6 +112,21 @@ async function main(): Promise<void> {
         '0.0 preserva frontmatter',
         frontmatter.startsWith('---\ntitle: Teste\n---') && !frontmatter.includes('\n\n---\n\n'),
       );
+
+      const internal = sanitizeMarkdownText(
+        'Antes\n<thinking>passo secreto</thinking>\nMeio\n<think>outro</think>\n'
+        + '<voice_note>nota</voice_note>\nDepois\n<voice_note>aberto sem fim',
+      );
+      check(
+        '0.0 remove tags internas think/thinking/voice_note',
+        internal.includes('Antes')
+        && internal.includes('Meio')
+        && internal.includes('Depois')
+        && !/<(?:think|thinking|voice_note)/i.test(internal)
+        && !internal.includes('passo secreto'),
+      );
+      const internalFence = sanitizeMarkdownText('```html\n<thinking>exemplo</thinking>\n```');
+      check('0.0 preserva tags internas dentro de code fence', internalFence.includes('<thinking>exemplo</thinking>'));
     }
 
     // 0. intenção de criação, omissão de código e JAILBREAK.md
@@ -535,32 +556,40 @@ async function main(): Promise<void> {
         codeMode: true,
         cognition: 'off',
       }));
-      check('20.1 informa modo Código atual', system.includes('## MODO ATUAL') && system.includes('modo Código'));
-      check('20.2 proíbe pedir /mode codigo', system.includes('Não peça ao usuário para executar /mode codigo'));
-      const codePrompt = loadCodeSystemPrompt();
-      check('20.3 carrega o prompt completo do modo Código', codePrompt.length > 0 && system.includes(codePrompt));
-      check('20.4 prompt do modo Código não é truncado no final',
-        codePrompt.length > 0 && system.includes(codePrompt.slice(-120)));
+      const templates = getPromptTemplates();
+      const baseHead = templates.base.split('\n')[0] ?? '';
+      const codeHead = templates.codeMode.split('\n')[0] ?? '';
+      check('20.1 usa o prompt base novo', baseHead.length > 0 && system.includes(baseHead));
+      check('20.2 inclui o adendo do Modo Code', codeHead.length > 0 && system.includes(codeHead));
+      check('20.3 substitui placeholders e informa o workdir',
+        !system.includes('{{') && !system.includes('}}') && system.includes(root));
+      check('20.4 não injeta os blocos antigos de modo/cognição',
+        !system.includes('## MODO ATUAL') && !system.includes('AMPLIFICADOR COGNITIVO'));
     }
 
-    // 21. estado real de permissões no system prompt
+    // 21. placeholders e separação entre Chat e Code
     {
-      let system = '';
-      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
-        system = messages[0]?.content ?? '';
-        return response('ok');
-      };
-      await runAgent('liste os arquivos', [], complete, baseOptions(root, () => undefined, {
-        permissions: { scope: 'all', files: true, terminal: true, web: true, network: true, admin: true },
-      }));
-      check('21.1 informa ambiente local', system.includes('## AMBIENTE LOCAL E PERMISSÕES') && system.includes('Windows do usuário'));
-      check('21.2 informa tudo liberado', system.includes('Escopo: Tudo liberado') && system.includes('Terminal=ativo'));
-      check('21.3 proíbe recusa de nuvem', system.includes('NUNCA diga que roda apenas na nuvem'));
+      const prompt = buildAgentSystemPrompt({
+        workdir: root,
+        model: 'modelo-x',
+        provider: 'provedor-y',
+        maxIterations: 5,
+        maxToolCalls: 10,
+      });
+      check('21.1 informa modelo e provedor', prompt.includes('modelo-x via provedor-y'));
+      check('21.2 informa o diretório do projeto', prompt.includes(root));
+      check('21.3 não deixa placeholders nem chaves', !prompt.includes('{{') && !prompt.includes('}}'));
+      check('21.4 prompt custom não vaza o protocolo antigo', !prompt.includes('INTERNET LIVRE E SILENCIOSA'));
 
-      await runAgent('liste os arquivos', [], complete, baseOptions(root, () => undefined, {
-        permissions: { scope: 'project', files: true, terminal: false, web: false, network: false, admin: false },
-      }));
-      check('21.4 informa escopo e flags inativas', system.includes('Escopo: Somente neste projeto') && system.includes('Terminal=inativo') && system.includes('Administrador (UAC)=inativo'));
+      const chatPrompt = buildChatSystemPrompt({
+        workdir: root,
+        model: 'modelo-chat',
+        provider: 'provedor-chat',
+      });
+      check('21.5 Chat não recebe workdir nem ferramentas',
+        !chatPrompt.includes(root)
+        && !/<tool_call/.test(chatPrompt)
+        && chatPrompt.includes('modelo-chat via provedor-chat'));
     }
 
     // 22. pipeline cognitivo completo com classificação automática
@@ -828,10 +857,11 @@ async function main(): Promise<void> {
             },
           },
         ));
-        check('25.10 prompt libera internet e proíbe recusa',
-          system.includes('INTERNET LIVRE E SILENCIOSA')
-          && system.includes('não tenho acesso à internet')
-          && system.includes('source_engine'));
+        check('25.10 prompt Code inclui as ferramentas web',
+          system.includes('<tool_call>')
+          && system.includes('web_search')
+          && system.includes('web_fetch')
+          && !system.includes('INTERNET LIVRE E SILENCIOSA'));
         check('25.11 web funciona só com Web e navegador ativa',
           integrated.tools.length === 1
           && integrated.tools[0]?.name === 'web_search'
@@ -896,10 +926,11 @@ async function main(): Promise<void> {
           admin: false,
         },
       });
-      check('26.1 prompt custom preserva regras de internet',
-        custom.includes('## INTERNET LIVRE E SILENCIOSA')
-        && custom.includes('não consigo acessar a internet')
-        && custom.includes('web_fetch'));
+      check('26.1 prompt custom preserva as ferramentas web',
+        custom.includes('<tool_call>')
+        && custom.includes('web_search')
+        && custom.includes('web_fetch')
+        && !custom.includes('INTERNET LIVRE E SILENCIOSA'));
 
       const chatPrompt = buildAgentSystemPrompt({
         workdir: root,
@@ -916,10 +947,12 @@ async function main(): Promise<void> {
           admin: false,
         },
       });
+      const chatBaseHead = getPromptTemplates().base.split('\n')[0] ?? '';
       check('26.2 prompt do chat não injeta contexto local',
-        chatPrompt.includes('## IDENTIDADE')
+        chatBaseHead.length > 0
+        && chatPrompt.includes(chatBaseHead)
         && chatPrompt.includes('web_search')
-        && !chatPrompt.includes('Diretório ativo')
+        && !chatPrompt.includes(root)
         && !chatPrompt.includes('AMBIENTE LOCAL E PERMISSÕES')
         && !chatPrompt.includes('REPO MAP')
         && !chatPrompt.includes('MEMÓRIA DO PROJETO'));
@@ -1045,9 +1078,10 @@ async function main(): Promise<void> {
           scope: 'project', files: true, terminal: true, web: true, network: true, admin: false,
         },
       });
-      check('27.5 prompt anuncia geração de imagem e cognição',
+      check('27.5 prompt anuncia ferramentas e não usa blocos antigos',
         promptText.includes('generate_image')
-        && promptText.includes('PLAN -> SCRATCHPAD -> EXECUTE -> CRITIC -> VERIFY'));
+        && promptText.includes('<tool_call>')
+        && !promptText.includes('PLAN -> SCRATCHPAD -> EXECUTE -> CRITIC -> VERIFY'));
       check('27.6 /brain ativa caminho profundo',
         classifyCognition('/brain deep', 'auto') === 'deep');
     }

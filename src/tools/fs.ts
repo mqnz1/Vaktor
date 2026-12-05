@@ -52,8 +52,8 @@ export function preview(text: string, max = 160): string {
 
 const PATH_KEYS = ['path', 'file_path', 'filepath', 'file', 'filename'] as const;
 const CONTENT_KEYS = ['content', 'contents', 'text', 'data'] as const;
-const SEARCH_KEYS = ['search', 'old_string', 'oldString', 'old', 'find', 'pattern', 'from'] as const;
-const REPLACE_KEYS = ['replace', 'new_string', 'newString', 'new', 'replacement', 'to', 'with'] as const;
+const SEARCH_KEYS = ['search', 'old_string', 'oldString', 'old_text', 'oldText', 'old', 'find', 'pattern', 'from'] as const;
+const REPLACE_KEYS = ['replace', 'new_string', 'newString', 'new_text', 'newText', 'new', 'replacement', 'to', 'with'] as const;
 
 function firstString(args: Record<string, unknown>, keys: readonly string[]): string | undefined {
   for (const key of keys) {
@@ -487,7 +487,7 @@ export const listFilesTool: ToolSpec = {
 export const editFileTool: ToolSpec = {
   ...applyPatchTool,
   name: 'edit_file',
-  description: 'Substitui um trecho único de um arquivo existente (aceita old_string/new_string).',
+  description: 'Substitui um trecho único de um arquivo existente (aceita old_string/new_string e old_text/new_text).',
   parameters: {
     path: 'arquivo relativo ao projeto',
     old_string: 'trecho exato a substituir (deve ocorrer 1 vez)',

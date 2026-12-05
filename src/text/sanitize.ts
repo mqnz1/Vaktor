@@ -2,6 +2,10 @@ const HR_LINE = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const FRONTMATTER_LINE = /^---[ \t]*$/;
+const INTERNAL_TAGS = 'think|thinking|voice_note';
+const INTERNAL_BLOCK_RE = new RegExp(`<(${INTERNAL_TAGS})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, 'gi');
+const INTERNAL_UNCLOSED_RE = new RegExp(`<(${INTERNAL_TAGS})\\b[^>]*>[\\s\\S]*$`, 'gi');
+const INTERNAL_TAG_RE = new RegExp(`<\\/?(${INTERNAL_TAGS})\\b[^>]*>`, 'gi');
 
 function placeholder(index: number): string {
   return `\u0000VAKTOR_PROTECTED_${index}\u0000`;
@@ -103,11 +107,18 @@ export function stripToolCallMarkup(source: string): string {
   return clean.replace(/\n{3,}/g, '\n\n');
 }
 
+function stripInternalTags(source: string): string {
+  return source
+    .replace(INTERNAL_BLOCK_RE, '')
+    .replace(INTERNAL_UNCLOSED_RE, '')
+    .replace(INTERNAL_TAG_RE, '');
+}
+
 export function sanitizeMarkdownText(source: string): string {
   if (!source) return source;
 
   const protectedText = protectBlocks(source);
-  let clean = protectedText.text
+  let clean = stripInternalTags(protectedText.text)
     .split('\n')
     .filter(line => !HR_LINE.test(line))
     .join('\n')

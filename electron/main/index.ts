@@ -26,6 +26,7 @@ import {
   type UpdateInfo,
 } from '../../src/update/index.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import { preloadPromptTemplates } from '../../src/agent/prompt.js';
 import { redactSecrets } from '../../src/mcp/security.js';
 import { CmdRunner } from '../services/cmd.js';
 import { SettingsStore } from '../services/settings.js';
@@ -1602,6 +1603,17 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     const engineTask = Promise.resolve().then(() => initEngine());
     await createWindow();
+    void preloadPromptTemplates()
+      .then(templates => {
+        for (const warning of templates.warnings) settings.appendLog('vaktor', warning);
+        settings.appendLog(
+          'vaktor',
+          `prompts: base=${templates.base.length} code=${templates.codeMode.length} caracteres`,
+        );
+      })
+      .catch(error => {
+        settings.appendLog('vaktor', `prompts: falha no preload (${error instanceof Error ? error.message : String(error)})`);
+      });
     if (isSmoke) {
       await engineTask;
       win?.showInactive();

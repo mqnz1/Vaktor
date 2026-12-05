@@ -22,7 +22,7 @@ import {
   formatToolResult,
   parseToolCalls,
 } from './protocol.js';
-import { buildAgentSystemPrompt, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
+import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
 import { estimateComplexity } from '../thinking/index.js';
 import { buildRepoMap, renderRepoMap, selectContext } from '../context/index.js';
 import { loadProjectInstructions } from '../memory/index.js';
@@ -247,8 +247,11 @@ export async function runAgent(
     }
   }
 
+  await ensurePromptTemplatesLoaded();
   const systemPrompt = buildAgentSystemPrompt({
     workdir,
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.provider ? { provider: options.provider } : {}),
     codeMode: options.codeMode === true,
     chatMode,
     permissions,

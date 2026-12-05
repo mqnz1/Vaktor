@@ -18,10 +18,16 @@ export { parseToolCalls } from './protocol.js';
 export {
   buildAgentSystemPrompt,
   buildChatSystemPrompt,
-  loadCodeSystemPrompt,
-  CHAT_MODE_SYSTEM_PROMPT,
+  buildCodeSystemPrompt,
+  ensurePromptTemplatesLoaded,
+  getPromptTemplates,
+  loadPromptTemplates,
+  preloadPromptTemplates,
   CHAT_SYSTEM_MARKER,
+  CODE_SYSTEM_MARKER,
+  MAX_AGENT_SYSTEM_CHARS,
   MAX_CODE_SYSTEM_CHARS,
 } from './prompt.js';
+export type { AgentPromptOptions, PromptContext, PromptTemplates } from './prompt.js';
 export { AgentApiError, classifyAgentError } from './errors.js';
 export type { AgentErrorCode } from './errors.js';

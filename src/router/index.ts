@@ -48,9 +48,11 @@ import {
 import type { ProviderCallOpts } from '../providers/http.js';
 import {
   buildChatSystemPrompt,
-  loadCodeSystemPrompt,
+  buildCodeSystemPrompt,
+  ensurePromptTemplatesLoaded,
   runAgent,
   CHAT_SYSTEM_MARKER,
+  CODE_SYSTEM_MARKER,
   type AgentEvent,
 } from '../agent/index.js';
 import {
@@ -614,21 +616,32 @@ export class AIRouter {
       message => !(message.role === 'system' && message.content.includes(CHAT_SYSTEM_MARKER)),
     );
     return [
-      { role: 'system', content: buildChatSystemPrompt(), timestamp: Date.now() },
+      {
+        role: 'system',
+        content: buildChatSystemPrompt({
+          workdir: this.state.workdir,
+          model: this.state.activeModel,
+          provider: this.getProviderId(this.state.activeModel),
+        }),
+        timestamp: Date.now(),
+      },
       ...cleaned,
     ];
   }
 
   // Fallback do modo Código quando o loop de agente está desabilitado.
   private applyCodeSystemPrompt(messages: ChatMessage[]): ChatMessage[] {
-    const content = loadCodeSystemPrompt();
+    const content = buildCodeSystemPrompt({
+      workdir: this.state.workdir,
+      model: this.state.activeModel,
+      provider: this.getProviderId(this.state.activeModel),
+    });
     if (!content) return messages;
-    const marker = '[Vaktor code mode]';
     const cleaned = messages.filter(
-      message => !(message.role === 'system' && message.content.startsWith(marker)),
+      message => !(message.role === 'system' && message.content.startsWith(CODE_SYSTEM_MARKER)),
     );
     return [
-      { role: 'system', content: `${marker}\n${content}`, timestamp: Date.now() },
+      { role: 'system', content, timestamp: Date.now() },
       ...cleaned,
     ];
   }
@@ -956,6 +969,7 @@ export class AIRouter {
     skipCache = false,
     streaming: CompleteOptions = {},
   ): Promise<RouterResponse> {
+    await ensurePromptTemplatesLoaded();
     const agentMode = this.state.appMode === 'code' && this.config.agent.enabled;
     const chatMode = this.state.appMode === 'chat';
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
@@ -1024,6 +1038,7 @@ export class AIRouter {
     incoming: ChatMessage[],
     options: CompleteOptions = {},
   ): Promise<RouterResponse> {
+    await ensurePromptTemplatesLoaded();
     // === MODO AGENTE ===
     // `agentMode` explícito vence o estado global (o orquestrador usa isso
     // para rodar líder/workers mesmo quando a UI está em modo chat).
