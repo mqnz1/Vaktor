@@ -175,7 +175,17 @@ function countLines(text: string): Map<string, number> {
   return map;
 }
 
+function lineTotal(text: string): number {
+  return text.length === 0 ? 0 : text.split(/\r?\n/).length;
+}
+
 function diffStats(oldText: string, newText: string): { added: number; removed: number } {
+  if (oldText.length === 0) {
+    return { added: lineTotal(newText), removed: 0 };
+  }
+  if (newText.length === 0) {
+    return { added: 0, removed: lineTotal(oldText) };
+  }
   const oldCounts = countLines(oldText);
   const newCounts = countLines(newText);
   let added = 0;
@@ -192,22 +202,42 @@ function diffStats(oldText: string, newText: string): { added: number; removed: 
   return { added, removed };
 }
 
-function buildWriteDiff(path: string, oldText: string, newText: string): string {
-  const { added, removed } = diffStats(oldText, newText);
-  const previewLines = newText.split(/\r?\n/).slice(0, 12).map(line => `+${line}`);
-  return [`--- a/${path}`, `+++ b/${path}`, `+${added} -${removed}`, ...previewLines].join('\n');
+interface FileDiff {
+  diff: string;
+  added: number;
+  removed: number;
 }
 
-function buildPatchDiff(path: string, search: string, replacement: string): string {
-  const minus = search.split(/\r?\n/).slice(0, 12).map(line => `-${line}`);
-  const plus = replacement.split(/\r?\n/).slice(0, 12).map(line => `+${line}`);
-  return [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    `+${plus.length} -${minus.length}`,
-    ...minus,
-    ...plus,
-  ].join('\n');
+function buildWriteDiff(path: string, oldText: string, newText: string): FileDiff {
+  const { added, removed } = diffStats(oldText, newText);
+  const previewLines = newText.length === 0
+    ? []
+    : newText.split(/\r?\n/).slice(0, 12).map(line => `+${line}`);
+  return {
+    diff: [`--- a/${path}`, `+++ b/${path}`, `+${added} -${removed}`, ...previewLines].join('\n'),
+    added,
+    removed,
+  };
+}
+
+function buildPatchDiff(path: string, search: string, replacement: string): FileDiff {
+  const minus = search.length === 0
+    ? []
+    : search.split(/\r?\n/).slice(0, 12).map(line => `-${line}`);
+  const plus = replacement.length === 0
+    ? []
+    : replacement.split(/\r?\n/).slice(0, 12).map(line => `+${line}`);
+  return {
+    diff: [
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      `+${plus.length} -${minus.length}`,
+      ...minus,
+      ...plus,
+    ].join('\n'),
+    added: plus.length,
+    removed: minus.length,
+  };
 }
 
 // Confirmação obrigatória: usada por TODA ação irreversível (install, commit,
@@ -364,9 +394,9 @@ export const writeFileTool: ToolSpec = {
       }
       const oldText = exists ? readTextFile(absolute, ctx.maxFileBytes) : '';
       const kind = exists ? 'overwrite' : 'create';
-      const diff = buildWriteDiff(rel, oldText, content);
+      const change = buildWriteDiff(rel, oldText, content);
 
-      const approved = await confirmWrite(ctx, rel, kind, diff);
+      const approved = await confirmWrite(ctx, rel, kind, change.diff);
       if (!approved) return fail(`escrita recusada pelo usuário: ${rel}`);
 
       mkdirSync(dirname(absolute), { recursive: true });
@@ -375,6 +405,11 @@ export const writeFileTool: ToolSpec = {
 
       return ok(`${kind === 'create' ? 'criado' : 'sobrescrito'}: ${rel}`, {
         bytes: Buffer.byteLength(content, 'utf8'),
+        path: rel,
+        change: kind,
+        added: change.added,
+        removed: change.removed,
+        diff: change.diff,
       });
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
@@ -425,22 +460,33 @@ export const applyPatchTool: ToolSpec = {
         return fail(`resultado grande demais (limite ${ctx.maxFileBytes} bytes)`);
       }
 
-      const diff = buildPatchDiff(rel, normalizedSearch, normalizedReplace);
-      const approved = await confirmWrite(ctx, rel, 'patch', diff);
+      const change = buildPatchDiff(rel, normalizedSearch, normalizedReplace);
+      const approved = await confirmWrite(ctx, rel, 'patch', change.diff);
       if (!approved) return fail(`edição recusada pelo usuário: ${rel}`);
 
       writeFileSync(absolute, newText, 'utf8');
-      return ok(`editado: ${rel}`, { bytes: Buffer.byteLength(newText, 'utf8') });
+      return ok(`editado: ${rel}`, {
+        bytes: Buffer.byteLength(newText, 'utf8'),
+        path: rel,
+        change: 'patch',
+        added: change.added,
+        removed: change.removed,
+        diff: change.diff,
+      });
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
   },
 };
 
-function buildDeleteDiff(path: string, oldText: string): string {
-  const lines = oldText.split(/\r?\n/);
+function buildDeleteDiff(path: string, oldText: string): FileDiff {
+  const lines = oldText.length === 0 ? [] : oldText.split(/\r?\n/);
   const preview = lines.slice(0, 12).map(line => `-${line}`);
-  return [`--- a/${path}`, '+++ /dev/null', `+0 -${lines.length}`, ...preview].join('\n');
+  return {
+    diff: [`--- a/${path}`, '+++ /dev/null', `+0 -${lines.length}`, ...preview].join('\n'),
+    added: 0,
+    removed: lines.length,
+  };
 }
 
 export const deleteFileTool: ToolSpec = {
@@ -466,12 +512,20 @@ export const deleteFileTool: ToolSpec = {
       }
 
       const oldText = readTextFile(absolute, ctx.maxFileBytes);
-      const approved = await confirmWrite(ctx, rel, 'delete', buildDeleteDiff(rel, oldText));
+      const change = buildDeleteDiff(rel, oldText);
+      const approved = await confirmWrite(ctx, rel, 'delete', change.diff);
       if (!approved) return fail(`remoção recusada pelo usuário: ${rel}`);
 
       unlinkSync(absolute);
       ctx.readPaths.delete(absolute);
-      return ok(`removido: ${rel}`, { bytes: Buffer.byteLength(oldText, 'utf8') });
+      return ok(`removido: ${rel}`, {
+        bytes: Buffer.byteLength(oldText, 'utf8'),
+        path: rel,
+        change: 'delete',
+        added: change.added,
+        removed: change.removed,
+        diff: change.diff,
+      });
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }

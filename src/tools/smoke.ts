@@ -50,6 +50,14 @@ async function main(): Promise<void> {
     // 1. write_file cria arquivo
     const created = await executeTool('write_file', { path: 'a.txt', content: 'hello\nworld' }, ctx);
     check('escreve arquivo novo', created.ok && readFileSync(join(root, 'a.txt'), 'utf8').startsWith('hello'));
+    check(
+      'write_file expõe resumo de alteração',
+      created.meta?.path === 'a.txt'
+      && created.meta?.change === 'create'
+      && created.meta?.added === 2
+      && created.meta?.removed === 0
+      && Boolean(created.meta?.diff?.includes('+++ b/a.txt')),
+    );
 
     // 2. read_file numera linhas
     const read = await executeTool('read_file', { path: 'a.txt' }, ctx);
@@ -76,6 +84,14 @@ async function main(): Promise<void> {
       makeContext({ readPaths: new Set([join(root, 'a.txt')]) }),
     );
     check('apply_patch único', patched.ok && readFileSync(join(root, 'a.txt'), 'utf8').includes('mundo'));
+    check(
+      'apply_patch expõe resumo de alteração',
+      patched.meta?.path === 'a.txt'
+      && patched.meta?.change === 'patch'
+      && patched.meta?.added === 1
+      && patched.meta?.removed === 1
+      && Boolean(patched.meta?.diff?.includes('-world') && patched.meta?.diff?.includes('+mundo')),
+    );
 
     // 6. apply_patch com 0 e 2 ocorrências
     writeFileSync(join(root, 'b.txt'), 'foo foo\n', 'utf8');
@@ -152,6 +168,14 @@ async function main(): Promise<void> {
     check(
       'delete_file exige leitura e remove',
       createdForDelete.ok && !unreadDelete.ok && deleted.ok && !existsSync(join(root, 'del.txt')),
+    );
+    check(
+      'delete_file expõe resumo de alteração',
+      deleted.meta?.path === 'del.txt'
+      && deleted.meta?.change === 'delete'
+      && deleted.meta?.added === 0
+      && deleted.meta?.removed === 1
+      && Boolean(deleted.meta?.diff?.includes('+++ /dev/null')),
     );
 
     // 13. ferramentas de rede/instalação/git desligadas por padrão

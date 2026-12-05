@@ -14,6 +14,11 @@ export interface ToolResult {
     exitCode?: number;
     matches?: number;
     bytes?: number;
+    path?: string;
+    change?: 'create' | 'overwrite' | 'patch' | 'delete';
+    added?: number;
+    removed?: number;
+    diff?: string;
   };
 }
 

@@ -37,13 +37,25 @@ interface StreamingSource {
   url: string;
 }
 
+interface FileChange {
+  path: string;
+  change: 'create' | 'overwrite' | 'patch' | 'delete';
+  added: number;
+  removed: number;
+  diff: string;
+}
+
 interface Streaming {
   runId: string;
   message: UiMessage;
   article: HTMLElement;
   body: HTMLElement;
   statusEl: HTMLElement;
+  statusTextEl: HTMLElement;
+  toolActivityEl: HTMLElement;
+  fileChanges: FileChange[];
   reasoningEl: HTMLDetailsElement;
+  reasoningSummaryEl: HTMLElement;
   reasoningTextEl: HTMLElement;
   sourcesEl: HTMLElement;
   sourceListEl: HTMLElement;
@@ -569,7 +581,17 @@ function scrollToBottom(force = false): void {
 function syncThinkingState(target: Streaming): void {
   const thinking = target.raw.trim().length === 0;
   target.article.classList.toggle('is-thinking', thinking);
-  if (!thinking) target.statusEl.hidden = true;
+  if (!thinking) {
+    target.statusEl.hidden = true;
+    return;
+  }
+  target.statusEl.hidden = false;
+  if (target.article.dataset.mode === 'code') {
+    target.statusTextEl.hidden = false;
+    target.statusTextEl.textContent = target.reasoning.trim().length > 0
+      ? 'Raciocinando...'
+      : 'Pensando...';
+  }
 }
 
 function extractUrls(text: string): string[] {
@@ -687,6 +709,62 @@ function renderSources(target: Streaming): void {
       avatars.append(avatar);
     }
   }
+}
+
+function fileChangeLabel(change: FileChange['change']): string {
+  if (change === 'create') return 'criado';
+  if (change === 'delete') return 'removido';
+  return 'editado';
+}
+
+function renderToolActivity(target: Streaming, final = false): void {
+  const container = target.toolActivityEl;
+  container.replaceChildren();
+  if (target.fileChanges.length === 0) {
+    container.hidden = true;
+    return;
+  }
+
+  container.hidden = false;
+  const totalAdded = target.fileChanges.reduce((sum, file) => sum + file.added, 0);
+  const totalRemoved = target.fileChanges.reduce((sum, file) => sum + file.removed, 0);
+  const head = document.createElement('div');
+  head.className = 'tool-activity-head';
+  head.textContent = `${final ? 'Resumo das alterações' : 'Alterações'} (${target.fileChanges.length})`
+    + ` +${totalAdded} -${totalRemoved}`;
+  container.append(head);
+
+  const list = document.createElement('div');
+  list.className = 'tool-change-list';
+  for (const file of target.fileChanges) {
+    const item = document.createElement('div');
+    item.className = 'tool-change';
+
+    const row = document.createElement('div');
+    row.className = 'tool-change-row';
+    const title = document.createElement('span');
+    title.className = 'tool-change-path';
+    title.textContent = `${fileChangeLabel(file.change)} ${file.path}`;
+    const stats = document.createElement('span');
+    stats.className = 'tool-change-stats';
+    stats.textContent = `+${file.added} -${file.removed}`;
+    row.append(title, stats);
+    item.append(row);
+
+    if (file.diff) {
+      const details = document.createElement('details');
+      details.className = 'tool-diff';
+      const summary = document.createElement('summary');
+      summary.textContent = 'ver diff';
+      const diff = document.createElement('pre');
+      diff.textContent = file.diff;
+      details.append(summary, diff);
+      item.append(details);
+    }
+
+    list.append(item);
+  }
+  container.append(list);
 }
 
 function readFeedbackMap(): Record<string, MessageFeedback> {
@@ -915,6 +993,11 @@ function createStreaming(message: UiMessage): Streaming {
 
   const statusEl = document.createElement('div');
   statusEl.className = 'status-wave status-line';
+  const statusText = document.createElement('span');
+  statusText.className = 'status-text';
+  statusText.textContent = article.dataset.mode === 'code' ? 'Pensando...' : '';
+  statusText.hidden = article.dataset.mode !== 'code';
+  statusEl.append(statusText);
   for (let index = 0; index < 3; index += 1) {
     const dot = document.createElement('i');
     dot.className = 'wave-dot';
@@ -931,6 +1014,10 @@ function createStreaming(message: UiMessage): Streaming {
 
   const body = document.createElement('div');
   body.className = 'msg-body';
+
+  const toolActivity = document.createElement('div');
+  toolActivity.className = 'tool-activity';
+  toolActivity.hidden = true;
 
   const reasoning = document.createElement('details');
   reasoning.className = 'reasoning';
@@ -962,7 +1049,7 @@ function createStreaming(message: UiMessage): Streaming {
   const actionsEl = document.createElement('div');
   actionsEl.className = 'msg-actions';
 
-  article.append(statusEl, head, body, reasoning, sourcesEl, actionsEl);
+  article.append(statusEl, head, body, toolActivity, reasoning, sourcesEl, actionsEl);
   messagesEl.append(article);
 
   return {
@@ -971,7 +1058,11 @@ function createStreaming(message: UiMessage): Streaming {
     article,
     body,
     statusEl,
+    statusTextEl: statusText,
+    toolActivityEl: toolActivity,
+    fileChanges: [],
     reasoningEl: reasoning,
+    reasoningSummaryEl: summary,
     reasoningTextEl: reasoningText,
     sourcesEl,
     sourceListEl: sourceList,
@@ -1126,8 +1217,21 @@ function renderStream(): void {
   }
   applyStreamBlocks(streaming, blocks);
   syncThinkingState(streaming);
-  streaming.reasoningEl.hidden = visibleReasoning.trim().length === 0;
+  const hasReasoning = visibleReasoning.trim().length > 0;
+  const answerStarted = visible.trim().length > 0;
+  streaming.reasoningEl.hidden = !hasReasoning;
   streaming.reasoningTextEl.textContent = visibleReasoning;
+  if (hasReasoning) {
+    if (answerStarted) {
+      streaming.reasoningSummaryEl.textContent = 'Raciocínio';
+      streaming.reasoningEl.open = false;
+    } else if (streaming.article.dataset.mode === 'code') {
+      streaming.reasoningSummaryEl.textContent = 'Raciocinando...';
+      streaming.reasoningEl.open = true;
+    } else {
+      streaming.reasoningSummaryEl.textContent = 'Raciocínio';
+    }
+  }
   renderSources(streaming);
   if (stick) scrollToBottom(true);
 }
@@ -1152,6 +1256,26 @@ function handleAgent(event: ChatAgentEvent): void {
     const path = fromArgs || fromPreview;
     if (path) startImageReveal(streaming, path);
   }
+  const meta = tool.meta;
+  if (
+    tool.ok
+    && meta?.path
+    && meta.change
+    && ['write_file', 'edit_file', 'apply_patch', 'delete_file'].includes(tool.name)
+  ) {
+    const fileChange: FileChange = {
+      path: meta.path,
+      change: meta.change,
+      added: typeof meta.added === 'number' ? meta.added : 0,
+      removed: typeof meta.removed === 'number' ? meta.removed : 0,
+      diff: typeof meta.diff === 'string' ? meta.diff : '',
+    };
+    const existing = streaming.fileChanges.find(file => file.path === fileChange.path);
+    if (existing) Object.assign(existing, fileChange);
+    else streaming.fileChanges.push(fileChange);
+    renderToolActivity(streaming);
+    scrollToBottom();
+  }
 }
 function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
@@ -1169,7 +1293,10 @@ function finishStreaming(result: ChatDone): void {
   current.statusEl.hidden = true;
   current.statusEl.replaceChildren();
   current.reasoningEl.hidden = !current.reasoning.trim();
+  current.reasoningEl.open = false;
+  current.reasoningSummaryEl.textContent = 'Raciocínio';
   current.reasoningTextEl.textContent = current.reasoning;
+  renderToolActivity(current, true);
   renderSources(current);
   renderActions(current);
   playCompletionSound();
@@ -1199,6 +1326,9 @@ function failStreaming(event: ChatErrorEvent): void {
   current.message.error = true;
   rebuildBody(current, renderMarkdownBlocks(message));
   current.reasoningEl.hidden = !current.reasoning.trim();
+  current.reasoningEl.open = false;
+  current.reasoningSummaryEl.textContent = 'Raciocínio';
+  renderToolActivity(current, true);
   streaming = null;
   busy = false;
   updateSendButton();

@@ -30,6 +30,13 @@ export type AgentEventPayload =
       ok: boolean;
       preview: string;
       output?: string;
+      meta?: {
+        path?: string;
+        change?: 'create' | 'overwrite' | 'patch' | 'delete';
+        added?: number;
+        removed?: number;
+        diff?: string;
+      };
     }
   | { type: 'verify_start'; command: string }
   | { type: 'verify_end'; ok: boolean; output: string }

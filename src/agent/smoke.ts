@@ -174,6 +174,32 @@ async function main(): Promise<void> {
       check('2.4 eventos de tool', events.some(event => event.type === 'tool_start') && events.some(event => event.type === 'tool_end'));
     }
 
+    // 2.5 tool_end carrega metadados de alteração de arquivo
+    {
+      const calls: ChatMessage[][] = [];
+      const events: AgentEvent[] = [];
+      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
+        calls.push(messages);
+        return calls.length === 1
+          ? response(toolCall('write_file', { path: 'meta.txt', content: 'linha 1\nlinha 2' }))
+          : response('feito');
+      };
+      await runAgent('crie meta.txt', [], complete, baseOptions(root, event => events.push(event)));
+      const change = events.find(
+        event => event.type === 'tool_end' && event.name === 'write_file',
+      );
+      check(
+        '2.5 tool_end carrega diff e contagem',
+        change !== undefined
+        && change.type === 'tool_end'
+        && change.meta?.path === 'meta.txt'
+        && change.meta?.change === 'create'
+        && change.meta?.added === 2
+        && change.meta?.removed === 0
+        && Boolean(change.meta?.diff?.includes('+++ b/meta.txt')),
+      );
+    }
+
     // 3. ferramenta desconhecida → erro de protocolo, sem executar
     {
       const calls: ChatMessage[][] = [];

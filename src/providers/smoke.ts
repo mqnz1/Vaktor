@@ -1,6 +1,6 @@
 // Smoke do runtime Echo Free (extract.ts) e do pulso neon do Header.
 // Offline: nenhuma chamada de rede. Executar: npx tsx src/providers/smoke.ts
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ECHO_MODELS, sendToEcho } from './echo.js';
@@ -100,7 +100,9 @@ import { OpenAiCompatError, sendOpenAiCompatible } from './openaiCompat.js';
 import { dispatchToProvider } from './adapter.js';
 import {
   formatKeyRotationNotice,
+  isKeyCooling,
   keyRotationReason,
+  markKeyCooldown,
   readProviderKeyPool,
   resetKeyCooldowns,
 } from './keyPool.js';
@@ -172,6 +174,7 @@ const TEST_DIRECT_TOKEN = ['jt', 'direct', 'token'].join('-');
 const TEST_QUOTA_TOKEN = ['jt', 'quota', 'token'].join('-');
 
 async function main(): Promise<void> {
+  process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'] = '1';
   // ── 1. Identidade visual ────────────────────────────────────────────────
   check('provedor exibido como "Echo Free"', PROVIDER_LABELS.echo === 'Echo Free');
   check('nome do modelo anuncia Echo Free', (ECHO_MODELS[0]?.name ?? '').includes('Echo Free'));
@@ -1456,6 +1459,42 @@ async function main(): Promise<void> {
         total: 442,
       }) === 'Trocando de key... 12/442',
     );
+
+    {
+      const cooldownDir = mkdtempSync(join(tmpdir(), 'vaktor-cooldown-'));
+      const cooldownFile = join(cooldownDir, 'cooldowns.json');
+      const previousFile = process.env['VAKTOR_KEY_COOLDOWN_FILE'];
+      const previousDisable = process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'];
+      process.env['VAKTOR_KEY_COOLDOWN_FILE'] = cooldownFile;
+      delete process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'];
+      try {
+        resetKeyCooldowns();
+        markKeyCooldown('persist-test', 'segredo-nao-pode-vazar', {
+          kind: 'key',
+          reason: '402',
+          cooldownMs: 60_000,
+        });
+        const raw = existsSync(cooldownFile) ? readFileSync(cooldownFile, 'utf8') : '';
+        check(
+          'cooldown persistido nao guarda a chave bruta',
+          raw.length > 0
+          && !raw.includes('segredo-nao-pode-vazar')
+          && /[a-f0-9]{64}/.test(raw),
+        );
+        check(
+          'cooldown persistido continua ativo em memoria',
+          isKeyCooling('persist-test', 'segredo-nao-pode-vazar'),
+        );
+      } finally {
+        process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'] = '1';
+        resetKeyCooldowns();
+        rmSync(cooldownDir, { recursive: true, force: true });
+        if (previousFile === undefined) delete process.env['VAKTOR_KEY_COOLDOWN_FILE'];
+        else process.env['VAKTOR_KEY_COOLDOWN_FILE'] = previousFile;
+        if (previousDisable === undefined) delete process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'];
+        else process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'] = previousDisable;
+      }
+    }
 
     const previousKeys = process.env['ECHO_API_KEYS'];
     const previousPool = process.env['ECHO_API_KEY_POOL'];

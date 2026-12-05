@@ -16,7 +16,7 @@ import type {
 } from './cognition-types.js';
 import type { ProviderId } from '../thinking/index.js';
 import type { McpClient } from '../mcp/client.js';
-import type { TerminalExec, ToolSpec } from '../tools/types.js';
+import type { TerminalExec, ToolResult, ToolSpec } from '../tools/types.js';
 import type { ToolPermissions } from '../tools/permissions.js';
 
 // Ação que exige confirmação do usuário antes de acontecer. Vale tanto para
@@ -59,7 +59,14 @@ export interface VerifyResult extends VerifySummary {
 
 export type AgentEvent =
   | { type: 'tool_start'; name: string; args: Record<string, unknown> }
-  | { type: 'tool_end'; name: string; args: Record<string, unknown>; ok: boolean; preview: string }
+  | {
+      type: 'tool_end';
+      name: string;
+      args: Record<string, unknown>;
+      ok: boolean;
+      preview: string;
+      meta?: ToolResult['meta'];
+    }
   | { type: 'verify_start'; command: string }
   | { type: 'verify_end'; ok: boolean; output: string }
   | { type: 'repair'; attempt: number; maxAttempts: number; errors: string[] }

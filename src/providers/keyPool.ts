@@ -1,5 +1,9 @@
 // Utilitarios de pool de chaves compartilhados pelo adapter e pelos
 // provedores que fazem rotacao interna (Echo Free, NightRouter e Vyce AI).
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 
 export interface KeyRotationNotice {
   provider: string;
@@ -35,9 +39,72 @@ interface KeyCooldown {
 }
 
 const keyCooldowns = new Map<string, KeyCooldown>();
+let cooldownsLoaded = false;
 
 function cooldownId(provider: string, key: string): string {
-  return `${provider}\u0000${key}`;
+  const hash = createHash('sha256').update(key).digest('hex');
+  return `${provider}\u0000${hash}`;
+}
+
+function persistenceEnabled(): boolean {
+  const flag = process.env['VAKTOR_DISABLE_KEY_COOLDOWN_PERSIST'];
+  return flag !== '1' && flag !== 'true';
+}
+
+function cooldownFilePath(): string {
+  const explicit = process.env['VAKTOR_KEY_COOLDOWN_FILE']?.trim();
+  if (explicit) return resolve(explicit);
+  const dataDir = process.env['VAKTOR_DATA_DIR']?.trim();
+  if (dataDir) return join(resolve(dataDir), 'key-cooldowns.json');
+  return join(homedir(), '.vaktor', 'key-cooldowns.json');
+}
+
+function loadCooldowns(): void {
+  if (cooldownsLoaded) return;
+  cooldownsLoaded = true;
+  if (!persistenceEnabled()) return;
+  try {
+    const file = cooldownFilePath();
+    if (!existsSync(file)) return;
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object') return;
+    const now = Date.now();
+    for (const [provider, entries] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entries || typeof entries !== 'object') continue;
+      for (const [hash, value] of Object.entries(entries as Record<string, unknown>)) {
+        if (!/^[a-f0-9]{64}$/.test(hash)) continue;
+        const entry = value as { until?: unknown; reason?: unknown };
+        if (typeof entry.until !== 'number' || entry.until <= now) continue;
+        keyCooldowns.set(`${provider}\u0000${hash}`, {
+          until: entry.until,
+          reason: typeof entry.reason === 'string' ? entry.reason : 'cooldown',
+        });
+      }
+    }
+  } catch {
+    // Persistencia best-effort: sem disco, o cooldown continua em memoria.
+  }
+}
+
+function saveCooldowns(): void {
+  if (!persistenceEnabled()) return;
+  try {
+    const now = Date.now();
+    const grouped: Record<string, Record<string, KeyCooldown>> = {};
+    for (const [id, entry] of keyCooldowns) {
+      if (entry.until <= now) continue;
+      const separator = id.indexOf('\u0000');
+      if (separator < 0) continue;
+      const provider = id.slice(0, separator);
+      const hash = id.slice(separator + 1);
+      (grouped[provider] ??= {})[hash] = entry;
+    }
+    const file = cooldownFilePath();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(grouped, null, 2)}\n`, 'utf8');
+  } catch {
+    // Persistencia best-effort: falha de disco nao interrompe a rotacao.
+  }
 }
 
 export function normalizeKeyPool(values: readonly (string | null | undefined)[]): string[] {
@@ -154,10 +221,12 @@ export function keyRotationReason(error: unknown, signal?: AbortSignal): string 
 
 export function isKeyCooling(provider: string, key: string, now = Date.now()): boolean {
   if (!key) return false;
-  const entry = keyCooldowns.get(cooldownId(provider, key));
+  loadCooldowns();
+  const id = cooldownId(provider, key);
+  const entry = keyCooldowns.get(id);
   if (!entry) return false;
   if (entry.until > now) return true;
-  keyCooldowns.delete(cooldownId(provider, key));
+  keyCooldowns.delete(id);
   return false;
 }
 
@@ -168,21 +237,26 @@ export function markKeyCooldown(
   now = Date.now(),
 ): void {
   if (!key || policy.kind !== 'key' || !policy.cooldownMs) return;
+  loadCooldowns();
   keyCooldowns.set(cooldownId(provider, key), {
     until: now + policy.cooldownMs,
     reason: policy.reason,
   });
+  saveCooldowns();
 }
 
 export function resetKeyCooldowns(provider?: string): void {
+  loadCooldowns();
   if (!provider) {
     keyCooldowns.clear();
+    saveCooldowns();
     return;
   }
   const prefix = `${provider}\u0000`;
   for (const id of keyCooldowns.keys()) {
     if (id.startsWith(prefix)) keyCooldowns.delete(id);
   }
+  saveCooldowns();
 }
 
 export function formatKeyRotationNotice(notice: KeyRotationNotice): string {

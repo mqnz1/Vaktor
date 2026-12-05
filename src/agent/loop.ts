@@ -873,6 +873,7 @@ export async function runAgent(
         args: call.args,
         ok: result.ok,
         preview: result.output.replace(/\s+/g, ' ').trim().slice(0, 180),
+        ...(result.meta ? { meta: result.meta } : {}),
       });
       messages.push({
         role: 'user',

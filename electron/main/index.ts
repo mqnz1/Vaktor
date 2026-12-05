@@ -992,11 +992,30 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       await sleep(80);
       const open = menu?.hidden === false;
       const labels = Boolean(menu?.textContent?.includes('Reverter') && menu?.textContent?.includes('Copiar'));
+      const assistant = document.querySelector('.msg.assistant[data-id="smoke-assistant-2"]');
+      const actionButtons = Array.from(assistant?.querySelectorAll('.msg-actions button') ?? []);
+      const actions = actionButtons.map(button => button.dataset.action ?? '');
+      const noTitles = actionButtons.every(button => !button.hasAttribute('title'));
+      assistant?.querySelector('button[data-action="like"]')?.click();
+      await sleep(30);
+      const likePressed = assistant?.querySelector('button[data-action="like"]')
+        ?.getAttribute('aria-pressed') === 'true';
+      assistant?.querySelector('button[data-action="dislike"]')?.click();
+      await sleep(30);
+      const likeAfterDislike = assistant?.querySelector('button[data-action="like"]')
+        ?.getAttribute('aria-pressed');
+      const dislikePressed = assistant?.querySelector('button[data-action="dislike"]')
+        ?.getAttribute('aria-pressed') === 'true';
       document.getElementById('message-revert')?.click();
       await sleep(260);
       return {
         open,
         labels,
+        actions,
+        noTitles,
+        likePressed,
+        likeAfterDislike,
+        dislikePressed,
         revertedUi: document.querySelectorAll('.msg').length === 2
           && !document.querySelector('.msg.user[data-id="smoke-user-2"]'),
         inputText: document.getElementById('composer')?.value ?? '',
@@ -1070,6 +1089,11 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     const menuCheck = checks.messageMenu as {
       open: boolean;
       labels: boolean;
+      actions: string[];
+      noTitles: boolean;
+      likePressed: boolean;
+      likeAfterDislike: string | null;
+      dislikePressed: boolean;
       revertedUi: boolean;
       inputText: string;
       menuHidden: boolean;
@@ -1225,6 +1249,11 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && Number(apiCheck.rows) > 0
       && Boolean(menuCheck.open)
       && Boolean(menuCheck.labels)
+      && menuCheck.actions.join(',') === 'copiar,ouvir,like,dislike,regenerar'
+      && Boolean(menuCheck.noTitles)
+      && Boolean(menuCheck.likePressed)
+      && menuCheck.likeAfterDislike === 'false'
+      && Boolean(menuCheck.dislikePressed)
       && Boolean(menuCheck.revertedUi)
       && menuCheck.inputText === 'segunda pergunta'
       && Boolean(menuCheck.menuHidden)
