@@ -68,14 +68,23 @@ export const searchTool: ToolSpec = {
   destructive: false,
   run: (args, ctx) => {
     try {
-      const query = getString(args, 'query');
+      const query = getString(args, 'query', false)
+        ?? getString(args, 'pattern', false)
+        ?? getString(args, 'term', false);
       if (!query) return fail('query obrigatória');
       if (query.length > 200) return fail('query longa demais (máx. 200 chars)');
 
-      const input = getString(args, 'path', false) ?? '.';
-      const glob = getString(args, 'glob', false) ?? '**/*';
+      const input = getString(args, 'path', false)
+        ?? getString(args, 'file_path', false)
+        ?? getString(args, 'file', false)
+        ?? '.';
+      const glob = getString(args, 'glob', false) ?? getString(args, 'include', false) ?? '**/*';
       const useRegex = getBoolean(args, 'regex', false);
-      const maxResults = clamp(Math.floor(getNumber(args, 'maxResults', 100)), 1, 100);
+      const maxResults = clamp(
+        Math.floor(getNumber(args, 'maxResults', getNumber(args, 'max_results', getNumber(args, 'limit', 100)))),
+        1,
+        100,
+      );
 
       let matcher: RegExp;
       if (useRegex) {
@@ -160,4 +169,10 @@ export const searchTool: ToolSpec = {
       return fail(error instanceof Error ? error.message : String(error));
     }
   },
+};
+
+export const searchCodeTool: ToolSpec = {
+  ...searchTool,
+  name: 'search_code',
+  description: 'Alias de search: busca texto ou regex nos arquivos do projeto.',
 };

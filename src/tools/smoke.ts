@@ -1,6 +1,6 @@
 // Smoke das ferramentas do agente.
 // Executar: npx tsx src/tools/smoke.ts
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeTool, TOOLS } from './index.js';
@@ -92,6 +92,18 @@ async function main(): Promise<void> {
     );
     check('apply_patch recusa ausente', !none.ok);
 
+    // 6.1 aliases e edição com old_string/new_string
+    const listedAlias = await executeTool('list_files', { path: '.' }, ctx);
+    check('list_files é alias de list_dir', listedAlias.ok && listedAlias.output.includes('src/'));
+    const searchedAlias = await executeTool('search_code', { pattern: 'needle' }, ctx);
+    check('search_code aceita pattern', searchedAlias.ok && searchedAlias.output.includes('src/needle.ts:1'));
+    const editedAlias = await executeTool(
+      'edit_file',
+      { file_path: 'a.txt', old_string: 'mundo', new_string: 'planeta' },
+      makeContext({ readPaths: new Set([join(root, 'a.txt')]) }),
+    );
+    check('edit_file aceita old_string/new_string', editedAlias.ok && readFileSync(join(root, 'a.txt'), 'utf8').includes('planeta'));
+
     // 7. path fora do workdir
     const escape = await executeTool('read_file', { path: '../fora.txt' }, ctx);
     check('bloqueia path fora do workdir', !escape.ok);
@@ -127,12 +139,20 @@ async function main(): Promise<void> {
     const badCommand = await executeTool('run_command', { label: 'rm-rf' }, ctx);
     check('recusa comando fora da allowlist', !badCommand.ok);
 
-    check('catálogo tem 19 ferramentas', TOOLS.length === 19);
+    check('catálogo tem 23 ferramentas', TOOLS.length === 23);
     check('write_file exige leitura prévia', !(await executeTool(
       'write_file',
       { path: 'a.txt', content: 'sem leitura' },
       makeContext({ readPaths: new Set() }),
     )).ok);
+
+    const createdForDelete = await executeTool('write_file', { path: 'del.txt', content: 'x' }, ctx);
+    const unreadDelete = await executeTool('delete_file', { path: 'del.txt' }, makeContext());
+    const deleted = await executeTool('delete_file', { path: 'del.txt' }, ctx);
+    check(
+      'delete_file exige leitura e remove',
+      createdForDelete.ok && !unreadDelete.ok && deleted.ok && !existsSync(join(root, 'del.txt')),
+    );
 
     // 13. ferramentas de rede/instalação/git desligadas por padrão
     const webOff = await executeTool('web_fetch', { url: 'https://example.com' }, ctx);

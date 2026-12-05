@@ -134,11 +134,13 @@ function duplicateKey(name: string, args: Record<string, unknown>): string {
   }
 }
 
+const MODIFYING_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file']);
+
 function collectModifiedFiles(traces: readonly ToolTrace[]): string[] {
   const files = new Set<string>();
   for (const trace of traces) {
     if (!trace.ok) continue;
-    if (trace.name !== 'write_file' && trace.name !== 'apply_patch') continue;
+    if (!MODIFYING_TOOLS.has(trace.name)) continue;
     const path = trace.args['path'];
     if (typeof path === 'string' && path.trim()) files.add(path.trim().replace(/\\/g, '/'));
   }
@@ -186,7 +188,7 @@ export async function runAgent(
   options: AgentOptions,
 ): Promise<AgentResult> {
   const workdir = options.workdir;
-  const maxIterations = Math.max(1, Math.min(20, Math.floor(options.maxIterations)));
+  const maxIterations = Math.max(1, Math.min(25, Math.floor(options.maxIterations)));
   const maxToolCalls = Math.max(1, Math.min(100, Math.floor(options.maxToolCalls)));
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
@@ -603,7 +605,7 @@ export async function runAgent(
       // VERIFY roda ANTES do CRITIC: o revisor recebe a saída real da
       // validação em vez de afirmar que "está tudo certo" sem evidência.
       const codeChanged = traces.some(
-        trace => trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'),
+        trace => trace.ok && MODIFYING_TOOLS.has(trace.name),
       );
       const wantVerify = options.verify || (cognitiveEnabled && codeChanged);
       const verifyCommands = wantVerify ? detectVerification(workdir) : [];
@@ -928,8 +930,7 @@ export async function runAgent(
     // linguagem/extensão, delimitadores e caracteres de arte/caixa.
     const newTraces = traces.slice(qualityTraceCursor);
     qualityTraceCursor = traces.length;
-    if (newTraces.some(trace =>
-      trace.ok && (trace.name === 'write_file' || trace.name === 'apply_patch'))) {
+    if (newTraces.some(trace => trace.ok && MODIFYING_TOOLS.has(trace.name))) {
       const issues = collectQualityIssues();
       if (requestQualityRepair(issues)) continue;
     }

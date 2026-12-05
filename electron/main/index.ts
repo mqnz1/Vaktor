@@ -26,6 +26,7 @@ import {
   type UpdateInfo,
 } from '../../src/update/index.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import { redactSecrets } from '../../src/mcp/security.js';
 import { CmdRunner } from '../services/cmd.js';
 import { SettingsStore } from '../services/settings.js';
 import {
@@ -356,6 +357,13 @@ function handleEngineEvent(event: EngineEvent): void {
       send(IPC.eventToken, { runId: event.runId, kind: event.kind, chunk: event.chunk });
       break;
     case 'agent':
+      if (event.event.type === 'tool_end') {
+        const args = Object.keys(event.event.args).sort().join(',') || 'nenhum';
+        settings.appendLog(
+          'vaktor',
+          `tool ${event.event.name} ok=${event.event.ok} args=${args} preview=${redactSecrets(event.event.preview).slice(0, 300)}`,
+        );
+      }
       send(IPC.eventAgent, { runId: event.runId, event: event.event });
       break;
     case 'done': {

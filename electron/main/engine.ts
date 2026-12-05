@@ -26,7 +26,7 @@ import { AIRouter } from '../../src/router/index.js';
 import { SKILLS } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
-import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
 import { transcribeAudio as transcribeAudioFile, type TranscriptionResult } from '../../src/transcription/index.js';
 import type {
   ChatImage,
@@ -284,7 +284,7 @@ export class VaktorEngine {
       .slice(-40)
       .map((message, index) => {
         const content = message.role === 'assistant'
-          ? sanitizeMarkdownText(message.content)
+          ? sanitizeMarkdownText(stripToolCallMarkup(message.content))
           : message.content;
         return {
           role: message.role as 'user' | 'assistant',
@@ -376,7 +376,7 @@ export class VaktorEngine {
             permissions: this.permissions,
           });
 
-      const text = sanitizeMarkdownText(result.text);
+      const text = sanitizeMarkdownText(stripToolCallMarkup(result.text));
 
       this.history.push({
         role: 'assistant',

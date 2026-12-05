@@ -26,6 +26,7 @@ export type ConfirmKind =
   | 'create'
   | 'overwrite'
   | 'patch'
+  | 'delete'
   | 'install'
   | 'commit'
   | 'push'

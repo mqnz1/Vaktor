@@ -14,12 +14,13 @@ import {
   readdirSync,
   realpathSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolContext, ToolResult, ToolSpec } from './types.js';
 import type { PendingConfirm } from '../agent/types.js';
-import { clamp, getNumber, getString } from './args.js';
+import { clamp, getNumber } from './args.js';
 
 const IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.nuxt',
@@ -47,6 +48,23 @@ export function truncateOutput(text: string, max: number, mode: 'start' | 'end' 
 export function preview(text: string, max = 160): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
+}
+
+const PATH_KEYS = ['path', 'file_path', 'filepath', 'file', 'filename'] as const;
+const CONTENT_KEYS = ['content', 'contents', 'text', 'data'] as const;
+const SEARCH_KEYS = ['search', 'old_string', 'oldString', 'old', 'find', 'pattern', 'from'] as const;
+const REPLACE_KEYS = ['replace', 'new_string', 'newString', 'new', 'replacement', 'to', 'with'] as const;
+
+function firstString(args: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === 'string') return value;
+  }
+  return undefined;
+}
+
+function pathArg(args: Record<string, unknown>): string | undefined {
+  return firstString(args, PATH_KEYS);
 }
 
 function normalizeRel(path: string): string {
@@ -209,7 +227,7 @@ export async function requireConfirm(
 export async function confirmWrite(
   ctx: ToolContext,
   path: string,
-  kind: 'create' | 'overwrite' | 'patch',
+  kind: 'create' | 'overwrite' | 'patch' | 'delete',
   diff: string,
 ): Promise<boolean> {
   if (ctx.autoApprove) return true;
@@ -231,7 +249,7 @@ export const listDirTool: ToolSpec = {
   destructive: false,
   run: (args, ctx) => {
     try {
-      const input = getString(args, 'path', false) ?? '.';
+      const input = pathArg(args) ?? '.';
       const maxDepth = clamp(Math.floor(getNumber(args, 'depth', 1)), 1, 3);
       const absolute = resolveToolPath(ctx, input);
       const stat = statSync(absolute);
@@ -290,7 +308,7 @@ export const readFileTool: ToolSpec = {
   destructive: false,
   run: (args, ctx) => {
     try {
-      const input = getString(args, 'path');
+      const input = pathArg(args);
       if (!input) return fail('path obrigatório');
       const absolute = resolveToolPath(ctx, input);
       const rel = relativeToWorkdir(ctx.workdir, absolute);
@@ -328,8 +346,8 @@ export const writeFileTool: ToolSpec = {
   destructive: true,
   run: async (args, ctx) => {
     try {
-      const input = getString(args, 'path');
-      const content = getString(args, 'content', false);
+      const input = pathArg(args);
+      const content = firstString(args, CONTENT_KEYS);
       if (!input || content === undefined) return fail('path e content são obrigatórios');
       if (!ctx.allowWrite) return fail('escrita desabilitada (TOOLS_ALLOW_WRITE=false)');
       if (Buffer.byteLength(content, 'utf8') > ctx.maxFileBytes) {
@@ -375,9 +393,9 @@ export const applyPatchTool: ToolSpec = {
   destructive: true,
   run: async (args, ctx) => {
     try {
-      const input = getString(args, 'path');
-      const search = getString(args, 'search', false);
-      const replacement = getString(args, 'replace', false);
+      const input = pathArg(args);
+      const search = firstString(args, SEARCH_KEYS);
+      const replacement = firstString(args, REPLACE_KEYS);
       if (!input || search === undefined || replacement === undefined) {
         return fail('path, search e replace são obrigatórios');
       }
@@ -416,5 +434,63 @@ export const applyPatchTool: ToolSpec = {
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
+  },
+};
+
+function buildDeleteDiff(path: string, oldText: string): string {
+  const lines = oldText.split(/\r?\n/);
+  const preview = lines.slice(0, 12).map(line => `-${line}`);
+  return [`--- a/${path}`, '+++ /dev/null', `+0 -${lines.length}`, ...preview].join('\n');
+}
+
+export const deleteFileTool: ToolSpec = {
+  name: 'delete_file',
+  description: 'Remove um arquivo existente (requer confirmação e leitura prévia).',
+  parameters: {
+    path: 'arquivo relativo ao projeto',
+  },
+  destructive: true,
+  run: async (args, ctx) => {
+    try {
+      const input = pathArg(args);
+      if (!input) return fail('path obrigatório');
+      if (!ctx.allowWrite) return fail('escrita desabilitada (TOOLS_ALLOW_WRITE=false)');
+
+      const absolute = resolveToolPath(ctx, input);
+      const rel = relativeToWorkdir(ctx.workdir, absolute);
+      if (isBlockedWrite(rel)) return fail(`remoção bloqueada por segurança: ${rel}`);
+      if (!existsSync(absolute)) return fail(`arquivo não existe: ${rel}`);
+      if (!statSync(absolute).isFile()) return fail(`apenas arquivos podem ser removidos: ${rel}`);
+      if (!ctx.readPaths.has(absolute)) {
+        return fail(`leia o arquivo antes de remover: ${rel}`);
+      }
+
+      const oldText = readTextFile(absolute, ctx.maxFileBytes);
+      const approved = await confirmWrite(ctx, rel, 'delete', buildDeleteDiff(rel, oldText));
+      if (!approved) return fail(`remoção recusada pelo usuário: ${rel}`);
+
+      unlinkSync(absolute);
+      ctx.readPaths.delete(absolute);
+      return ok(`removido: ${rel}`, { bytes: Buffer.byteLength(oldText, 'utf8') });
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
+  },
+};
+
+export const listFilesTool: ToolSpec = {
+  ...listDirTool,
+  name: 'list_files',
+  description: 'Alias de list_dir: lista arquivos e diretórios do projeto.',
+};
+
+export const editFileTool: ToolSpec = {
+  ...applyPatchTool,
+  name: 'edit_file',
+  description: 'Substitui um trecho único de um arquivo existente (aceita old_string/new_string).',
+  parameters: {
+    path: 'arquivo relativo ao projeto',
+    old_string: 'trecho exato a substituir (deve ocorrer 1 vez)',
+    new_string: 'novo trecho',
   },
 };

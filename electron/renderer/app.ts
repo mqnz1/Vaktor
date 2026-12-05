@@ -17,7 +17,7 @@ import type {
   UiMessage,
   VaktorApi,
 } from '../shared/contract.js';
-import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
+import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
 import {
   getSoundsEnabled,
   playMessageSentSound,
@@ -1023,16 +1023,18 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
 function renderStream(): void {
   if (!streaming) return;
   const stick = isNearBottom();
-  const blocks = renderMarkdownBlocks(streaming.raw);
-  for (const url of extractUrls(streaming.raw)) {
+  const visible = stripToolCallMarkup(streaming.raw);
+  const visibleReasoning = stripToolCallMarkup(streaming.reasoning);
+  const blocks = renderMarkdownBlocks(visible);
+  for (const url of extractUrls(visible)) {
     if (!streaming.sources.some(source => source.url === url)) {
       streaming.sources.push({ title: domainOf(url), url });
     }
   }
   applyStreamBlocks(streaming, blocks);
   syncThinkingState(streaming);
-  streaming.reasoningEl.hidden = streaming.reasoning.trim().length === 0;
-  streaming.reasoningTextEl.textContent = streaming.reasoning;
+  streaming.reasoningEl.hidden = visibleReasoning.trim().length === 0;
+  streaming.reasoningTextEl.textContent = visibleReasoning;
   renderSources(streaming);
   if (stick) scrollToBottom(true);
 }
@@ -1062,8 +1064,10 @@ function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   const current = streaming;
   current.runId = '';
-  current.raw = sanitizeMarkdownText(result.text || current.raw || '_Sem resposta._');
-  current.reasoning = result.reasoning || current.reasoning;
+  current.raw = sanitizeMarkdownText(
+    stripToolCallMarkup(result.text || current.raw || '_Sem resposta._'),
+  );
+  current.reasoning = stripToolCallMarkup(result.reasoning || current.reasoning);
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
   current.article.classList.remove('streaming', 'is-thinking');
@@ -1092,9 +1096,11 @@ function failStreaming(event: ChatErrorEvent): void {
   current.statusEl.hidden = true;
   current.statusEl.replaceChildren();
   const message = sanitizeMarkdownText(
-    event.aborted
-      ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
-      : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`,
+    stripToolCallMarkup(
+      event.aborted
+        ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
+        : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`,
+    ),
   );
   current.message.content = message;
   current.message.error = true;
@@ -2266,7 +2272,6 @@ function renderCommandPalette(): void {
     desc.className = 'command-desc';
     desc.textContent = command.desc;
     item.append(name, desc);
-    item.addEventListener('mouseenter', () => selectCommandIndex(index));
     item.addEventListener('mousemove', () => selectCommandIndex(index));
     item.addEventListener('click', () => {
       executeSlashCommand(command);

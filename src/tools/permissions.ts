@@ -46,10 +46,14 @@ export function isAllPermissions(permissions?: ToolPermissions | null): boolean 
 
 const FILE_TOOLS = new Set([
   'list_dir',
+  'list_files',
   'read_file',
   'write_file',
+  'edit_file',
   'apply_patch',
+  'delete_file',
   'search',
+  'search_code',
 ]);
 
 const TERMINAL_TOOLS = new Set([

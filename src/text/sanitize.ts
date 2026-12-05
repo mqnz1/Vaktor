@@ -65,6 +65,44 @@ function protectBlocks(source: string): { text: string; blocks: string[] } {
   return { text: out.join('\n'), blocks };
 }
 
+const TOOL_BLOCK_RE = /```(?:[a-zA-Z0-9_-]+)?[ \t]*(?:\r?\n[ \t]*)?\s*<tool_call[^>]*>[\s\S]*?<\/tool_call>\s*```|<tool_call[^>]*>[\s\S]*?<\/tool_call>/gi;
+const DSML_BLOCK_RE = /<\|DSML\|tool_calls>[\s\S]*?<\/\|DSML\|tool_calls>/gi;
+const TOOL_TAG_LEFTOVER_RE = /<\/tool_call[^>]*>/gi;
+const DSML_TAG_LEFTOVER_RE = /<\/\|DSML\|[^>\r\n]*>/gi;
+const TOOL_OPENERS = ['<tool_call', '<|dsml|tool_calls', '<|dsml|invoke', '<|dsml|parameter'] as const;
+
+/**
+ * Remove blocos de tool call do texto exibido. Também esconde um bloco ainda
+ * aberto no fim do stream para o JSON parcial nunca piscar no chat.
+ */
+export function stripToolCallMarkup(source: string): string {
+  if (!source) return source;
+
+  let clean = source
+    .replace(TOOL_BLOCK_RE, '')
+    .replace(DSML_BLOCK_RE, '')
+    .replace(TOOL_TAG_LEFTOVER_RE, '')
+    .replace(DSML_TAG_LEFTOVER_RE, '');
+
+  const lower = clean.toLowerCase();
+  let cut = -1;
+  for (const opener of TOOL_OPENERS) {
+    const index = lower.indexOf(opener);
+    if (index !== -1 && (cut === -1 || index < cut)) cut = index;
+  }
+
+  const last = lower.lastIndexOf('<');
+  if (last !== -1) {
+    const tail = lower.slice(last);
+    if (TOOL_OPENERS.some(opener => opener.startsWith(tail))) {
+      cut = cut === -1 ? last : Math.min(cut, last);
+    }
+  }
+
+  if (cut !== -1) clean = clean.slice(0, cut);
+  return clean.replace(/\n{3,}/g, '\n\n');
+}
+
 export function sanitizeMarkdownText(source: string): string {
   if (!source) return source;
 

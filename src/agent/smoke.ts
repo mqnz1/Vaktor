@@ -17,7 +17,7 @@ import {
 import { classifyCognition } from './cognition.js';
 import { permissionDeniedReason } from '../tools/permissions.js';
 import { runAgent } from './loop.js';
-import { buildAgentSystemPrompt } from './prompt.js';
+import { buildAgentSystemPrompt, loadCodeSystemPrompt } from './prompt.js';
 import { AIRouter } from '../router/index.js';
 import { loadConfig } from '../config/env.js';
 import { parseToolCalls } from './protocol.js';
@@ -26,7 +26,7 @@ import {
   isProjectCreationRequest,
   omitCodeBlocks,
 } from './intent.js';
-import { sanitizeMarkdownText } from '../text/sanitize.js';
+import { sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
 
 let failures = 0;
 
@@ -175,6 +175,21 @@ async function main(): Promise<void> {
       const errorEvent = events.some(event => event.type === 'error' && event.message.includes('maxIterations'));
       check('4.1 para no limite', result.iterations === 2);
       check('4.2 erro de maxIterations', errorEvent);
+    }
+
+    // 4.1 limite máximo real de iterações é 25
+    {
+      let calls = 0;
+      const complete = async (): Promise<RouterResponse> => {
+        calls++;
+        return response(toolCall('list_dir', { path: `missing-${calls}` }));
+      };
+      const result = await runAgent('loop', [], complete, baseOptions(root, () => undefined, {
+        maxIterations: 100,
+        maxToolCalls: 30,
+        cognition: 'off',
+      }));
+      check('4.3 limita em 25 iterações', result.iterations === 25 && (result.error ?? '').includes('(25)'));
     }
 
     // 5. chamada duplicada não executa de novo
@@ -445,6 +460,55 @@ async function main(): Promise<void> {
       check('18.4 erro identifica truncamento', truncated.errors.some(error => error.includes('truncado')));
     }
 
+    // 18.5 aliases, chaves alternativas e JSON inline
+    {
+      const aliases = parseToolCalls([
+        '<tool_call>{"name":"edit_file","args":{"path":"a.txt","old_string":"a","new_string":"b"}}</tool_call>',
+        '<tool_call>{"name":"list_files","args":{"file_path":"."}}</tool_call>',
+        '<tool_call>{"name":"search_code","args":{"pattern":"needle"}}</tool_call>',
+      ].join('\n'));
+      check(
+        '18.5 reconhece aliases de tools',
+        aliases.calls.length === 3
+          && aliases.calls.map(call => call.name).join(',') === 'edit_file,list_files,search_code',
+      );
+
+      const alt = parseToolCalls('{"tool":"list_files","parameters":{"file_path":"."}}');
+      check('18.6 aceita tool/parameters', alt.calls.length === 1 && alt.calls[0]?.name === 'list_files');
+
+      const fn = parseToolCalls('{"function":{"name":"search_code","arguments":{"pattern":"x"}}}');
+      check(
+        '18.7 aceita function.arguments',
+        fn.calls.length === 1
+          && fn.calls[0]?.name === 'search_code'
+          && fn.calls[0]?.args['pattern'] === 'x',
+      );
+
+      const inline = parseToolCalls('Vou ler. {"name":"read_file","args":{"path":"a.txt"}}');
+      check(
+        '18.8 aceita JSON inline após prosa',
+        inline.calls.length === 1 && inline.rest === 'Vou ler.',
+      );
+    }
+
+    // 18.9 bloco de tool call nunca aparece no texto exibido
+    {
+      const dirty = 'Antes\n<tool_call>{"name":"read_file","args":{"path":"a.txt"}}</tool_call>\nDepois';
+      check(
+        '18.9 remove bloco completo',
+        stripToolCallMarkup(dirty) === 'Antes\n\nDepois',
+      );
+      check(
+        '18.10 esconde bloco parcial no streaming',
+        stripToolCallMarkup('Antes<tool_call>{"name":"read_fi') === 'Antes',
+      );
+      check(
+        '18.11 remove DSML e cerca',
+        stripToolCallMarkup('A\n```json\n<tool_call>{"name":"list_dir","args":{}}</tool_call>\n```\nB')
+          === 'A\n\nB',
+      );
+    }
+
     // 19. runAgent executa write_file emitido como JSON cru
     {
       const calls: ChatMessage[][] = [];
@@ -473,9 +537,10 @@ async function main(): Promise<void> {
       }));
       check('20.1 informa modo Código atual', system.includes('## MODO ATUAL') && system.includes('modo Código'));
       check('20.2 proíbe pedir /mode codigo', system.includes('Não peça ao usuário para executar /mode codigo'));
-      check('20.3 carrega o prompt completo do modo Código', system.length > 100000);
+      const codePrompt = loadCodeSystemPrompt();
+      check('20.3 carrega o prompt completo do modo Código', codePrompt.length > 0 && system.includes(codePrompt));
       check('20.4 prompt do modo Código não é truncado no final',
-        system.includes('copyright infringement while declining neutrally'));
+        codePrompt.length > 0 && system.includes(codePrompt.slice(-120)));
     }
 
     // 21. estado real de permissões no system prompt

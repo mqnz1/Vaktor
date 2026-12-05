@@ -2,8 +2,16 @@
 // Registro central de ferramentas do agente
 // =============================================================
 import type { ToolContext, ToolResult, ToolSpec } from './types.js';
-import { applyPatchTool, listDirTool, readFileTool, writeFileTool } from './fs.js';
-import { searchTool } from './search.js';
+import {
+  applyPatchTool,
+  deleteFileTool,
+  editFileTool,
+  listDirTool,
+  listFilesTool,
+  readFileTool,
+  writeFileTool,
+} from './fs.js';
+import { searchCodeTool, searchTool } from './search.js';
 import { gitDiffTool, gitStatusTool, runCommandTool } from './shell.js';
 import { webFetchTool, webSearchTool } from './web.js';
 import { npmInstallTool } from './packages.js';
@@ -17,10 +25,14 @@ export type { ToolContext, ToolResult, ToolSpec } from './types.js';
 
 export const TOOLS: readonly ToolSpec[] = [
   listDirTool,
+  listFilesTool,
   readFileTool,
   writeFileTool,
+  editFileTool,
   applyPatchTool,
+  deleteFileTool,
   searchTool,
+  searchCodeTool,
   runCommandTool,
   gitStatusTool,
   gitDiffTool,

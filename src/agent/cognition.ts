@@ -132,18 +132,19 @@ function deriveFact(trace: Pick<ToolTrace, 'name' | 'args' | 'ok'>, output: stri
       : `${trace.name} falhou`;
   }
   const target = traceTarget(trace);
-  if (trace.name === 'write_file' || trace.name === 'apply_patch') {
+  if (trace.name === 'write_file' || trace.name === 'edit_file'
+    || trace.name === 'apply_patch' || trace.name === 'delete_file') {
     return `${trace.name} alterou ${target || 'o workspace'}`;
   }
   if (trace.name === 'read_file') {
     const line = usefulLine(output);
     return line ? `lido ${target || 'arquivo'}: ${line}` : `lido ${target || 'arquivo'}`;
   }
-  if (trace.name === 'list_dir') {
+  if (trace.name === 'list_dir' || trace.name === 'list_files') {
     const count = output.split(/\r?\n/).filter(line => line.trim()).length;
     return `listado ${target || 'diretório'} (${count} entradas)`;
   }
-  if (trace.name === 'search' || trace.name === 'web_search') {
+  if (trace.name === 'search' || trace.name === 'search_code' || trace.name === 'web_search') {
     const line = usefulLine(output);
     return line ? `busca ${target || ''}: ${line}` : `busca ${target || 'executada'}`;
   }

@@ -13,9 +13,13 @@ export function truncate(text: string, max: number): string {
 const TOOL_VERBS: Record<string, string> = {
   read_file: 'Read',
   write_file: 'Edit',
+  edit_file: 'Edit',
   apply_patch: 'Patch',
+  delete_file: 'Delete',
   list_dir: 'List',
+  list_files: 'List',
   search: 'Search',
+  search_code: 'Search',
   run_command: 'Bash',
   git_status: 'GitStatus',
   git_diff: 'GitDiff',
@@ -44,11 +48,15 @@ export function toolTarget(name: string, args: Record<string, unknown>): string 
   switch (name) {
     case 'read_file':
     case 'write_file':
+    case 'edit_file':
     case 'apply_patch':
+    case 'delete_file':
     case 'list_dir':
-      return argString(args, 'path');
+    case 'list_files':
+      return argString(args, 'path') || argString(args, 'file_path') || argString(args, 'file');
     case 'search':
-      return argString(args, 'query') || argString(args, 'pattern');
+    case 'search_code':
+      return argString(args, 'query') || argString(args, 'pattern') || argString(args, 'term');
     case 'run_command':
       return argString(args, 'label');
     case 'web_fetch':

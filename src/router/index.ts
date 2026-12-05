@@ -402,7 +402,7 @@ export class AIRouter {
   }
 
   setAgentMaxIterations(value: number): void {
-    const maxIterations = Math.max(1, Math.min(20, Math.floor(value)));
+    const maxIterations = Math.max(1, Math.min(25, Math.floor(value)));
     this.config = { ...this.config, agent: { ...this.config.agent, maxIterations } };
     this.onStateChange?.(this.getState());
   }

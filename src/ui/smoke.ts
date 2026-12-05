@@ -42,6 +42,9 @@ function main(): void {
   // 1. verbos legíveis por ferramenta
   check('read_file vira Read', toolVerb('read_file') === 'Read');
   check('write_file vira Edit', toolVerb('write_file') === 'Edit');
+  check('edit_file vira Edit', toolVerb('edit_file') === 'Edit');
+  check('list_files vira List', toolVerb('list_files') === 'List');
+  check('search_code vira Search', toolVerb('search_code') === 'Search');
   check('run_command vira Bash', toolVerb('run_command') === 'Bash');
   check('browser_navigate vira Navigate', toolVerb('browser_navigate') === 'Navigate');
   check('browser_act vira Interact', toolVerb('browser_act') === 'Interact');
@@ -55,6 +58,10 @@ function main(): void {
   check(
     'Patch(src/index.ts)',
     toolLabel('apply_patch', { path: 'src/index.ts' }) === 'Patch(src/index.ts)',
+  );
+  check(
+    'Edit(file_path) usa alias',
+    toolLabel('edit_file', { file_path: 'src/index.ts' }) === 'Edit(src/index.ts)',
   );
   check(
     'Bash(typecheck)',

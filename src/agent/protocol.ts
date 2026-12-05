@@ -23,8 +23,8 @@ export interface ParsedResponse {
 }
 
 const MAX_CALLS = 4;
-const BLOCK_RE = /```(?:[a-zA-Z0-9_-]+)?\s*<tool_call>([\s\S]*?)<\/tool_call>\s*```|<tool_call>([\s\S]*?)<\/tool_call>/gi;
-const LOOSE_TOOL_TAG_RE = /<tool_call>/gi;
+const BLOCK_RE = /```(?:[a-zA-Z0-9_-]+)?\s*<tool_call[^>]*>([\s\S]*?)<\/tool_call>\s*```|<tool_call[^>]*>([\s\S]*?)<\/tool_call>/gi;
+const LOOSE_TOOL_TAG_RE = /<tool_call[^>]*>/gi;
 
 // Alguns modelos (DeepSeek) emitem tool calls no dialeto DSML em vez do
 // bloco <tool_call> combinado no prompt. Normalizamos o token e os nomes
@@ -93,12 +93,44 @@ function unwrapArgs(value: unknown): Record<string, unknown> | null {
   const keys = Object.keys(record);
   if (keys.length === 1) {
     const key = keys[0];
-    if (key === 'args' || key === 'arguments' || key === 'input') {
+    if (key === 'args' || key === 'arguments' || key === 'input'
+      || key === 'parameters' || key === 'params') {
       const inner = unwrapArgs(record[key!]);
       if (inner) return inner;
     }
   }
   return record;
+}
+
+function readName(record: Record<string, unknown>): string {
+  const direct = record['name'] ?? record['tool'] ?? record['tool_name'] ?? record['toolName'];
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const fn = record['function'];
+  if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+    const name = (fn as Record<string, unknown>)['name'];
+    if (typeof name === 'string' && name.trim()) return name.trim();
+  }
+  return '';
+}
+
+function nameFromPrefix(prefix: string): string {
+  const direct = /^\{\s*"(?:name|tool|tool_name|toolName)"\s*:\s*"([^"]+)"/.exec(prefix);
+  if (direct?.[1]?.trim()) return direct[1].trim();
+  const nested = /^\{\s*"function"\s*:\s*\{[\s\S]*?"name"\s*:\s*"([^"]+)"/.exec(prefix);
+  return nested?.[1]?.trim() ?? '';
+}
+
+function readArgs(record: Record<string, unknown>): Record<string, unknown> | null {
+  let raw = record['args'] ?? record['arguments'] ?? record['input']
+    ?? record['parameters'] ?? record['params'];
+  if (raw === undefined) {
+    const fn = record['function'];
+    if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+      raw = (fn as Record<string, unknown>)['arguments']
+        ?? (fn as Record<string, unknown>)['parameters'];
+    }
+  }
+  return unwrapArgs(raw);
 }
 
 // Extrai um objeto JSON balanceado a partir de `start`, tolerando strings
@@ -174,14 +206,20 @@ function parseBareJsonCalls(
     lineStart = lineEnd + 1;
   }
 
+  // JSON inline após uma frase curta ("Vou ler. {...}") com nome de tool
+  // conhecido. Só vira chamada se o objeto for válido e tiver args objeto.
+  for (const match of text.matchAll(/\{\s*"(?:name|tool|tool_name|toolName|function)"\s*:/gi)) {
+    const brace = match.index ?? 0;
+    if (!overlaps(occupied, brace, brace + 1)) starts.add(brace);
+  }
+
   for (const start of [...starts].sort((a, b) => a - b)) {
     if (overlaps(occupied, start, start + 1) || overlaps(spans, start, start + 1)) continue;
 
     const extracted = extractJsonObject(text, start);
     if (!extracted) {
       const prefix = text.slice(start, Math.min(text.length, start + 200));
-      const nameMatch = /^\{\s*"name"\s*:\s*"([^"]+)"/.exec(prefix);
-      const name = nameMatch?.[1]?.trim();
+      const name = nameFromPrefix(prefix);
       if (name && getTool(name)) {
         errors.push(`JSON de tool call truncado ou inválido: ${name}`);
       }
@@ -193,8 +231,7 @@ function parseBareJsonCalls(
       parsed = JSON.parse(extracted.json);
     } catch (error) {
       const prefix = text.slice(start, Math.min(text.length, start + 200));
-      const nameMatch = /^\{\s*"name"\s*:\s*"([^"]+)"/.exec(prefix);
-      const name = nameMatch?.[1]?.trim();
+      const name = nameFromPrefix(prefix);
       if (name && getTool(name)) {
         errors.push(
           `JSON inválido em tool call solta: ${error instanceof Error ? error.message : String(error)}`,
@@ -205,13 +242,10 @@ function parseBareJsonCalls(
 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
     const record = parsed as Record<string, unknown>;
-    const name = record['name'];
-    if (typeof name !== 'string' || name.trim().length === 0) continue;
+    const trimmedName = readName(record);
+    if (!trimmedName || !getTool(trimmedName)) continue;
 
-    const trimmedName = name.trim();
-    if (!getTool(trimmedName)) continue;
-
-    const args = unwrapArgs(record['args'] ?? record['arguments'] ?? record['input']);
+    const args = readArgs(record);
     if (!args) {
       errors.push(`tool_call "${trimmedName}" sem "args" objeto`);
       spans.push(fencedSpan(text, start, extracted.end));
@@ -303,9 +337,9 @@ export function parseToolCalls(text: string): ParsedResponse {
     }
 
     const record = parsed as Record<string, unknown>;
-    const name = record['name'];
-    const args = unwrapArgs(record['args'] ?? record['arguments'] ?? record['input']);
-    if (typeof name !== 'string' || name.trim().length === 0) {
+    const name = readName(record);
+    const args = readArgs(record);
+    if (!name) {
       errors.push('tool_call sem "name" string');
       continue;
     }
@@ -315,7 +349,7 @@ export function parseToolCalls(text: string): ParsedResponse {
     }
 
     calls.push({
-      name: name.trim(),
+      name,
       args,
       raw,
     });
@@ -350,16 +384,16 @@ export function parseToolCalls(text: string): ParsedResponse {
     }
 
     const record = parsed as Record<string, unknown>;
-    const name = record['name'];
-    const args = unwrapArgs(record['args'] ?? record['arguments'] ?? record['input']);
-    if (typeof name !== 'string' || name.trim().length === 0 || !args) {
+    const name = readName(record);
+    const args = readArgs(record);
+    if (!name || !args) {
       errors.push(`tool_call sem fechamento inválido: ${extracted.json.slice(0, 120)}`);
       spans.push({ start: match.index ?? 0, end: extracted.end });
       continue;
     }
 
     calls.push({
-      name: name.trim(),
+      name,
       args,
       raw: normalized.slice(match.index ?? 0, extracted.end),
     });
