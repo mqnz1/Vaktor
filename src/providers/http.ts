@@ -23,6 +23,13 @@ export interface ProviderCallOpts {
   onKeyRotation?: ((event: KeyRotationEvent) => void) | undefined;
 }
 
+export const FIRST_BYTE_TIMEOUT_MS = 30_000;
+
+function anySignal(signals: AbortSignal[]): AbortSignal {
+  const statics = AbortSignal as unknown as { any?: (items: AbortSignal[]) => AbortSignal };
+  return statics.any ? statics.any(signals) : signals[0] as AbortSignal;
+}
+
 /**
  * Sinal de uma requisição: timeout fixo + eventual cancelamento externo.
  * `AbortSignal.any` existe desde o Node 20 (exigido: >= 26.4); o cast é
@@ -30,9 +37,40 @@ export interface ProviderCallOpts {
  */
 export function withTimeout(timeoutMs: number, signal?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
-  if (!signal) return timeout;
-  const statics = AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal };
-  return statics.any ? statics.any([timeout, signal]) : timeout;
+  return signal ? anySignal([timeout, signal]) : timeout;
+}
+
+/**
+ * Fetch com orçamento total e limite para o primeiro byte (headers).
+ * O timer do primeiro byte é encerrado assim que o `fetch` resolve; o
+ * timeout total continua ativo durante a leitura do corpo.
+ */
+export async function fetchWithTimeouts(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit,
+  options: { totalTimeoutMs: number; signal?: AbortSignal | undefined },
+): Promise<Response> {
+  const total = AbortSignal.timeout(options.totalTimeoutMs);
+  const firstByte = new AbortController();
+  const signals = [total, firstByte.signal, ...(options.signal ? [options.signal] : [])];
+  let firstByteTimedOut = false;
+  const timer = setTimeout(() => {
+    firstByteTimedOut = true;
+    firstByte.abort();
+  }, FIRST_BYTE_TIMEOUT_MS);
+
+  try {
+    return await fetch(input, { ...init, signal: anySignal(signals) });
+  } catch (error) {
+    if (firstByteTimedOut) {
+      const timeout = new Error(`Timeout no primeiro byte após ${FIRST_BYTE_TIMEOUT_MS}ms`);
+      timeout.name = 'TimeoutError';
+      throw timeout;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function isAbortError(err: unknown): boolean {

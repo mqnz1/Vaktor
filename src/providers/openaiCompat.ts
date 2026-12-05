@@ -8,10 +8,28 @@
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { openAiContent } from '../vision/multimodal.js';
-import { redactSecrets } from './extract.js';
-import { withTimeout, type ProviderCallOpts } from './http.js';
+import { parseRetryAfter, redactSecrets } from './extract.js';
+import { fetchWithTimeouts, type ProviderCallOpts } from './http.js';
+import { stripHtml } from './keyPool.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
+
+export class OpenAiCompatError extends Error {
+  readonly status?: number;
+  readonly retryAfterMs?: number;
+  readonly streamCommitted: boolean;
+
+  constructor(
+    message: string,
+    options: { status?: number; retryAfterMs?: number; streamCommitted?: boolean } = {},
+  ) {
+    super(message);
+    this.name = 'OpenAiCompatError';
+    if (options.status !== undefined) this.status = options.status;
+    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
+    this.streamCommitted = options.streamCommitted === true;
+  }
+}
 
 export interface OpenAiCompatConfig {
   baseUrl: string;
@@ -107,12 +125,42 @@ async function readStream(
       buffer = buffer.slice(newlineAt + 1);
       newlineAt = buffer.indexOf('\n');
 
-      if (!line.startsWith('data:')) continue;
+      if (!line.startsWith('data:')) {
+        const detail = stripHtml(line);
+        if (/payment required|insufficient_quota|insufficient credits|credit balance/i.test(detail)) {
+          throw new OpenAiCompatError(`Stream retornou erro de cobrança: ${redactSecrets(detail)}`, {
+            status: 402,
+            streamCommitted: content.length > 0,
+          });
+        }
+        continue;
+      }
       const payload = line.slice(5).trim();
       if (payload.length === 0 || payload === '[DONE]') continue;
 
       try {
         const chunk = asRecord(JSON.parse(payload));
+        const errorValue = chunk['error'];
+        if (errorValue) {
+          const errorRecord = asRecord(errorValue);
+          const detail = typeof errorValue === 'string'
+            ? errorValue
+            : String(
+                errorRecord['message']
+                ?? errorRecord['detail']
+                ?? errorRecord['type']
+                ?? JSON.stringify(errorValue),
+              );
+          const rawStatus = Number(errorRecord['status'] ?? errorRecord['code']);
+          const status = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
+            ? rawStatus
+            : undefined;
+          throw new OpenAiCompatError(`Stream retornou erro${status ? ` (${status})` : ''}: ${redactSecrets(detail)}`, {
+            ...(status !== undefined ? { status } : {}),
+            streamCommitted: content.length > 0,
+          });
+        }
+
         if (chunk['usage'] && typeof chunk['usage'] === 'object') {
           usage = chunk['usage'] as Record<string, unknown>;
         }
@@ -130,7 +178,8 @@ async function readStream(
           reasoning += think;
           onReasoningToken?.(think);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof OpenAiCompatError) throw error;
         // Fragmento incompleto: o buffer continua no próximo read.
       }
     }
@@ -167,6 +216,19 @@ export async function sendOpenAiCompatible(
 
   const wantsStream =
     typeof callOpts?.onToken === 'function' || typeof callOpts?.onReasoningToken === 'function';
+  let emitted = false;
+  const onToken = callOpts?.onToken
+    ? (chunk: string): void => {
+        emitted = true;
+        callOpts.onToken?.(chunk);
+      }
+    : undefined;
+  const onReasoningToken = callOpts?.onReasoningToken
+    ? (chunk: string): void => {
+        emitted = true;
+        callOpts.onReasoningToken?.(chunk);
+      }
+    : undefined;
 
   const body: Record<string, unknown> = {
     model: model.id,
@@ -196,27 +258,37 @@ export async function sendOpenAiCompatible(
   }
 
   try {
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    const response = await fetchWithTimeouts(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: withTimeout(config.timeoutMs, callOpts?.signal),
-    });
+    }, { totalTimeoutMs: config.timeoutMs, signal: callOpts?.signal });
 
     if (!response.ok) {
       const error = await response.text().catch(() => '');
       const detail = redactSecrets(error).slice(0, 400);
       const lowered = detail.toLowerCase();
+      const retryAfterMs = parseRetryAfter(response.headers?.get('retry-after') ?? null) ?? undefined;
       if (
         response.status === 402
         || /billing_error|insufficient_quota|credit balance|insufficient credits|payment required/.test(lowered)
       ) {
-        throw new Error(
+        throw new OpenAiCompatError(
           `${config.providerName} sem creditos ou cobranca recusada (HTTP ${response.status}). `
           + `Troque de modelo/provedor ou adicione creditos. Detalhe: ${detail}`,
+          {
+            status: response.status,
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+          },
         );
       }
-      throw new Error(`${config.providerName} API error: ${response.status} - ${detail}`);
+      throw new OpenAiCompatError(
+        `${config.providerName} API error: ${response.status} - ${detail}`,
+        {
+          status: response.status,
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+        },
+      );
     }
 
     let content = '';
@@ -224,12 +296,48 @@ export async function sendOpenAiCompatible(
     let usage: Record<string, unknown> = {};
 
     if (wantsStream) {
-      const streamed = await readStream(response, callOpts?.onToken, callOpts?.onReasoningToken);
+      const contentType = response.headers?.get('content-type') ?? '';
+      if (/text\/html/i.test(contentType)) {
+        const raw = await response.text().catch(() => '');
+        const detail = redactSecrets(stripHtml(raw)).slice(0, 400);
+        const payment = /payment required|insufficient_quota|credit balance|insufficient credits/i.test(detail);
+        throw new OpenAiCompatError(
+          `${config.providerName} retornou HTML em vez de stream${detail ? `: ${detail}` : ''}`,
+          { status: payment ? 402 : 502 },
+        );
+      }
+      const streamed = await readStream(response, onToken, onReasoningToken);
       content = streamed.content;
       reasoning = streamed.reasoning.trim().length > 0 ? streamed.reasoning : undefined;
       usage = streamed.usage ?? {};
     } else {
-      const data = asRecord(await response.json());
+      const raw = await response.text();
+      let data: Record<string, unknown>;
+      try {
+        data = asRecord(JSON.parse(raw) as unknown);
+      } catch {
+        const detail = redactSecrets(stripHtml(raw)).slice(0, 400);
+        const payment = /payment required|insufficient_quota|credit balance|insufficient credits/i.test(detail);
+        throw new OpenAiCompatError(
+          `${config.providerName} retornou resposta ilegível${detail ? `: ${detail}` : ''}`,
+          { status: payment ? 402 : 502 },
+        );
+      }
+      const errorValue = data['error'];
+      if (errorValue) {
+        const errorRecord = asRecord(errorValue);
+        const detail = redactSecrets(String(
+          errorRecord['message'] ?? errorRecord['detail'] ?? JSON.stringify(errorValue),
+        )).slice(0, 400);
+        const rawStatus = Number(errorRecord['status'] ?? errorRecord['code']);
+        const status = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
+          ? rawStatus
+          : undefined;
+        throw new OpenAiCompatError(
+          `${config.providerName} retornou erro${status ? ` (${status})` : ''}: ${detail}`,
+          { ...(status !== undefined ? { status } : {}) },
+        );
+      }
       const choices = Array.isArray(data['choices']) ? data['choices'] : [];
       const message = asRecord(asRecord(choices[0])['message']);
       content = typeof message['content'] === 'string' ? message['content'] : '';
@@ -260,10 +368,12 @@ export async function sendOpenAiCompatible(
       ...(reasoningTokens ? { reasoningTokens } : {}),
     };
   } catch (error) {
-    throw new Error(
+    if (error instanceof OpenAiCompatError) throw error;
+    throw new OpenAiCompatError(
       `Failed to send to ${config.providerName}: ${redactSecrets(
         error instanceof Error ? error.message : String(error),
       )}`,
+      { streamCommitted: emitted || (error as { streamCommitted?: unknown } | null)?.streamCommitted === true },
     );
   }
 }

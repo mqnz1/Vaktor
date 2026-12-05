@@ -27,7 +27,7 @@ import {
   guardEchoCall,
   redactSecrets,
 } from './extract.js';
-import { withTimeout, type ProviderCallOpts } from './http.js';
+import { fetchWithTimeouts, type ProviderCallOpts } from './http.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
 
@@ -314,7 +314,7 @@ async function postEcho(
   extraHeaders: Record<string, string> = {},
 ): Promise<Record<string, unknown>> {
   return guardEchoCall(label, async () => {
-    const res = await fetch(`${ECHO_BASE_URL}${path}`, {
+    const res = await fetchWithTimeouts(`${ECHO_BASE_URL}${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -323,8 +323,7 @@ async function postEcho(
         ...extraHeaders,
       },
       body: JSON.stringify(body),
-      signal: withTimeout(ECHO_TIMEOUT_MS, signal),
-    });
+    }, { totalTimeoutMs: ECHO_TIMEOUT_MS, signal });
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');

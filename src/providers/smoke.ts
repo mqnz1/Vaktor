@@ -96,12 +96,13 @@ import {
   resetNightRouterKeyPool,
   sendToNightRouter,
 } from './nightrouter.js';
-import { sendOpenAiCompatible } from './openaiCompat.js';
+import { OpenAiCompatError, sendOpenAiCompatible } from './openaiCompat.js';
 import { dispatchToProvider } from './adapter.js';
 import {
   formatKeyRotationNotice,
   keyRotationReason,
   readProviderKeyPool,
+  resetKeyCooldowns,
 } from './keyPool.js';
 import { withTimeout } from './http.js';
 import { PROVIDER_LABELS } from './registry.js';
@@ -992,6 +993,100 @@ async function main(): Promise<void> {
 
   {
     const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      '<!DOCTYPE html><html><body><pre>Payment Required</pre></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html' } },
+    )) as typeof fetch;
+    try {
+      let caught: unknown;
+      try {
+        await sendOpenAiCompatible(
+          [{ role: 'user', content: 'oi', timestamp: 1 }],
+          { id: 'test-model', name: 'Test', costPer1kTokensInput: 0, costPer1kTokensOutput: 0 },
+          256,
+          'sk-test',
+          false,
+          undefined,
+          undefined,
+          { baseUrl: 'https://compat.test/v1', timeoutMs: 5000, providerName: 'Compat', auth: 'bearer' },
+        );
+      } catch (error) {
+        caught = error;
+      }
+      check(
+        'OpenAI-compat detecta 402 em HTML sem content-type JSON',
+        caught instanceof OpenAiCompatError && caught.status === 402,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      'data: {"error":{"message":"Payment Required","status":402}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )) as typeof fetch;
+    try {
+      let caught: unknown;
+      try {
+        await sendOpenAiCompatible(
+          [{ role: 'user', content: 'oi', timestamp: 1 }],
+          { id: 'test-model', name: 'Test', costPer1kTokensInput: 0, costPer1kTokensOutput: 0 },
+          256,
+          'sk-test',
+          false,
+          undefined,
+          { onToken: () => undefined },
+          { baseUrl: 'https://compat.test/v1', timeoutMs: 5000, providerName: 'Compat', auth: 'bearer' },
+        );
+      } catch (error) {
+        caught = error;
+      }
+      check(
+        'OpenAI-compat detecta 402 dentro do stream',
+        caught instanceof OpenAiCompatError && caught.status === 402 && !caught.streamCommitted,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      'data: {"choices":[{"delta":{"content":"Oi"}}]}\n\n'
+      + 'data: {"error":{"message":"Payment Required","status":402}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    )) as typeof fetch;
+    try {
+      let caught: unknown;
+      try {
+        await sendOpenAiCompatible(
+          [{ role: 'user', content: 'oi', timestamp: 1 }],
+          { id: 'test-model', name: 'Test', costPer1kTokensInput: 0, costPer1kTokensOutput: 0 },
+          256,
+          'sk-test',
+          false,
+          undefined,
+          { onToken: () => undefined },
+          { baseUrl: 'https://compat.test/v1', timeoutMs: 5000, providerName: 'Compat', auth: 'bearer' },
+        );
+      } catch (error) {
+        caught = error;
+      }
+      check(
+        'OpenAI-compat não duplica tokens após erro no stream',
+        caught instanceof OpenAiCompatError && caught.status === 402 && caught.streamCommitted,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
     const calls: Array<{ url: string; body: Record<string, unknown>; auth: string }> = [];
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       calls.push({
@@ -1230,6 +1325,7 @@ async function main(): Promise<void> {
       resetEchoBoot();
       resetEchoGuard();
       resetEchoRotation();
+      resetKeyCooldowns();
     }
   }
 
@@ -1277,6 +1373,63 @@ async function main(): Promise<void> {
       resetEchoBoot();
       resetEchoGuard();
       resetEchoRotation();
+      resetKeyCooldowns();
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    const originalPool = process.env['ECHO_API_KEY_POOL'];
+    const originalSingle = process.env['ECHO_API_KEY'];
+    const keys = Array.from({ length: 7 }, (_, index) => `echo-pool-${index + 1}`);
+    process.env['ECHO_API_KEY_POOL'] = keys.join(',');
+    delete process.env['ECHO_API_KEY'];
+    resetEchoBoot();
+    resetEchoGuard();
+    resetEchoRotation();
+    resetKeyCooldowns();
+    const usedKeys: string[] = [];
+    const notices: string[] = [];
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      const key = new Headers(init?.headers).get('x-api-key') ?? '';
+      usedKeys.push(key);
+      if (usedKeys.length <= 6) {
+        return new Response(JSON.stringify({ error: { message: 'Payment Required' } }), {
+          status: 402,
+        });
+      }
+      return new Response(JSON.stringify({
+        content: [{ type: 'text', text: 'pool 7 ok' }],
+        usage: { input_tokens: 2, output_tokens: 2 },
+      }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const res = await dispatchToProvider({
+        model: 'echo::claude-opus-4-8',
+        messages: [{ role: 'user', content: 'oi', timestamp: 1 }],
+        thinking: undefined,
+        maxTokens: 128,
+        temperature: 0.3,
+        onNotice: message => notices.push(message),
+      });
+      check(
+        'Echo percorre todas as keys do pool, sem teto de 6',
+        usedKeys.length === 7 && res.text === 'pool 7 ok',
+      );
+      check(
+        'aviso de rotação usa a tentativa atual',
+        notices[notices.length - 1] === 'Trocando de key... 6/7',
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalPool === undefined) delete process.env['ECHO_API_KEY_POOL'];
+      else process.env['ECHO_API_KEY_POOL'] = originalPool;
+      if (originalSingle === undefined) delete process.env['ECHO_API_KEY'];
+      else process.env['ECHO_API_KEY'] = originalSingle;
+      resetEchoBoot();
+      resetEchoGuard();
+      resetEchoRotation();
+      resetKeyCooldowns();
     }
   }
 
@@ -1289,6 +1442,8 @@ async function main(): Promise<void> {
     check('pool entende fetch failed como rotação', keyRotationReason(new Error('fetch failed')) === 'network');
     check('pool entende invalid como rotação', keyRotationReason(new Error('invalid credential')) === 'invalid');
     check('pool ignora invalid model', keyRotationReason(new Error('400 invalid model')) === null);
+    check('pool ignora payload inválido', keyRotationReason(new Error('HTTP 413 payload too large')) === null);
+    check('pool ignora modelo inexistente', keyRotationReason(new Error('HTTP 404 model not found')) === null);
     const aborted = new Error('aborted');
     aborted.name = 'AbortError';
     check('pool não rotaciona cancelamento do usuário', keyRotationReason(aborted) === null);
@@ -1297,9 +1452,9 @@ async function main(): Promise<void> {
       formatKeyRotationNotice({
         provider: 'Teste',
         reason: '402',
-        position: 2,
-        total: 5,
-      }) === 'Key esgotada (402) — alternando para a próxima key do pool (2/5)...',
+        position: 12,
+        total: 442,
+      }) === 'Trocando de key... 12/442',
     );
 
     const previousKeys = process.env['ECHO_API_KEYS'];
@@ -1354,14 +1509,14 @@ async function main(): Promise<void> {
       check('adapter rotaciona para a próxima key em 402 HTML', usedKeys.join(',') === 'ar-key-1,ar-key-2');
       check('adapter entrega resposta da nova key', res.text === 'pool generic ok');
       check('adapter emite aviso discreto de rotação', notices.length === 1
-        && notices[0]?.includes('(402)')
-        && notices[0]?.includes('(2/2)'));
+        && notices[0] === 'Trocando de key... 1/2');
     } finally {
       globalThis.fetch = originalFetch;
       if (originalKey === undefined) delete process.env['AGENTROUTER_API_KEY'];
       else process.env['AGENTROUTER_API_KEY'] = originalKey;
       if (originalPool === undefined) delete process.env['AGENTROUTER_API_KEYS'];
       else process.env['AGENTROUTER_API_KEYS'] = originalPool;
+      resetKeyCooldowns();
     }
   }
 

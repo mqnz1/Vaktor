@@ -2948,6 +2948,23 @@ select.settings-value {
   color: #e5e5e2;
 }
 
+.msg-actions button[aria-pressed="true"] {
+  border-color: #2d4b38;
+  background: #16211a;
+  color: #8ad6a2;
+}
+
+.msg-actions button[data-action="dislike"][aria-pressed="true"] {
+  border-color: #4a2c2c;
+  background: #211616;
+  color: #e08f8f;
+}
+
+.msg-actions button:focus-visible {
+  outline: 1px solid #3a3a41;
+  outline-offset: 1px;
+}
+
 .msg-actions svg { width: 13px; height: 13px; }
 
 /* Fontes expansíveis com avatares sobrepostos */

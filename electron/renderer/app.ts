@@ -227,6 +227,9 @@ let dragDepth = 0;
 const MAX_IMAGES = 6;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const FEEDBACK_STORAGE_KEY = 'vaktor:message-feedback';
+
+type MessageFeedback = 'like' | 'dislike';
 
 const ARROW_ICON = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const STOP_ICON = '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>';
@@ -499,6 +502,11 @@ function messageElement(message: UiMessage): HTMLElement {
     article.append(reasoningElement(message.reasoning));
   }
 
+  const actionsEl = document.createElement('div');
+  actionsEl.className = 'msg-actions';
+  article.append(actionsEl);
+  renderMessageActions(actionsEl, message, () => message.content);
+
   return article;
 }
 
@@ -681,21 +689,99 @@ function renderSources(target: Streaming): void {
   }
 }
 
-function renderActions(target: Streaming): void {
-  target.actionsEl.replaceChildren();
-  const actions: Array<{ label: string; title: string; icon: string; run: () => void }> = [
+function readFeedbackMap(): Record<string, MessageFeedback> {
+  try {
+    const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, MessageFeedback> : {};
+  } catch {
+    return {};
+  }
+}
+
+function messageFeedback(messageId: string): MessageFeedback | null {
+  const value = readFeedbackMap()[messageId];
+  return value === 'like' || value === 'dislike' ? value : null;
+}
+
+function saveMessageFeedback(messageId: string, value: MessageFeedback | null): void {
+  const feedback = readFeedbackMap();
+  if (value) feedback[messageId] = value;
+  else delete feedback[messageId];
+  try {
+    localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(feedback));
+  } catch {
+    // Sem localStorage: o estado continua ativo apenas nesta sessão.
+  }
+}
+
+interface MessageAction {
+  label: string;
+  ariaLabel: string;
+  icon: string;
+  run: () => void;
+  toggle?: boolean;
+  pressed?: boolean;
+}
+
+function renderMessageActions(
+  container: HTMLElement,
+  message: UiMessage,
+  content: () => string,
+): void {
+  container.replaceChildren();
+  const feedback = messageFeedback(message.id);
+  const actions: MessageAction[] = [
     {
       label: 'copiar',
-      title: 'Copiar resposta',
+      ariaLabel: 'Copiar resposta',
       icon: '<rect x="7" y="7" width="11" height="12" rx="2"/><path d="M5 15V5h9"/>',
       run: () => {
-        void copyText(target.raw);
+        void copyText(content());
         toast('Resposta copiada.');
       },
     },
     {
-      label: 'repetir',
-      title: 'Reenviar última pergunta',
+      label: 'ouvir',
+      ariaLabel: 'Ouvir resposta',
+      icon: '<path d="M5 9v6h3l4 4V5L8 9H5Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+      run: () => {
+        if (!('speechSynthesis' in window)) {
+          toast('Audio indisponivel neste ambiente.');
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(content());
+        utterance.lang = 'pt-BR';
+        window.speechSynthesis.speak(utterance);
+      },
+    },
+    {
+      label: 'like',
+      ariaLabel: feedback === 'like' ? 'Remover gostei' : 'Gostei desta resposta',
+      icon: '<path d="M7 10v10H4V10h3Z"/><path d="M7 10l4-7a2 2 0 0 1 2 2v4h5a2 2 0 0 1 2 2.3l-1.3 6.4A2 2 0 0 1 16.7 20H7"/>',
+      toggle: true,
+      pressed: feedback === 'like',
+      run: () => {
+        saveMessageFeedback(message.id, feedback === 'like' ? null : 'like');
+        renderMessageActions(container, message, content);
+      },
+    },
+    {
+      label: 'dislike',
+      ariaLabel: feedback === 'dislike' ? 'Remover nao gostei' : 'Nao gostei desta resposta',
+      icon: '<path d="M17 14V4h3v10h-3Z"/><path d="M17 14l-4 7a2 2 0 0 1-2-2v-4H6a2 2 0 0 1-2-2.3l1.3-6.4A2 2 0 0 1 7.3 4H17"/>',
+      toggle: true,
+      pressed: feedback === 'dislike',
+      run: () => {
+        saveMessageFeedback(message.id, feedback === 'dislike' ? null : 'dislike');
+        renderMessageActions(container, message, content);
+      },
+    },
+    {
+      label: 'regenerar',
+      ariaLabel: 'Regenerar resposta',
       icon: '<path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/>',
       run: () => {
         if (busy) {
@@ -710,14 +796,21 @@ function renderActions(target: Streaming): void {
       },
     },
   ];
+
   for (const action of actions) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.setAttribute('aria-label', action.title);
+    button.dataset.action = action.label;
+    button.setAttribute('aria-label', action.ariaLabel);
+    if (action.toggle) button.setAttribute('aria-pressed', action.pressed ? 'true' : 'false');
     button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${action.icon}</svg>`;
     button.addEventListener('click', action.run);
-    target.actionsEl.append(button);
+    container.append(button);
   }
+}
+
+function renderActions(target: Streaming): void {
+  renderMessageActions(target.actionsEl, target.message, () => target.raw);
   if (target.sources.length > 0) {
     const button = document.createElement('button');
     button.type = 'button';

@@ -18,7 +18,6 @@ import { sendToKilo } from './kilo.js';
 import { sendToFta } from './fta.js';
 import { sendToEcho, getEchoModelById } from './echo.js';
 import {
-  EchoError,
   echoPoolSize,
   nextEchoRotation,
   readEchoCredential,
@@ -49,24 +48,22 @@ import { getCustomProvider, sendToCustomProvider } from './custom.js';
 import type { ProviderCallOpts } from './http.js';
 import type { ProviderId } from '../thinking/types.js';
 import {
+  KEY_POOL_PROVIDER_FAILURE_LIMIT,
+  KEY_POOL_TOTAL_TIMEOUT_MS,
   formatKeyRotationNotice,
-  keyRotationReason,
+  isKeyCooling,
+  keyFailurePolicy,
+  markKeyCooldown,
   readProviderKeyPool,
 } from './keyPool.js';
 
-const ECHO_POOL_MAX_ATTEMPTS = 6;
 const INTERNAL_KEY_POOLS = new Set(['echo', 'nightrouter', 'vyceai', 'puter']);
 const keyPoolCursors = new Map<string, { signature: string; index: number }>();
 
-function isEchoPoolError(error: unknown): error is EchoError {
-  if (!(error instanceof EchoError)) return false;
-  return error.kind === 'invalid-credential'
-    || error.kind === 'forbidden'
-    || error.kind === 'quota'
-    || error.kind === 'rate-limit'
-    || error.kind === 'network'
-    || error.kind === 'upstream'
-    || error.kind === 'upstream-auth';
+function keyPoolDeadline(now = Date.now()): number {
+  const raw = Number(process.env['KEY_POOL_TIMEOUT_MS']);
+  const budget = Number.isFinite(raw) && raw > 0 ? raw : KEY_POOL_TOTAL_TIMEOUT_MS;
+  return now + budget;
 }
 
 export interface DispatchParams {
@@ -217,13 +214,37 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
       // O Echo Free entende multi-turn com roles; recebe as mensagens
       // normalizadas. O bootstrap de credencial avisa a UI uma única vez.
       const poolSize = echoPoolSize();
-      const maxAttempts = poolSize > 0 ? Math.min(poolSize, ECHO_POOL_MAX_ATTEMPTS) : 1;
+      const maxAttempts = poolSize > 0 ? poolSize : 1;
+      const deadline = keyPoolDeadline();
       let echoKey = poolSize > 0 ? (readEchoCredential()?.token || key) : key;
       let lastError: unknown;
+      let attempts = 0;
+      let providerFailures = 0;
+      const usedKeys = new Set<string>();
+
+      const advanceEchoKey = (): string | null => {
+        if (poolSize <= 0) return null;
+        for (let step = 0; step < poolSize; step++) {
+          nextEchoRotation();
+          const candidate = readEchoCredential()?.token || '';
+          if (!candidate) return null;
+          if (!usedKeys.has(candidate) && !isKeyCooling('echo', candidate)) return candidate;
+        }
+        return null;
+      };
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (Date.now() >= deadline) break;
+        if (poolSize > 0 && (usedKeys.has(echoKey) || isKeyCooling('echo', echoKey))) {
+          const candidate = advanceEchoKey();
+          if (!candidate) break;
+          echoKey = candidate;
+        }
+
+        usedKeys.add(echoKey);
+        attempts += 1;
         try {
-          return await sendToEcho(
+          const response = await sendToEcho(
             normalized,
             modelId,
             maxTokens,
@@ -233,30 +254,38 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
             attempt === 0 ? onNotice : undefined,
             opts,
           );
+          if (poolSize > 0) nextEchoRotation();
+          return response;
         } catch (error) {
           lastError = error;
-          const reason = keyRotationReason(error, opts?.signal);
-          if (!isEchoPoolError(error) || reason === null) throw error;
+          const policy = keyFailurePolicy(error, opts?.signal);
+          if (!policy || policy.kind === 'request') throw error;
 
-          nextEchoRotation();
+          if (policy.kind === 'key') markKeyCooldown('echo', echoKey, policy);
+          if (policy.kind === 'provider') {
+            providerFailures += 1;
+            if (providerFailures >= KEY_POOL_PROVIDER_FAILURE_LIMIT) break;
+          }
+
           resetEchoBoot();
           // O cooldown de auth é global; ao trocar de chave ele não vale mais.
           resetEchoGuard();
-          if (attempt >= maxAttempts - 1) break;
+          if (attempts >= maxAttempts) break;
 
-          const nextKey = readEchoCredential()?.token || '';
-          if (!nextKey || nextKey === echoKey) break;
+          const nextKey = advanceEchoKey();
+          if (!nextKey) break;
           echoKey = nextKey;
           opts?.onKeyRotation?.({
             provider: 'Echo Free',
-            reason,
-            position: Math.min(poolSize, attempt + 2),
+            reason: policy.reason,
+            position: attempts,
             total: poolSize,
           });
         }
       }
 
-      throw lastError;
+      if (lastError) throw lastError;
+      throw new Error('Echo Free: todas as keys do pool estão em cooldown ou o tempo limite foi atingido.');
     }
 
     case 'deepai':
@@ -307,31 +336,44 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
   const signature = keyPool.join('\u0000');
   const savedCursor = keyPoolCursors.get(poolId);
   const start = savedCursor?.signature === signature ? savedCursor.index : 0;
+  const deadline = keyPoolDeadline();
   let lastError: unknown;
+  let attempts = 0;
+  let providerFailures = 0;
 
-  for (let attempt = 0; attempt < keyPool.length; attempt++) {
-    const index = (start + attempt) % keyPool.length;
+  keyPoolCursors.set(poolId, { signature, index: (start + 1) % keyPool.length });
+
+  for (let offset = 0; offset < keyPool.length; offset++) {
+    if (Date.now() >= deadline) break;
+    const index = (start + offset) % keyPool.length;
     const poolKey = keyPool[index] as string;
+    if (isKeyCooling(poolId, poolKey)) continue;
+
     try {
       const response = await dispatchWithKey(poolKey);
       keyPoolCursors.set(poolId, { signature, index: (index + 1) % keyPool.length });
       return response;
     } catch (error) {
       lastError = error;
-      const reason = keyRotationReason(error, opts?.signal);
-      if (reason === null) throw error;
+      const policy = keyFailurePolicy(error, opts?.signal);
+      if (!policy || policy.kind === 'request') throw error;
 
-      const nextIndex = (index + 1) % keyPool.length;
-      keyPoolCursors.set(poolId, { signature, index: nextIndex });
-      if (attempt < keyPool.length - 1) {
-        opts?.onKeyRotation?.({
-          provider: providerLabel(owner),
-          reason,
-          position: nextIndex + 1,
-          total: keyPool.length,
-        });
+      if (policy.kind === 'key') markKeyCooldown(poolId, poolKey, policy);
+      if (policy.kind === 'provider') {
+        providerFailures += 1;
+        if (providerFailures >= KEY_POOL_PROVIDER_FAILURE_LIMIT) break;
       }
+
+      attempts += 1;
+      opts?.onKeyRotation?.({
+        provider: providerLabel(owner),
+        reason: policy.reason,
+        position: attempts,
+        total: keyPool.length,
+      });
     }
   }
-  throw lastError;
+
+  if (lastError) throw lastError;
+  throw new Error(`${providerLabel(owner)}: todas as keys do pool estão em cooldown ou o tempo limite foi atingido.`);
 }
