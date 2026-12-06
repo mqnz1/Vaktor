@@ -30,7 +30,7 @@ import {
   findModelOwner,
   ownerOf,
 } from '../providers/registry.js';
-import { freeModelChain, listFreeModels } from '../providers/catalog.js';
+import { freeModelChain, isFreeModel, listFreeModels } from '../providers/catalog.js';
 import {
   buildComboCandidates,
   comboLabel,
@@ -52,6 +52,7 @@ import {
   ensurePromptTemplatesLoaded,
   runAgent,
   CHAT_SYSTEM_MARKER,
+  CHAT_TOOL_NAMES,
   CODE_SYSTEM_MARKER,
   type AgentEvent,
 } from '../agent/index.js';
@@ -808,7 +809,7 @@ export class AIRouter {
     if (err instanceof Error && err.name === 'AbortError') return false;
     const msg = err instanceof Error ? err.message : String(err);
     return /\b(401|402|403|404|408|409|413|429|500|502|503|504)\b/.test(msg) ||
-      /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|billing|credit balance|sem creditos|fetch failed|network|timeout/i.test(msg);
+      /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|billing|credit balance|budget exhausted|orçamento de créditos|orcamento de creditos|sem creditos|fetch failed|network|timeout/i.test(msg);
   }
 
   private missingKeyMessage(provider: ProviderId, model: string): string {
@@ -997,9 +998,10 @@ export class AIRouter {
         ? this.applyCodeSystemPrompt(withSecurity)
         : withSecurity;
 
-    // Modo chat também precisa pesquisar: sem isto o modelo nunca recebe as
-    // ferramentas web e responde que não tem internet. Usamos o mesmo loop do
-    // agente, limitado a web_search/web_fetch e sem escrita nem verificação.
+    // Modo chat também precisa pesquisar e gerar imagens: sem isto o modelo
+    // responde que não tem internet nem geração de imagem. Usamos o mesmo loop
+    // do agente, limitado a CHAT_TOOL_NAMES. A escrita fica restrita à ferramenta
+    // de imagem; ferramentas de código continuam bloqueadas.
     const permissions = streaming.permissions;
     const webAllowed = !permissions
       || permissions.scope === 'all'
@@ -1012,9 +1014,9 @@ export class AIRouter {
         bypassCache: skipCache,
         agentMode: true,
         chatMode,
-        allowedTools: ['web_search', 'web_fetch'],
+        allowedTools: [...CHAT_TOOL_NAMES],
         verify: false,
-        allowWrite: false,
+        allowWrite: true,
         ...(chatSystem ? { systemPrompt: chatSystem } : {}),
       });
     }
@@ -1315,11 +1317,16 @@ export class AIRouter {
       }
     }
 
-    // Verifica orçamento antes de enviar. Por padrão NÃO troca de modelo
-    // sozinho: avisa e para, para o usuário decidir (evita rotação silenciosa).
-    if (this.creditManager.isOverBudget()) {
+    // Verifica orçamento antes de enviar. Modelos grátis continuam liberados
+    // porque não consomem créditos. Para modelos pagos, por padrão NÃO troca
+    // sozinho: avisa e para, para o usuário decidir.
+    if (this.creditManager.isOverBudget() && !this.isFreeModelId(modelToUse)) {
       if (modelOverride) {
-        throw new Error('Credit budget exhausted (model override).');
+        throw new Error(
+          'Orçamento de créditos esgotado para o modelo selecionado.\n' +
+          'Escolha um modelo grátis com /models free, aumente CREDIT_BUDGET_USD no .env ' +
+          'ou use /credits para ver o consumo.'
+        );
       }
       if (this.config.autoFallback === true && this.state.isAutoMode) {
         const fallback = this.getFallbackModel(this.state.activeModel);
@@ -1635,6 +1642,11 @@ export class AIRouter {
     return found
       ? { input: found.model.costPer1kTokensInput, output: found.model.costPer1kTokensOutput }
       : { input: 0.003, output: 0.015 };
+  }
+
+  private isFreeModelId(model: string): boolean {
+    const found = findModelOwner(model);
+    return found ? isFreeModel(found.model) : false;
   }
 
   private getModelName(id: string): string {

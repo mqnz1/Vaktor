@@ -207,6 +207,21 @@ export interface TranscriptionResult {
   provider?: string;
 }
 
+export interface SpeechRequest {
+  text: string;
+  language?: string;
+  rate?: number;
+}
+
+export interface SpeechResult {
+  ok: boolean;
+  text?: string;
+  audio?: ArrayBuffer;
+  mimeType?: string;
+  provider?: string;
+  error?: string;
+}
+
 export const IPC = {
   info: 'vaktor:info',
   reloadEngine: 'vaktor:engine-reload',
@@ -231,6 +246,7 @@ export const IPC = {
   apiKeysSave: 'vaktor:api-keys-save',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
+  speakText: 'vaktor:speak-text',
   openDiscord: 'vaktor:open-discord',
   permissionsGet: 'vaktor:permissions-get',
   permissionsSave: 'vaktor:permissions-save',
@@ -296,6 +312,7 @@ export interface VaktorApi {
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
+  speakText(request: SpeechRequest): Promise<SpeechResult>;
   openDiscord(): Promise<{ ok: boolean; error?: string }>;
   getPermissions(): Promise<PermissionState>;
   savePermissions(settings: PermissionSettings): Promise<PermissionState>;

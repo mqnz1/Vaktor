@@ -37,6 +37,13 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   llmsrelay: 'https://api.llmsrelay.com/v1',
 };
 
+const PROVIDER_TRANSCRIPTION_MODELS: Record<string, string> = {
+  proxygatellm: 'whisper-large-v3-turbo',
+  openai: 'gpt-4o-mini-transcribe',
+};
+
+const AUDIO_MODEL_PATTERN = /(?:whisper|transcri|speech[-_ ]?to[-_ ]?text|\bstt\b|\baudio\b)/i;
+
 export interface TranscriptionInput {
   activeModel: string;
   model: string;
@@ -52,7 +59,7 @@ export interface TranscriptionResult {
   provider?: string;
 }
 
-interface TranscriptionTarget {
+export interface TranscriptionTarget {
   provider: string;
   baseUrl: string;
   keys: string[];
@@ -115,11 +122,24 @@ function resolveProviderTarget(provider: string, modelId: string): Transcription
   return { provider, baseUrl: normalizeBaseUrl(baseUrl), keys, modelId };
 }
 
-function resolveTarget(activeModel: string): TranscriptionTarget | { error: string } {
+function activeModelParts(activeModel: string): { provider: string; modelId: string } {
   const ref = parseModelRef(activeModel);
+  const separator = activeModel.indexOf('::');
   const provider = ref.provider ?? ownerOf(activeModel);
-  const modelId = ref.id || activeModel;
+  const modelId = (
+    ref.provider
+      ? ref.id
+      : separator >= 0
+        ? activeModel.slice(separator + 2)
+        : activeModel
+  ).trim();
+  return { provider, modelId };
+}
 
+function resolveProviderTargetOrError(
+  provider: string,
+  modelId: string,
+): TranscriptionTarget | { error: string } {
   if (!modelId) {
     return { error: 'Nenhum modelo ativo para transcrever o audio.' };
   }
@@ -146,6 +166,75 @@ function resolveTarget(activeModel: string): TranscriptionTarget | { error: stri
     };
   }
   return { error: `Nenhuma API key configurada para o provedor ${provider}.` };
+}
+
+function isAudioModel(modelId: string): boolean {
+  return AUDIO_MODEL_PATTERN.test(modelId);
+}
+
+/**
+ * Monta a fila de provedores para transcricao.
+ *
+ * O modo automatico nao pode reutilizar o modelo de chat: ele costuma ser
+ * text-only e o endpoint de audio responde "unknown model". Nesse modo, cada
+ * provedor usa um modelo de transcricao proprio; o provedor ativo so entra
+ * com o modelo ativo quando ele realmente parece ser de audio.
+ */
+export function planTranscriptionTargets(
+  activeModel: string,
+  requestedModel: string,
+): { targets: TranscriptionTarget[]; error: string } {
+  const explicitModel = selectedModel(requestedModel);
+  const { provider: activeProvider, modelId: activeModelId } = activeModelParts(activeModel);
+  if (!explicitModel && !activeModelId) {
+    return { targets: [], error: 'Nenhum modelo ativo para transcrever o audio.' };
+  }
+
+  const targets: TranscriptionTarget[] = [];
+  let lastError = '';
+
+  const add = (provider: string, modelId: string): void => {
+    if (!modelId || targets.some(target => target.provider === provider)) return;
+    const resolved = resolveProviderTargetOrError(provider, modelId);
+    if ('error' in resolved) {
+      lastError = resolved.error;
+      return;
+    }
+    targets.push(resolved);
+  };
+
+  if (explicitModel) {
+    add(activeProvider, explicitModel);
+    for (const provider of FALLBACK_PROVIDERS) {
+      if (provider !== activeProvider) add(provider, explicitModel);
+    }
+  } else {
+    const activeDefault = PROVIDER_TRANSCRIPTION_MODELS[activeProvider];
+    const activeIsAudio = isAudioModel(activeModelId);
+    if (activeIsAudio) {
+      add(activeProvider, activeModelId);
+    } else if (activeDefault) {
+      add(activeProvider, activeDefault);
+    } else if (isCustomProviderId(activeProvider)) {
+      add(activeProvider, activeModelId);
+    }
+
+    for (const provider of FALLBACK_PROVIDERS) {
+      const preferred = PROVIDER_TRANSCRIPTION_MODELS[provider];
+      if (preferred) add(provider, preferred);
+    }
+  }
+
+  if (targets.length === 0) {
+    return {
+      targets,
+      error: explicitModel
+        ? lastError || 'Nenhum provedor configurado para transcricao.'
+        : 'Nenhum provedor de transcricao configurado. Use uma chave da Groq ou OpenAI, ou escolha um modelo de transcricao nas configuracoes.',
+    };
+  }
+
+  return { targets, error: '' };
 }
 
 function audioExtension(mimeType: string): string {
@@ -236,7 +325,7 @@ async function tryMultipart(
   const form = new FormData();
   const blob = new Blob([input.audio], { type: input.mimeType || 'audio/webm' });
   form.append('file', blob, `audio.${audioExtension(input.mimeType)}`);
-  form.append('model', selectedModel(input.model) || target.modelId);
+  form.append('model', target.modelId);
   form.append('language', input.language || 'pt');
   form.append('response_format', 'json');
 
@@ -330,34 +419,12 @@ export async function transcribeAudio(input: TranscriptionInput): Promise<Transc
     return { ok: false, text: '', error: 'O audio excede o limite de 25 MB.' };
   }
 
-  const activeRef = parseModelRef(input.activeModel);
-  const separator = input.activeModel.indexOf('::');
-  const activeModelId = (activeRef.provider
-    ? activeRef.id
-    : separator >= 0
-      ? input.activeModel.slice(separator + 2)
-      : input.activeModel).trim();
-  const speechModel = selectedModel(input.model) || activeModelId;
-  if (!speechModel) {
-    return { ok: false, text: '', error: 'Nenhum modelo ativo para transcrever o audio.' };
-  }
-
-  const targets: TranscriptionTarget[] = [];
-  let lastError = '';
-  const primaryTarget = resolveTarget(input.activeModel);
-  if ('error' in primaryTarget) lastError = primaryTarget.error;
-  else targets.push(primaryTarget);
-
-  for (const provider of FALLBACK_PROVIDERS) {
-    if (targets.some(target => target.provider === provider)) continue;
-    const target = resolveProviderTarget(provider, activeModelId);
-    if (target) targets.push(target);
-  }
-
+  const { targets, error: planError } = planTranscriptionTargets(input.activeModel, input.model);
   if (targets.length === 0) {
-    return { ok: false, text: '', error: lastError || 'Nenhum provedor configurado para transcricao.' };
+    return { ok: false, text: '', error: planError };
   }
 
+  let lastError = planError;
   let lastProvider = targets[0]?.provider ?? '';
   for (const target of targets) {
     lastProvider = target.provider;

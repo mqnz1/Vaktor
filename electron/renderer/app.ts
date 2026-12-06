@@ -14,10 +14,12 @@ import type {
   ModelOption,
   PermissionSettings,
   PermissionState,
+  SpeechResult,
   UiMessage,
   VaktorApi,
 } from '../shared/contract.js';
 import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
+import { speechFriendlyText } from '../shared/speech.js';
 import {
   getSoundsEnabled,
   playMessageSentSound,
@@ -254,6 +256,7 @@ type MessageFeedback = 'like' | 'dislike';
 const ARROW_ICON = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const STOP_ICON = '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>';
 const MIC_ICON = '<path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>';
+const SPEAKER_ICON = '<path d="M5 9v6h3l4 4V5L8 9H5Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>';
 
 let micActive = false;
 let transcribing = false;
@@ -270,6 +273,13 @@ let previewAudioContext: AudioContext | null = null;
 let previewFrame = 0;
 let micDevices: MediaDeviceInfo[] = [];
 let lastPrompt = '';
+let readAloud: { messageId: string; phase: 'loading' | 'playing' } | null = null;
+let readAloudAudio: HTMLAudioElement | null = null;
+let readAloudUrl = '';
+let readAloudRun = 0;
+let readAloudUtterances: SpeechSynthesisUtterance[] = [];
+let localSpeechVoice: SpeechSynthesisVoice | null = null;
+let localSpeechNoticeShown = false;
 
 const MIC_DEVICE_KEY = 'vaktor.micDevice';
 
@@ -955,6 +965,186 @@ function saveMessageFeedback(messageId: string, value: MessageFeedback | null): 
   }
 }
 
+function readAloudActive(messageId: string): boolean {
+  return readAloud?.messageId === messageId;
+}
+
+function updateSpeechButtons(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.msg-actions button[data-action="ouvir"]')) {
+    const active = Boolean(button.dataset.messageId && readAloud?.messageId === button.dataset.messageId);
+    const label = active ? 'Parar leitura' : 'Ouvir resposta';
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.setAttribute('aria-label', label);
+    button.classList.toggle('is-loading', active && readAloud?.phase === 'loading');
+    const icon = active ? STOP_ICON : SPEAKER_ICON;
+    button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${icon}</svg>`;
+  }
+}
+
+function cleanupReadAloudAudio(): void {
+  if (readAloudAudio) {
+    readAloudAudio.onended = null;
+    readAloudAudio.onerror = null;
+    readAloudAudio.pause();
+    readAloudAudio.removeAttribute('src');
+    readAloudAudio.load();
+    readAloudAudio = null;
+  }
+  if (readAloudUrl) {
+    URL.revokeObjectURL(readAloudUrl);
+    readAloudUrl = '';
+  }
+}
+
+function stopReadAloud(): void {
+  readAloudRun += 1;
+  cleanupReadAloudAudio();
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  readAloudUtterances = [];
+  readAloud = null;
+  updateSpeechButtons();
+}
+
+function finishReadAloud(run: number): void {
+  if (run !== readAloudRun) return;
+  cleanupReadAloudAudio();
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  readAloudUtterances = [];
+  readAloud = null;
+  updateSpeechButtons();
+}
+
+function splitLocalSpeech(text: string): string[] {
+  const chunks: string[] = [];
+  let rest = text;
+  while (rest.length > 240) {
+    const window = rest.slice(0, 240);
+    const cut = Math.max(
+      window.lastIndexOf('. '),
+      window.lastIndexOf('! '),
+      window.lastIndexOf('? '),
+      window.lastIndexOf('; '),
+      window.lastIndexOf(', '),
+    );
+    const end = cut >= 120 ? cut + 1 : 240;
+    chunks.push(rest.slice(0, end).trim());
+    rest = rest.slice(end).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function pickLocalSpeechVoice(): SpeechSynthesisVoice | null {
+  if (localSpeechVoice) return localSpeechVoice;
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices().filter(voice => /^pt/i.test(voice.lang));
+  if (voices.length === 0) return null;
+  const score = (voice: SpeechSynthesisVoice): number => {
+    const name = voice.name.toLowerCase();
+    if (/natural|neural|online/.test(name)) return 4;
+    if (/google/.test(name)) return 3;
+    if (/thalita|francisca|maria|antonio|daniel/.test(name)) return 2;
+    if (/^pt-br/i.test(voice.lang)) return 1;
+    return 0;
+  };
+  localSpeechVoice = [...voices].sort((left, right) => score(right) - score(left))[0] ?? null;
+  return localSpeechVoice;
+}
+
+function speakLocally(run: number, messageId: string, text: string): void {
+  if (run !== readAloudRun) return;
+  if (!('speechSynthesis' in window)) {
+    toast('Áudio indisponível neste ambiente.');
+    finishReadAloud(run);
+    return;
+  }
+  readAloud = { messageId, phase: 'playing' };
+  updateSpeechButtons();
+  window.speechSynthesis.cancel();
+  const chunks = splitLocalSpeech(text);
+  const voice = pickLocalSpeechVoice();
+  let index = 0;
+  const next = (): void => {
+    if (run !== readAloudRun) return;
+    if (index >= chunks.length) {
+      finishReadAloud(run);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    index += 1;
+    utterance.lang = voice?.lang ?? 'pt-BR';
+    utterance.rate = 0.98;
+    utterance.pitch = 1;
+    if (voice) utterance.voice = voice;
+    utterance.onend = next;
+    utterance.onerror = event => {
+      if (run !== readAloudRun) return;
+      if (event.error === 'canceled' || event.error === 'interrupted') return;
+      finishReadAloud(run);
+    };
+    readAloudUtterances.push(utterance);
+    window.speechSynthesis.speak(utterance);
+  };
+  next();
+}
+
+async function playReadAloud(run: number, messageId: string, text: string): Promise<void> {
+  let result: SpeechResult | null = null;
+  try {
+    result = await api.speakText({ text, language: 'pt-BR' });
+  } catch {
+    result = null;
+  }
+  if (run !== readAloudRun) return;
+
+  if (result?.ok && result.audio && result.audio.byteLength > 0) {
+    const url = URL.createObjectURL(new Blob([result.audio], { type: result.mimeType ?? 'audio/mpeg' }));
+    const audio = new Audio(url);
+    readAloudAudio = audio;
+    readAloudUrl = url;
+    readAloud = { messageId, phase: 'playing' };
+    updateSpeechButtons();
+    let fellBack = false;
+    const fallback = (): void => {
+      if (fellBack || run !== readAloudRun) return;
+      fellBack = true;
+      cleanupReadAloudAudio();
+      speakLocally(run, messageId, result?.text ?? text);
+    };
+    audio.addEventListener('ended', () => finishReadAloud(run), { once: true });
+    audio.addEventListener('error', fallback, { once: true });
+    try {
+      await audio.play();
+    } catch {
+      fallback();
+    }
+    return;
+  }
+
+  if (!localSpeechNoticeShown) {
+    localSpeechNoticeShown = true;
+    toast('Voz neural indisponível; usando a voz local.');
+  }
+  speakLocally(run, messageId, result?.text ?? text);
+}
+
+function toggleReadAloud(messageId: string, raw: string): void {
+  if (readAloud?.messageId === messageId) {
+    stopReadAloud();
+    return;
+  }
+  stopReadAloud();
+  const text = speechFriendlyText(raw);
+  if (!text) {
+    toast('Não há texto para ler.');
+    return;
+  }
+  const run = readAloudRun;
+  readAloud = { messageId, phase: 'loading' };
+  updateSpeechButtons();
+  void playReadAloud(run, messageId, text);
+}
+
 interface MessageAction {
   label: string;
   ariaLabel: string;
@@ -971,6 +1161,7 @@ function renderMessageActions(
 ): void {
   container.replaceChildren();
   const feedback = messageFeedback(message.id);
+  const listening = readAloudActive(message.id);
   const actions: MessageAction[] = [
     {
       label: 'copiar',
@@ -983,18 +1174,11 @@ function renderMessageActions(
     },
     {
       label: 'ouvir',
-      ariaLabel: 'Ouvir resposta',
-      icon: '<path d="M5 9v6h3l4 4V5L8 9H5Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
-      run: () => {
-        if (!('speechSynthesis' in window)) {
-          toast('Audio indisponivel neste ambiente.');
-          return;
-        }
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(content());
-        utterance.lang = 'pt-BR';
-        window.speechSynthesis.speak(utterance);
-      },
+      ariaLabel: listening ? 'Parar leitura' : 'Ouvir resposta',
+      icon: listening ? STOP_ICON : SPEAKER_ICON,
+      toggle: true,
+      pressed: listening,
+      run: () => toggleReadAloud(message.id, content()),
     },
     {
       label: 'like',
@@ -1040,6 +1224,7 @@ function renderMessageActions(
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.action = action.label;
+    button.dataset.messageId = message.id;
     button.setAttribute('aria-label', action.ariaLabel);
     if (action.toggle) button.setAttribute('aria-pressed', action.pressed ? 'true' : 'false');
     button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${action.icon}</svg>`;
@@ -2191,6 +2376,7 @@ async function runSlash(text: string): Promise<void> {
 }
 
 function resetChatView(): void {
+  stopReadAloud();
   if (currentApproval) {
     api.respondApproval(currentApproval.id, false);
     currentApproval = null;
@@ -2287,6 +2473,7 @@ function renderHistory(conversations: HistoryConversation[]): void {
 
 async function openConversation(id: string): Promise<void> {
   try {
+    stopReadAloud();
     const stored = await api.openHistory(id);
     messages = stored;
     renderAll();
@@ -2324,7 +2511,7 @@ function updateVoiceModelOptions(): void {
   settingsVoiceModel.replaceChildren();
   const auto = document.createElement('option');
   auto.value = '';
-  auto.textContent = 'Automático — usar modelo ativo no chat';
+  auto.textContent = 'Automático — usar modelo de transcrição do provedor';
   settingsVoiceModel.append(auto);
   for (const id of ids) {
     const option = document.createElement('option');
@@ -2597,6 +2784,7 @@ async function revertMessage(): Promise<void> {
     return;
   }
   try {
+    stopReadAloud();
     const result = await api.revertMessage(target.id);
     messages = result.messages;
     renderAll();

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { platform as osPlatform, release as osRelease } from 'node:os';
 import { formatToolCatalog, TOOLS } from '../tools/index.js';
-import { withAgentTools } from './tools/index.js';
+import { isChatTool, withAgentTools } from './tools/index.js';
 import type { ToolPermissions } from '../tools/permissions.js';
 import type { ToolSpec } from '../tools/types.js';
 
@@ -19,7 +19,7 @@ const CODE_PROMPT_ENV = 'VAKTOR_CODE_MODE_PATH';
 const FALLBACK_BASE_PROMPT = [
   'Você é o Vaktor, um assistente de IA para desktop.',
   'Responda no idioma do usuário com honestidade, precisão e sem inventar fatos ou resultados de ferramentas.',
-  'No Modo Chat, não há ferramentas locais, pasta de projeto nem acesso ao disco.',
+  'No Modo Chat, não há ferramentas de código, pasta de projeto nem acesso livre ao disco; pesquisa na web e geração de imagens podem estar disponíveis conforme as permissões.',
   'No Modo Code, trabalhe dentro da pasta do projeto, leia antes de editar e use as ferramentas disponíveis.',
 ].join('\n');
 
@@ -182,8 +182,10 @@ function effectiveTools(options: AgentPromptOptions): readonly ToolSpec[] {
 }
 
 function toolNames(options: AgentPromptOptions, chatMode: boolean): string {
-  if (chatMode) return 'nenhuma';
-  const allowed = options.allowedTools;
+  const allowed = chatMode
+    ? (options.allowedTools ?? []).filter(isChatTool)
+    : options.allowedTools;
+  if (chatMode && (allowed?.length ?? 0) === 0) return 'nenhuma';
   const names = effectiveTools(options)
     .filter(tool => allowed === undefined || allowed.includes(tool.name))
     .map(tool => tool.name);
@@ -221,12 +223,15 @@ function chatProtocolBlock(
   effectiveTools_: readonly ToolSpec[],
 ): string {
   return [
-    '## FERRAMENTAS DE PESQUISA',
+    '## FERRAMENTAS DO MODO CHAT',
     formatToolCatalog(allowedTools, effectiveTools_),
     '',
     'Para usar uma ferramenta, emita exatamente:',
     '<tool_call>{"name":"web_search","args":{"query":"..."}}</tool_call>',
+    '<tool_call>{"name":"generate_image","args":{"prompt":"..."}}</tool_call>',
     '- Use apenas as ferramentas listadas acima.',
+    '- Use generate_image quando o usuário pedir para criar, desenhar ou gerar uma imagem.',
+    '- A imagem gerada é salva na pasta de trabalho e aparece automaticamente na conversa.',
     '- JSON em uma linha, sem markdown ao redor.',
     '- Depois do resultado, responda ao usuário em linguagem natural sem bloco tool_call.',
   ].join('\n');
@@ -289,7 +294,7 @@ function composePrompt(options: AgentPromptOptions): string {
       : identity;
 
   const chatTools = chatMode
-    ? (options.allowedTools ?? []).filter(name => name === 'web_search' || name === 'web_fetch')
+    ? (options.allowedTools ?? []).filter(isChatTool)
     : undefined;
   const hasChatTools = (chatTools?.length ?? 0) > 0;
   const hasCodeTools = !chatMode

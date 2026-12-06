@@ -55,7 +55,7 @@ import {
 } from './cognition.js';
 import type { CognitivePlan, WorkingMemory } from './cognition-types.js';
 import { sanitizeMarkdownText } from '../text/sanitize.js';
-import { isCodeWriteTool, withAgentTools } from './tools/index.js';
+import { isChatTool, isCodeWriteTool, withAgentTools } from './tools/index.js';
 import {
   formatCodeQualityFeedback,
   validateCodeText,
@@ -201,7 +201,7 @@ export async function runAgent(
   const permissionFiltered = toolset.length !== baseToolset.length;
   const allowedTools = chatMode
     ? (options.allowedTools ?? [])
-        .filter(name => name === 'web_search' || name === 'web_fetch')
+        .filter(isChatTool)
         .filter(name => toolset.some(tool => tool.name === name))
     : options.allowedTools !== undefined
       ? options.allowedTools.filter(name => toolset.some(tool => tool.name === name))

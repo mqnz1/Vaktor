@@ -15,6 +15,7 @@ export type {
 } from './types.js';
 export { runAgent } from './loop.js';
 export { parseToolCalls } from './protocol.js';
+export { CHAT_TOOL_NAMES, isChatTool } from './tools/index.js';
 export {
   buildAgentSystemPrompt,
   buildChatSystemPrompt,

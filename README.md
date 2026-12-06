@@ -18,7 +18,7 @@ O Vaktor é um roteador de modelos para terminal. Ele mantém um catálogo unifi
 
 > **Groq (`proxygatellm`)**: o provedor interno chamado `proxygatellm` é o **Groq** (`https://api.groq.com/openai/v1`), autenticado por `GROQ_API_KEY`. O catálogo tem 4 modelos; na auditoria local apenas `openai/gpt-oss-120b` respondeu `200`.
 
-> **Visão:** o módulo `src/vision` existe para upload/formatação, mas ainda não está integrado ao roteamento de chat. Não há suporte a imagens no fluxo principal.
+> **Imagens:** o Modo Chat pode gerar imagens com `generate_image`; a imagem é salva em `generated/` no diretório ativo e exibida na conversa. O módulo `src/vision` ainda não integra imagens enviadas pelo usuário ao roteamento de chat.
 
 **Sem servidor próprio.** O Vaktor chama as APIs dos provedores diretamente; é necessário configurar ao menos uma chave no `.env`.
 
@@ -538,6 +538,10 @@ Não é gratuito nem ilimitado. Os custos estimados por token ficam em `src/prov
 | `MAX_CONTEXT_MESSAGES`   | `20`        | Máximo de mensagens no contexto                |
 | `DEFAULT_MODEL`          | `auto`      | Modelo inicial (`auto` ou ID do modelo)        |
 | `FALLBACK_MODEL`         | `claude-haiku-4-5-20251001` | Modelo de fallback                |
+| `IMAGE_API_URL`          | —           | Endpoint OpenAI-compatible de geração de imagens; vazio usa o Pollinations gratuito |
+| `IMAGE_API_KEY`          | —           | Chave do provedor de imagens                   |
+| `IMAGE_MODEL`            | `gpt-image-1` / `flux` | Modelo de imagem; `flux` no fallback gratuito |
+| `IMAGE_PROVIDER`         | —           | Provedor customizado para imagens (`custom:<id>`) |
 | `CREDIT_BUDGET_USD`      | `1.0`       | Orçamento global da sessão (USD)               |
 | `PREFER_FREE_MODELS`     | `true`      | Prioriza modelos gratuitos no modo auto        |
 | `AUTO_FALLBACK`          | `false`     | Troca de modelo em erro de API no modo auto    |
@@ -553,6 +557,8 @@ Não é gratuito nem ilimitado. Os custos estimados por token ficam em `src/prov
 | `VAKTOR_UPDATE_BRANCH`   | `main`      | Branch usada no fallback via `package.json`    |
 | `VAKTOR_UPDATE_INTERVAL_MS` | `21600000` | Intervalo entre checagens (mín. 60000 ms)   |
 | `VAKTOR_UPDATE_STATE_FILE` | `~/.vaktor/update.json` | Versão adiada no botão Install later |
+
+Sem `IMAGE_API_URL` ou `IMAGE_PROVIDER`, `generate_image` usa o Pollinations gratuito, sem chave. Nesse modo, o prompt é enviado ao serviço público `image.pollinations.ai`; para um provedor próprio, defina `IMAGE_API_URL`/`IMAGE_API_KEY` ou `IMAGE_PROVIDER=custom:<id>`. A geração exige Arquivos e Rede e salva a imagem em `generated/` no diretório ativo.
 
 O orçamento é **global** (`CREDIT_BUDGET_USD`); o runtime atual não aplica orçamentos separados por provedor. Os valores `*_BUDGET_USD` que aparecem no template do `vaktor.cmd` são legados e não são lidos pelo código.
 

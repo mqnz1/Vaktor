@@ -50,10 +50,12 @@ import type {
   ImageAttachment,
   ModelOption,
   PermissionState,
+  SpeechResult,
   TranscriptionResult,
   UiMessage,
 } from '../shared/contract.js';
 import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
+import { synthesizeSpeech } from './tts.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const isSmoke = process.env.VAKTOR_ELECTRON_SMOKE === '1';
@@ -1513,6 +1515,17 @@ function registerIpc(): void {
     const storedModel = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() ?? '';
     const model = requestModel || (storedModel.toLowerCase() === 'auto' ? '' : storedModel);
     return engine.transcribeAudio(audio, mimeType, model, language);
+  });
+
+  ipcMain.handle(IPC.speakText, async (_event, request: unknown): Promise<SpeechResult> => {
+    if (!request || typeof request !== 'object') {
+      return { ok: false, text: '', error: 'Pedido de voz inválido.' };
+    }
+    const raw = request as { text?: unknown; language?: unknown; rate?: unknown };
+    const text = typeof raw.text === 'string' ? raw.text : '';
+    const language = typeof raw.language === 'string' ? raw.language.trim().slice(0, 20) : 'pt-BR';
+    const rate = typeof raw.rate === 'number' && Number.isFinite(raw.rate) ? raw.rate : null;
+    return synthesizeSpeech(rate === null ? { text, language } : { text, language, rate });
   });
 
   ipcMain.handle(IPC.openDiscord, () => openDiscord());

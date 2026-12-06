@@ -13,6 +13,8 @@ import { validateHttpUrl } from './http.js';
 
 export const IMAGE_TIMEOUT_MS = 120_000;
 export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const POLLINATIONS_ENDPOINT = 'https://image.pollinations.ai/prompt/';
+const POLLINATIONS_DEFAULT_MODEL = 'flux';
 
 export interface GeneratedImage {
   buffer: Buffer;
@@ -52,13 +54,13 @@ export function resolveImageConfig(): ImageGenerationConfig {
     || env('IMAGE_API_URL')
     || env('IMAGE_GENERATION_API_URL');
   const apiKey = env('IMAGE_API_KEY') || env('VAKTOR_IMAGE_API_KEY');
-  const model = env('IMAGE_MODEL') || 'gpt-image-1';
+  const configuredModel = env('IMAGE_MODEL');
 
   if (endpointRaw) {
     const endpoint = /images\/generations\/?$/i.test(endpointRaw)
       ? endpointRaw
       : `${endpointRaw.replace(/\/+$/, '')}/images/generations`;
-    return { endpoint, apiKey, model };
+    return { endpoint, apiKey, model: configuredModel || 'gpt-image-1' };
   }
 
   const providerId = env('IMAGE_PROVIDER');
@@ -68,11 +70,11 @@ export function resolveImageConfig(): ImageGenerationConfig {
       const endpoint = /images\/generations\/?$/i.test(provider.baseUrl)
         ? provider.baseUrl
         : `${provider.baseUrl.replace(/\/+$/, '')}/images/generations`;
-      return { endpoint, apiKey: provider.apiKey, model };
+      return { endpoint, apiKey: provider.apiKey, model: configuredModel || 'gpt-image-1' };
     }
   }
 
-  return { endpoint: '', apiKey, model };
+  return { endpoint: '', apiKey, model: configuredModel || POLLINATIONS_DEFAULT_MODEL };
 }
 
 function sizeFromArgs(args: Record<string, unknown>): { size: string; width: number; height: number } {
@@ -99,7 +101,15 @@ function contentTypeFor(fileName: string, fallback: string): string {
   if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
   if (ext === '.webp') return 'image/webp';
   if (ext === '.gif') return 'image/gif';
+  if (ext === '.png') return 'image/png';
   return fallback || 'image/png';
+}
+
+function extensionForContentType(contentType: string): string {
+  if (contentType === 'image/jpeg') return 'jpg';
+  if (contentType === 'image/webp') return 'webp';
+  if (contentType === 'image/gif') return 'gif';
+  return 'png';
 }
 
 function decodeBase64(value: string): Buffer | null {
@@ -109,7 +119,7 @@ function decodeBase64(value: string): Buffer | null {
   return Buffer.from(clean, 'base64');
 }
 
-async function fetchImageUrl(raw: string): Promise<Buffer> {
+async function downloadImage(raw: string): Promise<{ buffer: Buffer; contentType: string }> {
   const url = validateHttpUrl(raw);
   const response = await fetch(url.toString(), {
     redirect: 'follow',
@@ -119,7 +129,30 @@ async function fetchImageUrl(raw: string): Promise<Buffer> {
   if (!response.ok) throw new Error(`download da imagem falhou: HTTP ${response.status}`);
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length > IMAGE_MAX_BYTES) throw new Error('imagem gerada excede o limite de tamanho');
-  return buffer;
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0]?.trim() || 'image/png';
+  return { buffer, contentType };
+}
+
+async function callPollinations(
+  prompt: string,
+  size: string,
+  model: string,
+): Promise<GeneratedImage> {
+  const [width, height] = size.split('x').map(Number);
+  const params = new URLSearchParams({
+    width: String(width || 1024),
+    height: String(height || 1024),
+    model: model || POLLINATIONS_DEFAULT_MODEL,
+    nologo: 'true',
+  });
+  const endpoint = `${POLLINATIONS_ENDPOINT}${encodeURIComponent(prompt)}?${params.toString()}`;
+  const downloaded = await downloadImage(endpoint);
+  return {
+    buffer: downloaded.buffer,
+    contentType: downloaded.contentType,
+    width: width || 1024,
+    height: height || 1024,
+  };
 }
 
 async function callProvider(
@@ -186,7 +219,13 @@ async function callProvider(
     }
     const url = typeof item['url'] === 'string' ? item['url'] : '';
     if (url) {
-      return { buffer: await fetchImageUrl(url), contentType: 'image/png', width: 0, height: 0 };
+      const downloaded = await downloadImage(url);
+      return {
+        buffer: downloaded.buffer,
+        contentType: downloaded.contentType,
+        width: 0,
+        height: 0,
+      };
     }
     throw new Error('provedor de imagem não devolveu b64_json nem url');
   } finally {
@@ -201,14 +240,14 @@ function fail(message: string): ToolResult {
 export const generateImageTool: ToolSpec = {
   name: 'generate_image',
   description:
-    'Gera uma imagem com o provedor de imagens configurado no Vaktor e salva no diretório ativo. ' +
-    'Aceita prompt, size/aspectRatio e outputPath opcional. ' +
+    'Gera uma imagem com o provedor configurado ou com o fallback gratuito Pollinations ' +
+    'e salva no diretório ativo. Aceita prompt, size/aspectRatio e outputPath opcional. ' +
     'Requer Arquivos e Rede e APIs externas (ou Web e navegador).',
   parameters: {
     prompt: 'descrição da imagem a gerar (obrigatório)',
     size: 'dimensões opcionais: 256x256, 512x512, 1024x1024, 1536x1024 ou 1024x1536',
     aspectRatio: 'proporção opcional: 1:1, 16:9, 9:16, 4:3 ou 3:4',
-    outputPath: 'caminho relativo opcional dentro do workdir (padrão: generated/<timestamp>.png)',
+    outputPath: 'caminho relativo opcional dentro do workdir (padrão: generated/<timestamp>.<ext>)',
   },
   destructive: false,
   serial: true,
@@ -225,22 +264,31 @@ export const generateImageTool: ToolSpec = {
       if (prompt.length > 4000) return fail('prompt longo demais (máx. 4000 caracteres)');
 
       const config = resolveImageConfig();
-      if (!config.endpoint && !generatorImpl) {
-        return fail(
-          'Geração de imagens sem configuração: defina IMAGE_API_URL e IMAGE_API_KEY ' +
-          '(ou IMAGE_PROVIDER=custom:<id> com provedor cadastrado) nas configurações do Vaktor.',
-        );
-      }
-
+      const usingFreeFallback = !config.endpoint && !generatorImpl;
       const dimension = sizeFromArgs(args);
-      const image = generatorImpl
-        ? await generatorImpl(prompt, dimension.size, config.model)
-        : await callProvider(config, prompt, dimension.size);
+      let image: GeneratedImage;
+      try {
+        image = generatorImpl
+          ? await generatorImpl(prompt, dimension.size, config.model)
+          : config.endpoint
+            ? await callProvider(config, prompt, dimension.size)
+            : await callPollinations(prompt, dimension.size, config.model);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        if (usingFreeFallback) {
+          return fail(
+            `geração gratuita via Pollinations falhou: ${detail}. ` +
+            'Defina IMAGE_API_URL e IMAGE_API_KEY (ou IMAGE_PROVIDER=custom:<id>) ' +
+            'para usar um provedor próprio.',
+          );
+        }
+        throw error;
+      }
       if (!image.buffer || image.buffer.length === 0) return fail('provedor não retornou dados de imagem');
       if (image.buffer.length > IMAGE_MAX_BYTES) return fail('imagem gerada excede o limite de tamanho');
 
       const rawPath = getString(args, 'outputPath', false)?.trim()
-        || `generated/${Date.now()}.png`;
+        || `generated/${Date.now()}.${extensionForContentType(image.contentType)}`;
       const target = resolveInside(ctx.workdir, rawPath);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, image.buffer.toString('base64'), 'base64');
@@ -251,7 +299,8 @@ export const generateImageTool: ToolSpec = {
       return {
         ok: true,
         output:
-          `Imagem gerada.\ncaminho: ${rawPath}\nformato: ${contentType}\n` +
+          `Imagem gerada${usingFreeFallback ? ' (Pollinations gratuito)' : ''}.\n` +
+          `caminho: ${rawPath}\nformato: ${contentType}\n` +
           `dimensões: ${width}x${height}\nbytes: ${image.buffer.length}`,
         meta: { bytes: image.buffer.length },
       };

@@ -3139,6 +3139,14 @@ select.settings-value {
   color: #e08f8f;
 }
 
+.msg-actions button[data-action="ouvir"].is-loading svg {
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  50% { opacity: 0.45; }
+}
+
 .msg-actions button:focus-visible {
   outline: 1px solid #3a3a41;
   outline-offset: 1px;

@@ -25,6 +25,8 @@ import {
 } from './prompt.js';
 import { AIRouter } from '../router/index.js';
 import { loadConfig } from '../config/env.js';
+import { listFreeModels } from '../providers/catalog.js';
+import { PROVIDER_ENV_KEYS } from '../providers/registry.js';
 import { parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
@@ -963,7 +965,7 @@ async function main(): Promise<void> {
         chatMode: true,
         maxIterations: 5,
         maxToolCalls: 10,
-        allowedTools: ['web_search', 'web_fetch'],
+        allowedTools: ['web_search', 'web_fetch', 'generate_image'],
         permissions: {
           scope: 'project',
           files: true,
@@ -978,6 +980,7 @@ async function main(): Promise<void> {
         chatBaseHead.length > 0
         && chatPrompt.includes(chatBaseHead)
         && chatPrompt.includes('web_search')
+        && chatPrompt.includes('generate_image')
         && !chatPrompt.includes(root)
         && !chatPrompt.includes('AMBIENTE LOCAL E PERMISSÕES')
         && !chatPrompt.includes('REPO MAP')
@@ -1005,11 +1008,11 @@ async function main(): Promise<void> {
           },
         },
       );
-      check('26.3 chat roteia para agente com ferramentas web',
+      check('26.3 chat roteia para agente com ferramentas web e imagem',
         seen[0]?.agentMode === true
         && seen[0]?.chatMode === true
-        && seen[0]?.allowWrite === false
-        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch'
+        && seen[0]?.allowWrite === true
+        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch,generate_image'
         && seen[0]?.verify === false);
 
       seen.length = 0;
@@ -1065,18 +1068,45 @@ async function main(): Promise<void> {
         && readFileSync(saved).length > 0);
 
       setImageGenerator(null);
-      const savedUrl = process.env['IMAGE_API_URL'];
-      const savedKey = process.env['IMAGE_API_KEY'];
-      const savedProviderUrl = process.env['VAKTOR_IMAGE_API_URL'];
+      const savedEnv = {
+        url: process.env['IMAGE_API_URL'],
+        key: process.env['IMAGE_API_KEY'],
+        providerUrl: process.env['VAKTOR_IMAGE_API_URL'],
+        generationUrl: process.env['IMAGE_GENERATION_API_URL'],
+        model: process.env['IMAGE_MODEL'],
+        provider: process.env['IMAGE_PROVIDER'],
+      };
       delete process.env['IMAGE_API_URL'];
       delete process.env['IMAGE_API_KEY'];
       delete process.env['VAKTOR_IMAGE_API_URL'];
-      const unconfigured = await generateImageTool.run({ prompt: 'teste' }, imageCtx);
-      check('27.2 erro claro sem configuração de imagem',
-        !unconfigured.ok && unconfigured.output.includes('IMAGE_API_URL'));
-      if (savedUrl !== undefined) process.env['IMAGE_API_URL'] = savedUrl;
-      if (savedKey !== undefined) process.env['IMAGE_API_KEY'] = savedKey;
-      if (savedProviderUrl !== undefined) process.env['VAKTOR_IMAGE_API_URL'] = savedProviderUrl;
+      delete process.env['IMAGE_GENERATION_API_URL'];
+      delete process.env['IMAGE_MODEL'];
+      delete process.env['IMAGE_PROVIDER'];
+      const originalFetch = globalThis.fetch;
+      let pollinationsUrl = '';
+      globalThis.fetch = (async (input: unknown) => {
+        pollinationsUrl = String(input);
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }) as unknown as typeof fetch;
+      const fallback = await generateImageTool.run(
+        { prompt: 'teste', outputPath: 'generated/fallback.jpg' },
+        imageCtx,
+      );
+      globalThis.fetch = originalFetch;
+      check('27.2 usa Pollinations gratuito sem configuração',
+        fallback.ok
+        && fallback.output.includes('Pollinations')
+        && pollinationsUrl.startsWith('https://image.pollinations.ai/prompt/')
+        && readFileSync(join(root, 'generated', 'fallback.jpg')).length > 0);
+      if (savedEnv.url !== undefined) process.env['IMAGE_API_URL'] = savedEnv.url;
+      if (savedEnv.key !== undefined) process.env['IMAGE_API_KEY'] = savedEnv.key;
+      if (savedEnv.providerUrl !== undefined) process.env['VAKTOR_IMAGE_API_URL'] = savedEnv.providerUrl;
+      if (savedEnv.generationUrl !== undefined) process.env['IMAGE_GENERATION_API_URL'] = savedEnv.generationUrl;
+      if (savedEnv.model !== undefined) process.env['IMAGE_MODEL'] = savedEnv.model;
+      if (savedEnv.provider !== undefined) process.env['IMAGE_PROVIDER'] = savedEnv.provider;
 
       const blocked = await generateImageTool.run(
         { prompt: 'teste' },
@@ -1110,6 +1140,126 @@ async function main(): Promise<void> {
         && !promptText.includes('PLAN -> SCRATCHPAD -> EXECUTE -> CRITIC -> VERIFY'));
       check('27.6 /brain ativa caminho profundo',
         classifyCognition('/brain deep', 'auto') === 'deep');
+
+      setImageGenerator(async () => ({
+        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        contentType: 'image/png',
+        width: 1024,
+        height: 1024,
+      }));
+      let chatImageCalls = 0;
+      const chatImageEvents: AgentEvent[] = [];
+      const chatImage = await runAgent(
+        'gere uma imagem de teste',
+        [],
+        async () => {
+          chatImageCalls += 1;
+          return chatImageCalls === 1
+            ? response(toolCall('generate_image', {
+                prompt: 'teste',
+                outputPath: 'generated/chat.png',
+              }))
+            : response('imagem pronta');
+        },
+        baseOptions(root, event => chatImageEvents.push(event), {
+          allowNetwork: true,
+          codeMode: false,
+          chatMode: true,
+          cognition: 'off',
+          allowedTools: ['web_search', 'web_fetch', 'generate_image'],
+          permissions: {
+            scope: 'project',
+            files: true,
+            terminal: true,
+            web: true,
+            network: true,
+            admin: false,
+          },
+        }),
+      );
+      check('27.7 chat permite generate_image e salva no workdir',
+        chatImage.ok
+        && chatImage.tools.some(tool => tool.name === 'generate_image' && tool.ok)
+        && readFileSync(join(root, 'generated', 'chat.png')).length > 0
+        && chatImageEvents.some(event =>
+          event.type === 'tool_end' && event.name === 'generate_image' && event.ok));
+      setImageGenerator(null);
+    }
+
+    // 28. Orçamento esgotado não pode bloquear modelos grátis.
+    {
+      const freeRef = listFreeModels()[0];
+      const freeModel = freeRef?.qualifiedId;
+      check('28.0 catálogo tem modelo grátis para o teste', Boolean(freeRef));
+      if (freeRef && freeModel) {
+        const budgetRouter = new AIRouter({
+          ...loadConfig().router,
+          budgetUsd: 0,
+          enableCache: false,
+        });
+        budgetRouter.setModel(freeModel);
+        let dispatches = 0;
+        (budgetRouter as unknown as {
+          dispatch: () => Promise<RouterResponse>;
+        }).dispatch = async () => {
+          dispatches += 1;
+          return response('ok');
+        };
+
+        const freeResult = await budgetRouter.complete(
+          [{ role: 'user', content: 'oi', timestamp: Date.now() }],
+          { model: freeModel, agentMode: false, chatMode: true, bypassCache: true },
+        );
+        check('28.1 modelo grátis ignora orçamento esgotado',
+          freeResult.text === 'ok' && dispatches === 1);
+
+        let paidError = '';
+        try {
+          await budgetRouter.complete(
+            [{ role: 'user', content: 'oi', timestamp: Date.now() }],
+            {
+              model: 'echo::claude-opus-4-8',
+              agentMode: false,
+              chatMode: true,
+              bypassCache: true,
+            },
+          );
+        } catch (error) {
+          paidError = error instanceof Error ? error.message : String(error);
+        }
+        check('28.2 modelo pago bloqueado com mensagem acionável',
+          paidError.includes('Orçamento de créditos esgotado')
+          && paidError.includes('/models free')
+          && dispatches === 1);
+
+        const freePrefix = PROVIDER_ENV_KEYS[freeRef.provider];
+        const freeEnvKey = freePrefix ? `${freePrefix}_API_KEY` : '';
+        const savedFreeKey = freeEnvKey ? process.env[freeEnvKey] : undefined;
+        if (freeEnvKey) process.env[freeEnvKey] = 'smoke-key';
+        try {
+          budgetRouter.setMode('code');
+          budgetRouter.setModel('echo::claude-opus-4-8');
+          const agentResult = await budgetRouter.complete(
+            [{ role: 'user', content: 'crie um site simples', timestamp: Date.now() }],
+            {
+              agentMode: true,
+              allowWrite: false,
+              verify: false,
+              maxIterations: 1,
+              maxToolCalls: 1,
+            },
+          );
+          check('28.3 agente troca modelo pago por grátis no orçamento esgotado',
+            agentResult.text === 'ok'
+            && dispatches >= 2
+            && budgetRouter.getState().activeModel === freeModel);
+        } finally {
+          if (freeEnvKey) {
+            if (savedFreeKey === undefined) delete process.env[freeEnvKey];
+            else process.env[freeEnvKey] = savedFreeKey;
+          }
+        }
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

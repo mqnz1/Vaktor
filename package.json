@@ -43,13 +43,14 @@
     "smoke:orchestrator": "tsx src/orchestrator/smoke.ts",
     "smoke:agent": "tsx src/agent/smoke.ts",
     "smoke:providers": "tsx src/providers/smoke.ts",
+    "smoke:transcription": "tsx src/transcription/smoke.ts",
     "smoke:combo": "tsx src/router/combo.smoke.ts",
     "smoke:tui": "npm run build:node && npm run build:tui && node --experimental-ffi dist/tui/smoke.js",
     "smoke:database": "tsx src/database/smoke.ts",
     "smoke:vision": "tsx src/vision/smoke.ts",
     "smoke:upload": "tsx src/vision/upload.smoke.ts",
     "smoke:formatter": "tsx src/vision/formatter.smoke.ts",
-    "smoke": "npm run smoke:thinking && npm run smoke:tools && npm run smoke:context && npm run smoke:memory && npm run smoke:security && npm run smoke:jailbreak && npm run smoke:ui && npm run smoke:orchestrator && npm run smoke:mcp && npm run smoke:agent && npm run smoke:providers && npm run smoke:combo && npm run smoke:database && npm run smoke:vision && npm run smoke:upload && npm run smoke:formatter && npm run smoke:tui",
+    "smoke": "npm run smoke:thinking && npm run smoke:tools && npm run smoke:context && npm run smoke:memory && npm run smoke:security && npm run smoke:jailbreak && npm run smoke:ui && npm run smoke:orchestrator && npm run smoke:mcp && npm run smoke:agent && npm run smoke:providers && npm run smoke:transcription && npm run smoke:combo && npm run smoke:database && npm run smoke:vision && npm run smoke:upload && npm run smoke:formatter && npm run smoke:tui",
     "export:dataset": "tsx scripts/export-dataset.ts"
   },
   "build": {
@@ -137,6 +138,7 @@
     "dotenv": "^16.4.5",
     "ink": "^4.4.1",
     "ink-text-input": "^5.0.1",
+    "node-edge-tts": "^1.2.12",
     "playwright-core": "^1.65.1",
     "react": "^18.2.0",
     "solid-js": "^1.9.12",

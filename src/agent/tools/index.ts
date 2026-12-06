@@ -20,6 +20,14 @@ export { setHeadlessRenderer } from './headless.js';
 export const AGENT_WEB_TOOLS: readonly ToolSpec[] = [webFetchTool, webSearchTool];
 export const AGENT_NATIVE_TOOLS: readonly ToolSpec[] = [...AGENT_WEB_TOOLS, generateImageTool];
 
+// Ferramentas liberadas no Modo Chat: pesquisa e geração de imagens.
+// Escrita de código continua restrita ao Modo Code.
+export const CHAT_TOOL_NAMES = ['web_search', 'web_fetch', 'generate_image'] as const;
+
+export function isChatTool(name: string): boolean {
+  return (CHAT_TOOL_NAMES as readonly string[]).includes(name);
+}
+
 // Ferramentas que criam, editam ou apagam arquivos. No modo chat elas não
 // executam: o loop responde orientando a ativar `/mode code`.
 const CODE_WRITE_TOOLS = new Set([

@@ -17,6 +17,7 @@ import type {
   ImageAttachment,
   ModelOption,
   PermissionState,
+  SpeechResult,
   TranscriptionResult,
   UiMessage,
   VaktorApi,
@@ -55,6 +56,7 @@ const api: VaktorApi = {
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
   transcribeAudio: request =>
     ipcRenderer.invoke(IPC.transcribeAudio, request) as Promise<TranscriptionResult>,
+  speakText: request => ipcRenderer.invoke(IPC.speakText, request) as Promise<SpeechResult>,
   openDiscord: () => ipcRenderer.invoke(IPC.openDiscord) as Promise<{ ok: boolean; error?: string }>,
   getPermissions: () => ipcRenderer.invoke(IPC.permissionsGet) as Promise<PermissionState>,
   savePermissions: settings =>
