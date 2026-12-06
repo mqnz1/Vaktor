@@ -26,7 +26,6 @@ import {
 import { AIRouter } from '../router/index.js';
 import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
-import { PROVIDER_ENV_KEYS } from '../providers/registry.js';
 import { parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
@@ -1232,14 +1231,11 @@ async function main(): Promise<void> {
           && paidError.includes('/models free')
           && dispatches === 1);
 
-        const freePrefix = PROVIDER_ENV_KEYS[freeRef.provider];
-        const freeEnvKey = freePrefix ? `${freePrefix}_API_KEY` : '';
-        const savedFreeKey = freeEnvKey ? process.env[freeEnvKey] : undefined;
-        if (freeEnvKey) process.env[freeEnvKey] = 'smoke-key';
+        budgetRouter.setMode('code');
+        budgetRouter.setModel('echo::claude-opus-4-8');
+        let agentError = '';
         try {
-          budgetRouter.setMode('code');
-          budgetRouter.setModel('echo::claude-opus-4-8');
-          const agentResult = await budgetRouter.complete(
+          await budgetRouter.complete(
             [{ role: 'user', content: 'crie um site simples', timestamp: Date.now() }],
             {
               agentMode: true,
@@ -1249,16 +1245,46 @@ async function main(): Promise<void> {
               maxToolCalls: 1,
             },
           );
-          check('28.3 agente troca modelo pago por grátis no orçamento esgotado',
-            agentResult.text === 'ok'
-            && dispatches >= 2
-            && budgetRouter.getState().activeModel === freeModel);
-        } finally {
-          if (freeEnvKey) {
-            if (savedFreeKey === undefined) delete process.env[freeEnvKey];
-            else process.env[freeEnvKey] = savedFreeKey;
-          }
+        } catch (error) {
+          agentError = error instanceof Error ? error.message : String(error);
         }
+        check('28.3 agente não troca modelo pago por grátis no orçamento esgotado',
+          agentError.includes('Orçamento de créditos esgotado')
+          && agentError.includes('não troca de modelo')
+          && dispatches === 1
+          && budgetRouter.getState().activeModel === 'echo::claude-opus-4-8');
+
+        const errorRouter = new AIRouter({
+          ...loadConfig().router,
+          budgetUsd: 100,
+          enableCache: false,
+        });
+        errorRouter.setModel('echo::claude-opus-4-8');
+        let errorDispatches = 0;
+        (errorRouter as unknown as {
+          dispatch: () => Promise<RouterResponse>;
+        }).dispatch = async () => {
+          errorDispatches += 1;
+          throw new Error('429 rate limit');
+        };
+        let chatError = '';
+        try {
+          await errorRouter.complete(
+            [{ role: 'user', content: 'oi', timestamp: Date.now() }],
+            {
+              agentMode: false,
+              chatMode: true,
+              bypassCache: true,
+              thinking: false,
+            },
+          );
+        } catch (error) {
+          chatError = error instanceof Error ? error.message : String(error);
+        }
+        check('28.4 erro de API não troca o modelo escolhido',
+          chatError.includes('429')
+          && errorDispatches === 1
+          && errorRouter.getState().activeModel === 'echo::claude-opus-4-8');
       }
     }
   } finally {

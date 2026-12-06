@@ -1,17 +1,17 @@
 # Vaktor
 
-**Router de IA com TUI, gestão de créditos, 24 provedores e fallback free-first.**
+**Router de IA com TUI, gestão de créditos, 24 provedores e sem rotação automática de modelo.**
 
 ---
 
 ## Visão geral
 
-O Vaktor é um roteador de modelos para terminal. Ele mantém um catálogo unificado de provedores, prioriza modelos gratuitos quando disponíveis e usa fallback por orçamento e por erro de API.
+O Vaktor é um roteador de modelos para terminal. Ele mantém um catálogo unificado de provedores, prioriza modelos gratuitos no modo auto e mantém o modelo escolhido até você trocar manualmente (ou ativar o Combo).
 
 - **TUI padrão:** Solid/OpenTUI (`src/tui`), com streaming, cancelamento, persistência de sessões e atividade do agente em tempo real (Read/Edit/Bash/Verify, diff viewer e resumo final).
 - **UI legada:** Ink (`VAKTOR_UI=ink`).
 - **Provedores:** 22 no registry (`src/providers/registry.ts`): Puter, Groq, Qronos, Zro, UnoRouter, Kilo, NVIDIA, Gemini, Echo, OpenRouter, Requesty, FreeTheAI, NightRouter, Numes, APInex, DeepAI, VyceAI, Qoder, Token Harbor, OpenCode Zen, Itera Compute e AgentRouter.
-- **Fallback:** modelos grátis primeiro; depois a cadeia fixa `nvidia/nemotron-3.5-lightning-30b-a3b` → `zro::deepseek-v4.1-flash` → `glm-5.3-flash` → `kilo-auto/free` → `k-exaone-2.5:free`.
+- **Modelo estável:** o modelo escolhido não é trocado automaticamente. A rotação só existe no Combo, quando ativado explicitamente.
 - **Provedores grátis preferidos:** `qronos`, `unorouter` e `kilo`. O modelo para prompts triviais é `kilo::kilo-auto/free`.
 - **Orçamento:** global em USD (`CREDIT_BUDGET_USD`), com teto opcional por combo.
 - **Agente:** loop com 19 ferramentas, incluindo browser, verificação e Best-of-N opcional.
@@ -113,7 +113,7 @@ Antes de compartilhar a pasta, **apague o `.env`** — ele contém suas chaves. 
 2. preencher o próprio `.env` gerado pelo script;
 3. digitar `vaktor` em um cmd novo.
 
-O Vaktor usa fallback free-first quando o orçamento acaba. Para trocar de modelo também em erros de API, ative `AUTO_FALLBACK=true` no modo auto.
+O modelo escolhido nunca é trocado automaticamente. Quando o orçamento acaba, modelos pagos ficam bloqueados e os gratuitos continuam liberados; o Combo, se ativado explicitamente, é a única rotação.
 
 ---
 
@@ -448,14 +448,14 @@ Veja o guia completo em [`docs/FINE-TUNING.md`](./docs/FINE-TUNING.md).
 
 O `CreditManager` rastreia cada requisição e estima o custo com base nos preços por 1k tokens de cada modelo. O orçamento é **global** (`CREDIT_BUDGET_USD`, padrão `1.0`); o runtime atual não aplica orçamentos separados por provedor.
 
-### Fallback
+### Combo (rotação explícita)
 
-A ordem efetiva é:
+O modelo escolhido nunca é trocado automaticamente. A rotação só acontece no Combo, quando você o ativa. A ordem efetiva do Combo é:
 
 1. Modelos gratuitos do catálogo com credencial disponível (até 8), priorizando `qronos`, `unorouter` e `kilo`.
 2. Cadeia fixa de reserva: `nvidia/nemotron-3.5-lightning-30b-a3b` → `zro::deepseek-v4.1-flash` → `glm-5.3-flash` → `kilo-auto/free` → `k-exaone-2.5:free`.
 
-Quando o orçamento acaba, o router troca de modelo e notifica a UI. Em erros de API, a troca só acontece com `AUTO_FALLBACK=true` e no modo auto. O combo tem teto próprio (`COMBO_BUDGET_USD` / `COMBO_MAX_COST_PER_REQUEST_USD`).
+Quando o orçamento acaba, modelos pagos ficam bloqueados e os gratuitos continuam liberados. O Combo tem teto próprio (`COMBO_BUDGET_USD` / `COMBO_MAX_COST_PER_REQUEST_USD`).
 
 ### Redução de desperdício
 
@@ -537,14 +537,12 @@ Não é gratuito nem ilimitado. Os custos estimados por token ficam em `src/prov
 | `ENABLE_RESPONSE_CACHE`  | `true`      | Habilita cache de respostas                    |
 | `MAX_CONTEXT_MESSAGES`   | `20`        | Máximo de mensagens no contexto                |
 | `DEFAULT_MODEL`          | `auto`      | Modelo inicial (`auto` ou ID do modelo)        |
-| `FALLBACK_MODEL`         | `claude-haiku-4-5-20251001` | Modelo de fallback                |
 | `IMAGE_API_URL`          | —           | Endpoint OpenAI-compatible de geração de imagens; vazio usa o Pollinations gratuito |
 | `IMAGE_API_KEY`          | —           | Chave do provedor de imagens                   |
 | `IMAGE_MODEL`            | `gpt-image-1` / `flux` | Modelo de imagem; `flux` no fallback gratuito |
 | `IMAGE_PROVIDER`         | —           | Provedor customizado para imagens (`custom:<id>`) |
 | `CREDIT_BUDGET_USD`      | `1.0`       | Orçamento global da sessão (USD)               |
 | `PREFER_FREE_MODELS`     | `true`      | Prioriza modelos gratuitos no modo auto        |
-| `AUTO_FALLBACK`          | `false`     | Troca de modelo em erro de API no modo auto    |
 | `COMBO_ENABLED`          | `false`     | Liga o combo na inicialização                  |
 | `COMBO_MODELS`           | -           | Membros no formato `provider::modelo=peso`     |
 | `COMBO_FALLBACK`         | -           | Lista de fallback do combo                     |
@@ -868,7 +866,7 @@ docs/
 
 ## Decisões de design
 
-- **Multi-provedor com fallback free-first**: o orçamento é global (`CREDIT_BUDGET_USD`). Quando ele acaba, o router tenta os modelos gratuitos primeiro e depois a cadeia fixa; erros de API só trocam de modelo com `AUTO_FALLBACK=true` no modo auto.
+- **Modelo estável por sessão**: o modelo escolhido não muda automaticamente; erros de API e orçamento esgotado param a requisição com mensagem clara. O Combo é a única rotação, e só quando ativado. O orçamento global (`CREDIT_BUDGET_USD`) bloqueia modelos pagos, mas libera grátis.
 - **Roteamento auto**: no modo auto, prioriza modelos gratuitos com credencial disponível (`qronos`, `unorouter`, `kilo`); prompts triviais usam `kilo::kilo-auto/free`.
 - **Estimativa de tokens**: A contagem usa `chars/4` como heurística. Para precisão, considere adicionar `tiktoken` ou `anthropic-tokenizer`.
 - **Cache em memória**: Adequado para sessões de terminal. O cache não persiste entre execuções; as sessões da TUI ficam em `~/.vaktor/sessions.json` e os metadados no banco local.

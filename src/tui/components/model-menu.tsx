@@ -39,8 +39,8 @@ export function ModelMenu(props: ModelMenuProps) {
     {
       id: 'auto',
       description: isAuto()
-        ? '(ativo) roteia com fallback automático'
-        : 'roteia com fallback automático',
+        ? '(ativo) seleciona o modelo automaticamente'
+        : 'seleciona o modelo automaticamente',
     },
     ...props.controller.listModels().map(model => {
       const badges = [

@@ -122,14 +122,6 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
   useEffect(() => {
     router.setOnStateChange(setRouterState);
     router.setOnNotification((msg, type) => notify(msg, type));
-    router.setOnModelSwitch((fromModel, toModel, reason) => {
-      const switchMsg: ChatMessage = {
-        role: 'system',
-        content: `[Model switch] ${fromModel} → ${toModel} (${reason})`,
-        timestamp: Date.now(),
-      };
-      setMessages(prev => [...prev, switchMsg]);
-    });
   }, [router, notify]);
 
   // --- Orquestrador: espelha o store global no estado da UI ---

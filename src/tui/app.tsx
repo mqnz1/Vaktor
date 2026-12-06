@@ -1231,9 +1231,6 @@ export function App(props: AppProps) {
   props.controller.setOnNotification((message, type) => {
     showToast(type === 'warning' ? `⚠ ${message}` : message);
   });
-  props.controller.setOnModelSwitch((from, to, reason) => {
-    showToast(`Auto: ${from} → ${to} (${reason})`);
-  });
 
   return (
     <box

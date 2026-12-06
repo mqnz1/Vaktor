@@ -123,7 +123,6 @@ export interface CreditStats {
 
 export interface RouterConfig {
   defaultModel: ModelSelection;
-  fallbackModel: string;
   budgetUsd: number;
   maxTokensPerRequest: number;
   enableCache: boolean;
@@ -137,8 +136,6 @@ export interface RouterConfig {
   runtimeContext: boolean;
   /** Prioriza modelos gratuitos na seleção automática (padrão: ligado). */
   preferFreeModels?: boolean;
-  /** Permite trocar de modelo automaticamente em caso de erro (padrão: desligado). */
-  autoFallback?: boolean;
   /** Roteamento ponderado com fallback e teto de créditos (Combo). */
   combo?: ComboConfig;
   /** Injeta RESOURCES.md no system prompt (padrão: ligado). */

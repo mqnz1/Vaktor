@@ -184,7 +184,6 @@ export class AIRouter {
   private thinkingCfg: ThinkingConfig;
   private onStateChange?: (state: RouterState) => void;
   private onNotification?: (message: string, type: 'info' | 'warning') => void;
-  private onModelSwitch?: (fromModel: string, toModel: string, reason: string) => void;
   private warnings: string[];
   private comboSpentUsd = 0;
 
@@ -256,10 +255,6 @@ export class AIRouter {
       cb(warning, 'warning');
     }
     this.warnings = [];
-  }
-
-  setOnModelSwitch(cb: (fromModel: string, toModel: string, reason: string) => void): void {
-    this.onModelSwitch = cb;
   }
 
   getState(): RouterState {
@@ -767,11 +762,6 @@ export class AIRouter {
       return TRIVIAL_MODEL;
     }
 
-    // Fallback ativo → usa o fallback
-    if (this.state.isFallbackActive) {
-      return this.config.fallbackModel;
-    }
-
     return this.state.activeModel;
   }
 
@@ -787,14 +777,6 @@ export class AIRouter {
     return chain;
   }
 
-  // Tenta o próximo modelo da chain de fallback
-  private getFallbackModel(currentModel: string): string | null {
-    const chain = this.getFallbackChain();
-    const idx = chain.indexOf(currentModel);
-    if (idx === -1) return chain.find(id => id !== currentModel) ?? null;
-    return chain[idx + 1] ?? null;
-  }
-
   private getProviderId(model: string): ProviderId {
     return ownerOf(model);
   }
@@ -803,13 +785,6 @@ export class AIRouter {
     const msg = err instanceof Error ? err.message : String(err);
     return /\b(400|422)\b/.test(msg) &&
       /budget_tokens|reasoning_effort|reasoning|thinking/i.test(msg);
-  }
-
-  private isAgentFallbackError(err: unknown): boolean {
-    if (err instanceof Error && err.name === 'AbortError') return false;
-    const msg = err instanceof Error ? err.message : String(err);
-    return /\b(401|402|403|404|408|409|413|429|500|502|503|504)\b/.test(msg) ||
-      /payment required|quota|rate limit|too many requests|unauthorized|forbidden|invalid api key|insufficient|billing|credit balance|budget exhausted|orçamento de créditos|orcamento de creditos|sem creditos|fetch failed|network|timeout/i.test(msg);
   }
 
   private missingKeyMessage(provider: ProviderId, model: string): string {
@@ -1069,48 +1044,21 @@ export class AIRouter {
       const systemPrompt = options.systemPromptOverride ?? options.systemPrompt;
 
       try {
-        const fallbackChain = [
-          requestedModel,
-          ...this.getFallbackChain().filter(id =>
-            id !== requestedModel && providerHasCredential(this.getProviderId(id))
-          ),
-        ];
-        let activeModel = requestedModel;
+        // Sem rotação automática: o agente sempre usa o modelo escolhido.
+        // O modelo só muda se o chamador passar outro explicitamente.
         const agentComplete = async (
           messages: ChatMessage[],
           opts?: CompleteOptions,
         ): Promise<RouterResponse> => {
-          const order = [activeModel, ...fallbackChain.filter(id => id !== activeModel)];
-          let lastError: unknown;
-          for (let index = 0; index < order.length; index++) {
-            const model = order[index]!;
-            try {
-              // Chat-only: evita recursão no agente sem mutar o estado global,
-              // que é compartilhado por workers paralelos.
-              const response = await this.complete(messages, {
-                ...opts,
-                agentMode: false,
-                model,
-                provider: this.getProviderId(model),
-              });
-              if (model !== activeModel) {
-                const from = activeModel;
-                activeModel = model;
-                this.state = { ...this.state, activeModel: model };
-                this.onModelSwitch?.(from, model, 'falha na API');
-                this.onNotification?.(
-                  `Rotacionando ${this.getModelName(from)} -> ${this.getModelName(model)}`,
-                  'warning',
-                );
-                this.onStateChange?.(this.getState());
-              }
-              return response;
-            } catch (error) {
-              if (!this.isAgentFallbackError(error)) throw error;
-              lastError = error;
-            }
-          }
-          throw lastError;
+          const model = opts?.model ?? requestedModel;
+          const provider = opts?.provider ?? requestedProvider;
+          // Chat-only: evita recursão no agente sem mutar o estado global.
+          return this.complete(messages, {
+            ...opts,
+            agentMode: false,
+            model,
+            provider,
+          });
         };
         const agentResult = await runAgent(
           lastUserMsg,
@@ -1318,44 +1266,13 @@ export class AIRouter {
     }
 
     // Verifica orçamento antes de enviar. Modelos grátis continuam liberados
-    // porque não consomem créditos. Para modelos pagos, por padrão NÃO troca
-    // sozinho: avisa e para, para o usuário decidir.
+    // porque não consomem créditos. O modelo nunca é trocado automaticamente.
     if (this.creditManager.isOverBudget() && !this.isFreeModelId(modelToUse)) {
-      if (modelOverride) {
-        throw new Error(
-          'Orçamento de créditos esgotado para o modelo selecionado.\n' +
-          'Escolha um modelo grátis com /models free, aumente CREDIT_BUDGET_USD no .env ' +
-          'ou use /credits para ver o consumo.'
-        );
-      }
-      if (this.config.autoFallback === true && this.state.isAutoMode) {
-        const fallback = this.getFallbackModel(this.state.activeModel);
-        if (fallback) {
-          const oldModel = this.state.activeModel;
-          this.onNotification?.(
-            `Credit limit reached. Switching to ${this.getModelName(fallback)}`,
-            'warning'
-          );
-          this.onModelSwitch?.(oldModel, fallback, 'Credit budget reached');
-          this.state = {
-            ...this.state,
-            activeModel: fallback,
-            isFallbackActive: true,
-          };
-          this.onStateChange?.(this.getState());
-        } else {
-          throw new Error(
-            'Credit budget exhausted and no fallback models available.\n' +
-            'Increase the limit in CREDIT_BUDGET_USD in your .env or use /credits to see consumption.'
-          );
-        }
-      } else {
-        throw new Error(
-          'Credit budget exhausted.\n' +
-          'Aumente CREDIT_BUDGET_USD no .env (ou use um modelo grátis com /models) e tente de novo. ' +
-          'Use /credits para ver o consumo.'
-        );
-      }
+      throw new Error(
+        `Orçamento de créditos esgotado para ${this.getModelName(modelToUse)}.\n` +
+        'Aumente CREDIT_BUDGET_USD no .env, escolha um modelo grátis com /models free ' +
+        'ou use /credits para ver o consumo. O Vaktor não troca de modelo automaticamente.'
+      );
     }
 
     const finalModel = modelOverride ?? this.state.activeModel;
@@ -1372,115 +1289,30 @@ export class AIRouter {
       : messages;
     const variant = cacheVariant(plan);
 
-    try {
-      const result = await this.executePlan(
-        finalModel, messages, planMessages, plan, maxTokens, temperature, callOpts, providerOverride,
-      );
-      const final = this.finalizeResult(result, plan, {
-        text: streamedReasoning,
-        ...(streamedReasoningStart ? { startedAt: streamedReasoningStart } : {}),
-      });
+    const result = await this.executePlan(
+      finalModel, messages, planMessages, plan, maxTokens, temperature, callOpts, providerOverride,
+    );
+    const final = this.finalizeResult(result, plan, {
+      text: streamedReasoning,
+      ...(streamedReasoningStart ? { startedAt: streamedReasoningStart } : {}),
+    });
 
-      // Registra uso
-      this.creditManager.record({
-        model: finalModel,
-        inputTokens: final.inputTokens,
-        outputTokens: final.outputTokens,
-        estimatedCostUsd: final.estimatedCostUsd,
-        fromCache: false,
-      });
+    // Registra uso
+    this.creditManager.record({
+      model: finalModel,
+      inputTokens: final.inputTokens,
+      outputTokens: final.outputTokens,
+      estimatedCostUsd: final.estimatedCostUsd,
+      fromCache: false,
+    });
 
-      // Armazena no cache
-      if (!bypassCache && this.config.enableCache) {
-        setCache(planMessages, finalModel, final, variant);
-      }
-
-      this.updateCreditsInState();
-
-      // Verifica se após a resposta o orçamento foi atingido e notifica.
-      // Só troca de modelo quando o fallback automático está habilitado.
-      if (
-        this.config.autoFallback === true &&
-        !modelOverride &&
-        this.creditManager.isOverBudget() &&
-        !this.state.isFallbackActive
-      ) {
-        const fallback = this.getFallbackModel(finalModel);
-        if (fallback) {
-          this.onNotification?.(
-            `Next messages will use ${this.getModelName(fallback)} (limit reached)`,
-            'info'
-          );
-          this.onModelSwitch?.(finalModel, fallback, 'Credit budget reached during response');
-          this.state = {
-            ...this.state,
-            activeModel: fallback,
-            isFallbackActive: true,
-          };
-          this.onStateChange?.(this.getState());
-        }
-      }
-
-      return final;
-    } catch (error) {
-      if (modelOverride) throw error;
-
-      // Se falhou com o modelo atual, tenta o próximo da chain — somente
-      // quando o fallback automático estiver explicitamente habilitado.
-      const fallback = this.getFallbackModel(finalModel);
-      if (fallback && this.config.autoFallback === true && this.state.isAutoMode) {
-        const errorMsg = error instanceof Error ? error.message : String(error);
-        this.onNotification?.(
-          `Error with ${this.getModelName(finalModel)}. Trying ${this.getModelName(fallback)}...`,
-          'warning'
-        );
-        this.onModelSwitch?.(finalModel, fallback, `API error: ${errorMsg}`);
-        this.state = { ...this.state, activeModel: fallback, isFallbackActive: true };
-        this.onStateChange?.(this.getState());
-
-        // Descarta reasoning parcial do modelo que falhou.
-        streamedReasoning = '';
-        streamedReasoningStart = undefined;
-
-        // Refaz o plano para o modelo de fallback
-        const fbPlan = prepareThinking(
-          lastUserMsg,
-          fallback,
-          this.getProviderId(fallback),
-          this.thinkingCfg,
-          useThinking,
-          isTrivialPrompt,
-        );
-        const fbMessages = fbPlan.directive
-          ? this.withThinkingBlock(messages, fbPlan.directive)
-          : messages;
-
-        const fbResult = await this.executePlan(
-          fallback, messages, fbMessages, fbPlan, maxTokens, temperature, callOpts,
-        );
-        const fbFinal = this.finalizeResult(fbResult, fbPlan, {
-          text: streamedReasoning,
-          ...(streamedReasoningStart ? { startedAt: streamedReasoningStart } : {}),
-        });
-
-        this.creditManager.record({
-          model: fallback,
-          inputTokens: fbFinal.inputTokens,
-          outputTokens: fbFinal.outputTokens,
-          estimatedCostUsd: fbFinal.estimatedCostUsd,
-          fromCache: false,
-        });
-
-        if (!bypassCache && this.config.enableCache) {
-          setCache(fbMessages, fallback, fbFinal, cacheVariant(fbPlan));
-        }
-
-        this.updateCreditsInState();
-        return fbFinal;
-      }
-
-      throw error;
+    // Armazena no cache
+    if (!bypassCache && this.config.enableCache) {
+      setCache(planMessages, finalModel, final, variant);
     }
+
+    this.updateCreditsInState();
+    return final;
   }
 
   // === COMBO: execução ===

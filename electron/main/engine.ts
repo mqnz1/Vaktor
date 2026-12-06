@@ -149,13 +149,6 @@ export class VaktorEngine {
       controller.setOnNotification((message, level) => {
         this.emit({ type: 'notice', message, level });
       });
-      controller.setOnModelSwitch((_from, to, reason) => {
-        this.emit({
-          type: 'notice',
-          message: `Modelo alterado para ${to}${reason ? ` (${reason})` : ''}`,
-          level: 'info',
-        });
-      });
       session.update({
         defaultModel: config.router.defaultModel,
         budgetUsd: config.router.budgetUsd,

@@ -79,7 +79,6 @@ export interface TuiController {
   /** Chamada crua com override de modelo (usada pelo orquestrador). */
   complete?(messages: ChatMessage[], opts?: CompleteOptions): Promise<TuiSendResult>;
   setOnNotification(cb: (message: string, type: 'info' | 'warning') => void): void;
-  setOnModelSwitch(cb: (fromModel: string, toModel: string, reason: string) => void): void;
   setAgentEnabled?(on: boolean): void;
   setSkillsEnabled?(on: boolean): void;
   setThinkingMode?(mode: ThinkingMode): void;
@@ -194,10 +193,6 @@ export class RouterController implements TuiController {
 
   setOnNotification(cb: (message: string, type: 'info' | 'warning') => void): void {
     this.router.setOnNotification(cb);
-  }
-
-  setOnModelSwitch(cb: (fromModel: string, toModel: string, reason: string) => void): void {
-    this.router.setOnModelSwitch(cb);
   }
 
   setAgentEnabled(on: boolean): void {

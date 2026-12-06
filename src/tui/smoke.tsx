@@ -59,7 +59,6 @@ class FakeController implements TuiController {
   receivedSignal: AbortSignal | null = null;
   responseDelayMs = 120;
   workdirCalls: string[] = [];
-  private onModelSwitch: ((from: string, to: string, reason: string) => void) | null = null;
 
   getState(): RouterState {
     return this.state;
@@ -73,9 +72,7 @@ class FakeController implements TuiController {
   }
 
   setModel(id: string): void {
-    const from = this.state.activeModel;
     this.state = { ...this.state, activeModel: id, isAutoMode: id === 'auto' };
-    this.onModelSwitch?.(from, id, 'manual');
   }
 
   setMode(mode: AppMode): void {
@@ -197,10 +194,6 @@ class FakeController implements TuiController {
   }
 
   setOnNotification(): void {}
-
-  setOnModelSwitch(cb: (from: string, to: string, reason: string) => void): void {
-    this.onModelSwitch = cb;
-  }
 }
 
 function check(label: string, cond: boolean, detail?: string): void {

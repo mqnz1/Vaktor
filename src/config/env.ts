@@ -289,7 +289,6 @@ export function loadConfig(): AppConfig {
 
   const routerConfig: RouterConfig = {
     defaultModel: getEnv('DEFAULT_MODEL') ?? geminiModel ?? 'auto',
-    fallbackModel: getEnv('FALLBACK_MODEL') ?? 'claude-haiku-4-5-20251001',
     budgetUsd: getEnvNumber('CREDIT_BUDGET_USD', 1.0),
     maxTokensPerRequest: getEnvNumber('MAX_TOKENS_PER_REQUEST', 4096),
     enableCache: getEnvBool('ENABLE_RESPONSE_CACHE', true),
@@ -309,7 +308,6 @@ export function loadConfig(): AppConfig {
     skillsMaxPerRequest: getEnvNumber('SKILLS_MAX_PER_REQUEST', 3),
     runtimeContext: getEnvBool('RUNTIME_CONTEXT', true),
     preferFreeModels: getEnvBool('PREFER_FREE_MODELS', true),
-    autoFallback: getEnvBool('AUTO_FALLBACK', false),
     combo: buildComboConfig(warnings),
     resourcesEnabled: getEnvBool('RESOURCES_ENABLED', true),
     resourcesFile: getResourceFileName(warnings),

@@ -1,7 +1,7 @@
 {
   "name": "vaktor",
   "version": "3.3.32",
-  "description": "Vaktor — AI router com gestão inteligente de créditos e fallback automático de modelos",
+  "description": "Vaktor — AI router com gestão inteligente de créditos e sem rotação automática de modelo",
   "main": "electron/dist/main.mjs",
   "bin": {
     "vaktor": "./dist/index.js"
