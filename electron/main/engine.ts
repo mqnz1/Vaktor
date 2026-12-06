@@ -410,7 +410,7 @@ export class VaktorEngine {
         type: 'error',
         runId,
         message: aborted
-          ? 'Resposta cancelada'
+          ? 'Resposta interrompida. O conteúdo parcial e as etapas executadas foram preservados.'
           : error instanceof Error
             ? error.message
             : String(error),

@@ -1716,7 +1716,7 @@ function failStreaming(event: ChatErrorEvent): void {
   const message = sanitizeMarkdownText(
     stripToolCallMarkup(
       event.aborted
-        ? `${current.raw ? `${current.raw}\n\n` : ''}_Resposta cancelada._`
+        ? `${current.raw ? `${current.raw}\n\n` : ''}Resposta interrompida. O conteúdo parcial e as etapas executadas foram preservados.`
         : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`,
     ),
   );
