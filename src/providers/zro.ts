@@ -18,6 +18,7 @@ const ZRO_BASE_URL = 'https://zro.moonmath.ai/v1';
 const ZRO_TIMEOUT_MS = 180_000;
 const ZRO_CATALOG_TIMEOUT_MS = 15_000;
 const ZRO_MAX_OUTPUT_TOKENS = 64_000;
+const ZRO_RETRY_OUTPUT_TOKENS = 16_000;
 
 interface ZroModelSpec {
   id: string;
@@ -103,6 +104,19 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+/**
+ * O Zro usa `reasoning_effort` e, sem o campo, assume `high`. Em chamadas
+ * sem thinking isso consome o orçamento de saída e pode devolver content vazio.
+ */
+function zroReasoningEffort(thinking: ThinkingArg): string {
+  if (typeof thinking !== 'object') return 'none';
+  const effort = thinking.variant ?? thinking.effort;
+  if (effort === 'minimal') return 'low';
+  if (effort === 'medium') return 'high';
+  if (effort === 'xhigh') return 'max';
+  return effort;
 }
 
 /** Normaliza aliases `zro/ID`, remove duplicatas e marca modelos listados como disponíveis. */
@@ -221,6 +235,7 @@ export async function sendToZro(
         providerName: 'Zro',
         auth: 'bearer',
         maxTokensCap: ZRO_MAX_OUTPUT_TOKENS,
+        extraBody: { reasoning_effort: zroReasoningEffort(thinking) },
       },
     );
   } catch (error) {
@@ -240,8 +255,48 @@ export async function sendToZro(
     throw error;
   }
 
-  if (response.text.trim().length === 0) {
-    throw new Error('Zro: resposta vazia. Confira se o modelo está ativo na conta.');
+  if (response.text.trim().length > 0) return response;
+
+  // Modelos de raciocínio podem consumir todo o max_tokens antes do content.
+  // Repetimos uma vez com orçamento maior, sem reemitir tokens parciais.
+  const retryTokens = Math.min(
+    ZRO_MAX_OUTPUT_TOKENS,
+    Math.max(maxTokens * 2, ZRO_RETRY_OUTPUT_TOKENS),
+  );
+  if (retryTokens > maxTokens) {
+    const retryOpts: ProviderCallOpts | undefined = callOpts
+      ? {
+          ...(callOpts.signal ? { signal: callOpts.signal } : {}),
+          ...(callOpts.onKeyRotation ? { onKeyRotation: callOpts.onKeyRotation } : {}),
+        }
+      : undefined;
+    try {
+      const retry = await sendOpenAiCompatible(
+        messages,
+        modelInfo,
+        retryTokens,
+        apiKey,
+        thinking,
+        temperature,
+        retryOpts,
+        {
+          baseUrl: ZRO_BASE_URL,
+          timeoutMs: ZRO_TIMEOUT_MS,
+          providerName: 'Zro',
+          auth: 'bearer',
+          maxTokensCap: ZRO_MAX_OUTPUT_TOKENS,
+          extraBody: { reasoning_effort: zroReasoningEffort(thinking) },
+        },
+      );
+      if (retry.text.trim().length > 0) return retry;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Zro: resposta vazia e a nova tentativa falhou: ${detail}`);
+    }
   }
-  return response;
+
+  throw new Error(
+    'Zro: resposta vazia após nova tentativa. ' +
+      'Aumente MAX_TOKENS_PER_REQUEST ou reduza o esforço de raciocínio.',
+  );
 }

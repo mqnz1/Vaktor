@@ -48,22 +48,30 @@ export function withTimeout(timeoutMs: number, signal?: AbortSignal): AbortSigna
 export async function fetchWithTimeouts(
   input: Parameters<typeof fetch>[0],
   init: RequestInit,
-  options: { totalTimeoutMs: number; signal?: AbortSignal | undefined },
+  options: {
+    totalTimeoutMs: number;
+    firstByteTimeoutMs?: number | undefined;
+    signal?: AbortSignal | undefined;
+  },
 ): Promise<Response> {
   const total = AbortSignal.timeout(options.totalTimeoutMs);
   const firstByte = new AbortController();
+  const firstByteTimeoutMs = Math.max(
+    1,
+    options.firstByteTimeoutMs ?? FIRST_BYTE_TIMEOUT_MS,
+  );
   const signals = [total, firstByte.signal, ...(options.signal ? [options.signal] : [])];
   let firstByteTimedOut = false;
   const timer = setTimeout(() => {
     firstByteTimedOut = true;
     firstByte.abort();
-  }, FIRST_BYTE_TIMEOUT_MS);
+  }, firstByteTimeoutMs);
 
   try {
     return await fetch(input, { ...init, signal: anySignal(signals) });
   } catch (error) {
     if (firstByteTimedOut) {
-      const timeout = new Error(`Timeout no primeiro byte após ${FIRST_BYTE_TIMEOUT_MS}ms`);
+      const timeout = new Error(`Timeout no primeiro byte após ${firstByteTimeoutMs}ms`);
       timeout.name = 'TimeoutError';
       throw timeout;
     }

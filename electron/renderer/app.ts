@@ -45,6 +45,12 @@ interface FileChange {
   diff: string;
 }
 
+interface AgentActivity {
+  name: string;
+  label: string;
+  status: 'running' | 'ok' | 'error';
+}
+
 interface Streaming {
   runId: string;
   message: UiMessage;
@@ -54,6 +60,8 @@ interface Streaming {
   statusTextEl: HTMLElement;
   toolActivityEl: HTMLElement;
   fileChanges: FileChange[];
+  activities: AgentActivity[];
+  liveStatus: string;
   reasoningEl: HTMLDetailsElement;
   reasoningSummaryEl: HTMLElement;
   reasoningTextEl: HTMLElement;
@@ -588,9 +596,8 @@ function syncThinkingState(target: Streaming): void {
   target.statusEl.hidden = false;
   if (target.article.dataset.mode === 'code') {
     target.statusTextEl.hidden = false;
-    target.statusTextEl.textContent = target.reasoning.trim().length > 0
-      ? 'Raciocinando...'
-      : 'Pensando...';
+    target.statusTextEl.textContent = target.liveStatus
+      || (target.reasoning.trim().length > 0 ? 'Raciocinando...' : 'Pensando...');
   }
 }
 
@@ -711,6 +718,118 @@ function renderSources(target: Streaming): void {
   }
 }
 
+function compactText(value: unknown, limit = 64): string {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > limit ? `${text.slice(0, Math.max(1, limit - 3))}...` : text;
+}
+
+function baseNameOf(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
+  return normalized.split('/').pop() || normalized;
+}
+
+function toolActivityLabel(name: string, args: Record<string, unknown>): string {
+  const file = baseNameOf(args['path'] ?? args['filePath'] ?? args['file_path']);
+  switch (name) {
+    case 'read_file':
+      return file ? `Lendo ${file}` : 'Lendo arquivo';
+    case 'write_file':
+      return file ? `Criando ${file}` : 'Criando arquivo';
+    case 'apply_patch':
+    case 'edit_file':
+      return file ? `Editando ${file}` : 'Editando arquivo';
+    case 'delete_file':
+      return file ? `Removendo ${file}` : 'Removendo arquivo';
+    case 'list_dir':
+    case 'list_files':
+      return 'Listando arquivos';
+    case 'search':
+    case 'search_code': {
+      const query = compactText(args['pattern'] ?? args['query'], 42);
+      return query ? `Buscando "${query}"` : 'Buscando no código';
+    }
+    case 'run_command':
+    case 'cmd_exec':
+      return 'Executando comando';
+    case 'git_status':
+      return 'Verificando git';
+    case 'git_diff':
+      return 'Lendo diff do git';
+    case 'git_commit':
+      return 'Criando commit';
+    case 'create_pr':
+      return 'Criando pull request';
+    case 'npm_install':
+      return 'Instalando dependências';
+    case 'web_search': {
+      const query = compactText(args['query'], 42);
+      return query ? `Pesquisando "${query}"` : 'Pesquisando na web';
+    }
+    case 'web_fetch':
+    case 'browser_navigate':
+      return 'Abrindo página';
+    case 'browser_act':
+      return 'Interagindo com a página';
+    case 'generate_image':
+      return 'Gerando imagem';
+    default:
+      return `Executando ${name}`;
+  }
+}
+
+function setLiveStatus(target: Streaming, text: string): void {
+  target.liveStatus = compactText(text, 94);
+  if (target.article.dataset.mode !== 'code' || target.raw.trim().length > 0) return;
+  target.statusEl.hidden = false;
+  target.statusTextEl.hidden = false;
+  target.statusTextEl.textContent = target.liveStatus;
+}
+
+function pushActivity(
+  target: Streaming,
+  name: string,
+  label: string,
+  status: AgentActivity['status'],
+): void {
+  target.activities.push({ name, label, status });
+  renderToolActivity(target);
+  scrollToBottom();
+}
+
+function markActivity(
+  target: Streaming,
+  name: string,
+  status: AgentActivity['status'],
+): boolean {
+  for (let cursor = target.activities.length - 1; cursor >= 0; cursor -= 1) {
+    const activity = target.activities[cursor];
+    if (activity?.name === name && activity.status === 'running') {
+      activity.status = status;
+      return true;
+    }
+  }
+  return false;
+}
+
+function finishActivity(
+  target: Streaming,
+  name: string,
+  args: Record<string, unknown>,
+  status: AgentActivity['status'],
+): void {
+  if (!markActivity(target, name, status)) {
+    target.activities.push({ name, label: toolActivityLabel(name, args), status });
+  }
+  const running = target.activities.some(activity => activity.status === 'running');
+  if (!running) {
+    target.liveStatus = '';
+    syncThinkingState(target);
+  }
+  renderToolActivity(target);
+  scrollToBottom();
+}
+
 function fileChangeLabel(change: FileChange['change']): string {
   if (change === 'create') return 'criado';
   if (change === 'delete') return 'removido';
@@ -720,51 +839,93 @@ function fileChangeLabel(change: FileChange['change']): string {
 function renderToolActivity(target: Streaming, final = false): void {
   const container = target.toolActivityEl;
   container.replaceChildren();
-  if (target.fileChanges.length === 0) {
+  if (target.activities.length === 0 && target.fileChanges.length === 0) {
     container.hidden = true;
     return;
   }
 
   container.hidden = false;
-  const totalAdded = target.fileChanges.reduce((sum, file) => sum + file.added, 0);
-  const totalRemoved = target.fileChanges.reduce((sum, file) => sum + file.removed, 0);
-  const head = document.createElement('div');
-  head.className = 'tool-activity-head';
-  head.textContent = `${final ? 'Resumo das alterações' : 'Alterações'} (${target.fileChanges.length})`
-    + ` +${totalAdded} -${totalRemoved}`;
-  container.append(head);
 
-  const list = document.createElement('div');
-  list.className = 'tool-change-list';
-  for (const file of target.fileChanges) {
-    const item = document.createElement('div');
-    item.className = 'tool-change';
+  if (target.activities.length > 0) {
+    const failures = target.activities.filter(activity => activity.status === 'error').length;
+    const running = target.activities.some(activity => activity.status === 'running');
+    const trace = document.createElement('details');
+    trace.className = 'agent-trace';
+    trace.open = !final || failures > 0;
 
-    const row = document.createElement('div');
-    row.className = 'tool-change-row';
-    const title = document.createElement('span');
-    title.className = 'tool-change-path';
-    title.textContent = `${fileChangeLabel(file.change)} ${file.path}`;
-    const stats = document.createElement('span');
-    stats.className = 'tool-change-stats';
-    stats.textContent = `+${file.added} -${file.removed}`;
-    row.append(title, stats);
-    item.append(row);
+    const traceSummary = document.createElement('summary');
+    traceSummary.className = 'agent-trace-summary';
+    traceSummary.textContent = `${final ? 'Execução' : running ? 'Executando' : 'Execução'}`
+      + ` (${target.activities.length} etapas)`
+      + (failures > 0 ? ` - ${failures} falha${failures > 1 ? 's' : ''}` : '');
+    trace.append(traceSummary);
 
-    if (file.diff) {
-      const details = document.createElement('details');
-      details.className = 'tool-diff';
-      const summary = document.createElement('summary');
-      summary.textContent = 'ver diff';
-      const diff = document.createElement('pre');
-      diff.textContent = file.diff;
-      details.append(summary, diff);
-      item.append(details);
+    const traceList = document.createElement('div');
+    traceList.className = 'agent-trace-list';
+    const hiddenCount = Math.max(0, target.activities.length - 12);
+    if (hiddenCount > 0) {
+      const note = document.createElement('div');
+      note.className = 'agent-step-note';
+      note.textContent = `+${hiddenCount} etapas anteriores`;
+      traceList.append(note);
     }
-
-    list.append(item);
+    for (const activity of target.activities.slice(-12)) {
+      const step = document.createElement('div');
+      step.className = `agent-step is-${activity.status}`;
+      const dot = document.createElement('span');
+      dot.className = 'agent-step-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'agent-step-label';
+      label.textContent = activity.label;
+      step.append(dot, label);
+      traceList.append(step);
+    }
+    trace.append(traceList);
+    container.append(trace);
   }
-  container.append(list);
+
+  if (target.fileChanges.length > 0) {
+    const totalAdded = target.fileChanges.reduce((sum, file) => sum + file.added, 0);
+    const totalRemoved = target.fileChanges.reduce((sum, file) => sum + file.removed, 0);
+    const head = document.createElement('div');
+    head.className = 'tool-activity-head';
+    head.textContent = `${final ? 'Resumo das alterações' : 'Alterações'} (${target.fileChanges.length})`
+      + ` +${totalAdded} -${totalRemoved}`;
+    container.append(head);
+
+    const list = document.createElement('div');
+    list.className = 'tool-change-list';
+    for (const file of target.fileChanges) {
+      const item = document.createElement('div');
+      item.className = 'tool-change';
+
+      const row = document.createElement('div');
+      row.className = 'tool-change-row';
+      const title = document.createElement('span');
+      title.className = 'tool-change-path';
+      title.textContent = `${fileChangeLabel(file.change)} ${file.path}`;
+      const stats = document.createElement('span');
+      stats.className = 'tool-change-stats';
+      stats.textContent = `+${file.added} -${file.removed}`;
+      row.append(title, stats);
+      item.append(row);
+
+      if (file.diff) {
+        const details = document.createElement('details');
+        details.className = 'tool-diff';
+        const summary = document.createElement('summary');
+        summary.textContent = 'ver diff';
+        const diff = document.createElement('pre');
+        diff.textContent = file.diff;
+        details.append(summary, diff);
+        item.append(details);
+      }
+
+      list.append(item);
+    }
+    container.append(list);
+  }
 }
 
 function readFeedbackMap(): Record<string, MessageFeedback> {
@@ -1061,6 +1222,8 @@ function createStreaming(message: UiMessage): Streaming {
     statusTextEl: statusText,
     toolActivityEl: toolActivity,
     fileChanges: [],
+    activities: [],
+    liveStatus: '',
     reasoningEl: reasoning,
     reasoningSummaryEl: summary,
     reasoningTextEl: reasoningText,
@@ -1240,6 +1403,9 @@ function handleToken(event: ChatTokenEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   if (event.kind === 'reasoning') {
     streaming.reasoning += event.chunk;
+    if (!streaming.activities.some(activity => activity.status === 'running')) {
+      streaming.liveStatus = '';
+    }
   } else {
     streaming.raw += event.chunk;
   }
@@ -1248,33 +1414,78 @@ function handleToken(event: ChatTokenEvent): void {
 
 function handleAgent(event: ChatAgentEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
+  const target = streaming;
   const tool = event.event;
-  if (tool.type !== 'tool_end') return;
-  if (tool.name === 'generate_image' && tool.ok) {
-    const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
-    const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
-    const path = fromArgs || fromPreview;
-    if (path) startImageReveal(streaming, path);
+
+  if (tool.type === 'tool_start') {
+    const label = toolActivityLabel(tool.name, tool.args);
+    pushActivity(target, tool.name, label, 'running');
+    setLiveStatus(target, `${label}...`);
+    return;
   }
-  const meta = tool.meta;
-  if (
-    tool.ok
-    && meta?.path
-    && meta.change
-    && ['write_file', 'edit_file', 'apply_patch', 'delete_file'].includes(tool.name)
-  ) {
-    const fileChange: FileChange = {
-      path: meta.path,
-      change: meta.change,
-      added: typeof meta.added === 'number' ? meta.added : 0,
-      removed: typeof meta.removed === 'number' ? meta.removed : 0,
-      diff: typeof meta.diff === 'string' ? meta.diff : '',
-    };
-    const existing = streaming.fileChanges.find(file => file.path === fileChange.path);
-    if (existing) Object.assign(existing, fileChange);
-    else streaming.fileChanges.push(fileChange);
-    renderToolActivity(streaming);
-    scrollToBottom();
+
+  if (tool.type === 'tool_end') {
+    finishActivity(target, tool.name, tool.args, tool.ok ? 'ok' : 'error');
+    if (tool.name === 'generate_image' && tool.ok) {
+      const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
+      const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
+      const path = fromArgs || fromPreview;
+      if (path) startImageReveal(target, path);
+    }
+    const meta = tool.meta;
+    if (
+      tool.ok
+      && meta?.path
+      && meta.change
+      && ['write_file', 'edit_file', 'apply_patch', 'delete_file'].includes(tool.name)
+    ) {
+      const fileChange: FileChange = {
+        path: meta.path,
+        change: meta.change,
+        added: typeof meta.added === 'number' ? meta.added : 0,
+        removed: typeof meta.removed === 'number' ? meta.removed : 0,
+        diff: typeof meta.diff === 'string' ? meta.diff : '',
+      };
+      const existing = target.fileChanges.find(file => file.path === fileChange.path);
+      if (existing) Object.assign(existing, fileChange);
+      else target.fileChanges.push(fileChange);
+      renderToolActivity(target);
+      scrollToBottom();
+    }
+    return;
+  }
+
+  if (tool.type === 'verify_start') {
+    const label = `Verificando ${compactText(tool.command, 36)}`;
+    pushActivity(target, 'verify', label, 'running');
+    setLiveStatus(target, `${label}...`);
+    return;
+  }
+
+  if (tool.type === 'verify_end') {
+    markActivity(target, 'verify', tool.ok ? 'ok' : 'error');
+    const running = target.activities.some(activity => activity.status === 'running');
+    if (!running) {
+      target.liveStatus = '';
+      syncThinkingState(target);
+    }
+    renderToolActivity(target);
+    return;
+  }
+
+  if (tool.type === 'repair') {
+    setLiveStatus(target, `Corrigindo falhas (${tool.attempt}/${tool.maxAttempts})...`);
+    return;
+  }
+
+  if (tool.type === 'cognition') {
+    if (tool.phase === 'classify') setLiveStatus(target, 'Analisando o pedido...');
+    else if (tool.phase === 'plan') setLiveStatus(target, 'Planejando a execução...');
+    else if (tool.phase === 'execute') setLiveStatus(target, tool.detail || 'Executando etapa...');
+    else if (tool.phase === 'verify') setLiveStatus(target, tool.detail || 'Verificando o resultado...');
+    else if (tool.phase === 'critic') setLiveStatus(target, 'Revisando o resultado...');
+    else if (tool.phase === 'review') setLiveStatus(target, 'Revisando o código...');
+    else if (tool.phase === 'compact') setLiveStatus(target, 'Organizando o contexto...');
   }
 }
 function finishStreaming(result: ChatDone): void {
@@ -1288,6 +1499,7 @@ function finishStreaming(result: ChatDone): void {
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
   current.article.classList.remove('streaming', 'is-thinking');
+  current.liveStatus = '';
   stopStatusWave(current.statusEl);
   rebuildBody(current, renderMarkdownBlocks(current.raw));
   current.statusEl.hidden = true;
@@ -1312,6 +1524,7 @@ function failStreaming(event: ChatErrorEvent): void {
   const current = streaming;
   current.article.classList.remove('streaming', 'is-thinking');
   current.article.classList.add('error');
+  current.liveStatus = '';
   stopStatusWave(current.statusEl);
   current.statusEl.hidden = true;
   current.statusEl.replaceChildren();

@@ -2452,7 +2452,12 @@ async function main(): Promise<void> {
       capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
       capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       return new Response(JSON.stringify({
-        choices: [{ message: { content: 'zro ok' } }],
+        choices: [{
+          message: {
+            content: [{ type: 'text', text: 'zro ok' }],
+            reasoning_content: 'pensei',
+          },
+        }],
         usage: { prompt_tokens: 4, completion_tokens: 2 },
       }), { status: 200 });
     }) as typeof fetch;
@@ -2472,7 +2477,47 @@ async function main(): Promise<void> {
         capturedHeaders['Authorization'] === 'Bearer zro-test' &&
           capturedBody['model'] === 'deepseek-v4.1-flash',
       );
+      check(
+        'Zro desliga reasoning_effort quando thinking esta off',
+        capturedBody['reasoning_effort'] === 'none',
+      );
       check('Zro converte resposta OpenAI', res.text === 'zro ok');
+      check('Zro aceita content em blocos', res.reasoning === 'pensei');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    const bodies: Record<string, unknown>[] = [];
+    let calls = 0;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: '', reasoning_content: 'raciocinio longo' } }],
+          usage: { prompt_tokens: 4, completion_tokens: 256 },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'resposta apos retry' } }],
+        usage: { prompt_tokens: 4, completion_tokens: 8 },
+      }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const res = await sendToZro(
+        [{ role: 'user', content: 'oi', timestamp: 1 }],
+        'deepseek-v4.1-flash',
+        256,
+        'zro-test',
+      );
+      check('Zro repete resposta vazia com mais tokens', calls === 2 && res.text === 'resposta apos retry');
+      check(
+        'Zro aumenta max_tokens no retry',
+        Number(bodies[1]?.['max_tokens']) > Number(bodies[0]?.['max_tokens']),
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -2826,11 +2826,11 @@ select.settings-value {
   animation: statusWave 1.25s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-.status-wave .wave-dot:nth-child(2) {
+.status-wave .wave-dot:nth-of-type(2) {
   animation-delay: 140ms;
 }
 
-.status-wave .wave-dot:nth-child(3) {
+.status-wave .wave-dot:nth-of-type(3) {
   animation-delay: 280ms;
 }
 
@@ -2840,10 +2840,18 @@ select.settings-value {
   65% { transform: translate3d(0, -1px, 0) scale(0.94); opacity: 0.68; }
 }
 
+@keyframes statusWaveSoft {
+  0%, 100% { opacity: 0.35; }
+  35% { opacity: 1; }
+  70% { opacity: 0.6; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .status-wave .wave-dot {
-    animation-duration: 2.2s;
-    animation-timing-function: ease-in-out;
+    animation-name: statusWaveSoft !important;
+    animation-duration: 2.2s !important;
+    animation-timing-function: ease-in-out !important;
+    animation-iteration-count: infinite !important;
   }
 }
 
@@ -2862,16 +2870,16 @@ select.settings-value {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 16px;
-  margin-bottom: 6px;
-  color: #a1a1a6;
-  font-size: 10.5px;
+  min-height: 18px;
+  margin-bottom: 8px;
+  color: #b4b4ba;
+  font-size: 12px;
   letter-spacing: 0.01em;
 }
 
 .status-line .status-text {
-  color: #9c9ca2;
-  font-size: 10.5px;
+  color: #b4b4ba;
+  font-size: 12px;
   letter-spacing: 0.01em;
 }
 
@@ -2942,6 +2950,89 @@ select.settings-value {
 
 .tool-activity[hidden] {
   display: none;
+}
+
+.agent-trace {
+  overflow: hidden;
+  border: 1px solid #232327;
+  border-radius: 8px;
+  background: #121214;
+}
+
+.agent-trace-summary {
+  cursor: pointer;
+  padding: 7px 9px;
+  color: #a1a1a6;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  list-style: none;
+}
+
+.agent-trace-summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-trace-summary::before {
+  content: '›';
+  display: inline-block;
+  margin-right: 6px;
+  color: #6f6f76;
+  transform: rotate(0deg);
+  transition: transform 120ms ease;
+}
+
+.agent-trace[open] > .agent-trace-summary::before {
+  transform: rotate(90deg);
+}
+
+.agent-trace-list {
+  display: grid;
+  gap: 5px;
+  padding: 0 9px 8px;
+}
+
+.agent-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #c9c9c6;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.agent-step-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #74747b;
+}
+
+.agent-step.is-running .agent-step-dot {
+  background: #ffffff;
+  animation: statusWaveSoft 1.25s ease-in-out infinite;
+}
+
+.agent-step.is-ok .agent-step-dot {
+  background: #72c08c;
+}
+
+.agent-step.is-error .agent-step-dot {
+  background: #e07a7a;
+}
+
+.agent-step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-step-note {
+  color: #77777c;
+  font-family: var(--mono);
+  font-size: 9.5px;
 }
 
 .tool-activity-head {

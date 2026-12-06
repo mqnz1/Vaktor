@@ -387,7 +387,7 @@ function hintFor(kind: EchoFailureKind): string | null {
     case 'upstream':
       return 'Falha no provedor de origem; a chamada foi repetida de forma limitada.';
     case 'network':
-      return 'Falha de rede/timeout ao falar com o Echo Free.';
+      return 'Falha de rede/timeout ao falar com o Echo Free. Tente novamente; se persistir, aumente ECHO_TIMEOUT_MS/ECHO_FIRST_BYTE_TIMEOUT_MS.';
     default:
       return null;
   }

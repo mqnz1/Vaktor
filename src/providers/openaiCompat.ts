@@ -57,6 +57,22 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+function contentText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  const parts: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string') {
+      parts.push(item);
+      continue;
+    }
+    const block = asRecord(item);
+    const text = block['text'] ?? block['content'];
+    if (typeof text === 'string' && text.length > 0) parts.push(text);
+  }
+  return parts.join('');
+}
+
 function extractReasoning(data: Record<string, unknown>): string | undefined {
   const choices = data['choices'];
   if (!Array.isArray(choices) || choices.length === 0) return undefined;
@@ -168,8 +184,8 @@ async function readStream(
         if (!Array.isArray(choices) || choices.length === 0) continue;
         const delta = asRecord(asRecord(choices[0])['delta']);
 
-        const text = delta['content'];
-        if (typeof text === 'string' && text.length > 0) {
+        const text = contentText(delta['content']);
+        if (text.length > 0) {
           content += text;
           onToken?.(text);
         }
@@ -340,7 +356,7 @@ export async function sendOpenAiCompatible(
       }
       const choices = Array.isArray(data['choices']) ? data['choices'] : [];
       const message = asRecord(asRecord(choices[0])['message']);
-      content = typeof message['content'] === 'string' ? message['content'] : '';
+      content = contentText(message['content']);
       usage = asRecord(data['usage']);
       reasoning = extractReasoning(data);
     }

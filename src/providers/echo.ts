@@ -32,7 +32,16 @@ import { fetchWithTimeouts, type ProviderCallOpts } from './http.js';
 type ThinkingArg = boolean | ThinkingOptions | undefined;
 
 const ECHO_BASE_URL = 'https://echo.router.merit.systems';
-const ECHO_TIMEOUT_MS = 120_000;
+
+function positiveEnvMs(name: string, fallback: number): number {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+}
+
+// Modelos Anthropic via Echo podem demorar para responder em tarefas grandes.
+// O timeout total vale por tentativa; o primeiro byte cobre cold start/fila.
+const ECHO_TIMEOUT_MS = positiveEnvMs('ECHO_TIMEOUT_MS', 300_000);
+const ECHO_FIRST_BYTE_TIMEOUT_MS = positiveEnvMs('ECHO_FIRST_BYTE_TIMEOUT_MS', 90_000);
 const ANTHROPIC_VERSION = '2023-06-01';
 
 // Modelos de raciocínio: max_completion_tokens (não max_tokens) e sem temperature
@@ -323,7 +332,11 @@ async function postEcho(
         ...extraHeaders,
       },
       body: JSON.stringify(body),
-    }, { totalTimeoutMs: ECHO_TIMEOUT_MS, signal });
+    }, {
+      totalTimeoutMs: ECHO_TIMEOUT_MS,
+      firstByteTimeoutMs: ECHO_FIRST_BYTE_TIMEOUT_MS,
+      signal,
+    });
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
