@@ -250,6 +250,7 @@ const modelList = byId<HTMLElement>('model-list');
 const modelSearch = byId<HTMLInputElement>('model-search');
 const modelFilters = byId<HTMLElement>('model-filters');
 const modelCount = byId<HTMLElement>('model-palette-count');
+const contextMeter = byId<HTMLElement>('context-meter');
 
 let info: AppInfo | null = null;
 let messages: UiMessage[] = [];
@@ -2373,6 +2374,18 @@ function updateStatusDot(): void {
         : 'Pronto, sem chave de API');
 }
 
+function updateContextMeter(context: AppInfo['context']): void {
+  if (!context || context.windowTokens <= 0) {
+    contextMeter.hidden = true;
+    return;
+  }
+  const percent = Math.max(0, Math.min(100, Math.round(context.percent)));
+  contextMeter.hidden = false;
+  contextMeter.textContent = `Contexto ${percent}%`;
+  contextMeter.dataset.level = percent >= 80 ? 'high' : percent >= 60 ? 'warn' : 'normal';
+  contextMeter.title = `${context.tokens} / ${context.windowTokens} tokens · ${context.model}`;
+}
+
 function updateModeUi(): void {
   const code = info?.mode === 'code';
   modeToggle.textContent = code ? 'Código' : 'Chat';
@@ -2406,6 +2419,7 @@ function applyInfo(next: AppInfo | null): void {
   modelOptions = null;
   updateModelBadge();
   updateCognitionToggle();
+  updateContextMeter(next.context);
   updateModeUi();
   updateStatusDot();
   updateSendButton();

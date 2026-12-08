@@ -91,6 +91,13 @@ export interface EngineSnapshot {
     budgetUsd: number;
     percentUsed: number;
   };
+  context?: {
+    tokens: number;
+    windowTokens: number;
+    usableTokens: number;
+    percent: number;
+    model: string;
+  };
 }
 
 export type EngineEvent =
@@ -200,6 +207,7 @@ export class VaktorEngine {
         budgetUsd: current?.credits?.budgetUsd ?? 0,
         percentUsed: current?.credits?.percentUsed ?? 0,
       },
+      ...(current?.context ? { context: current.context } : {}),
     };
   }
 
@@ -257,6 +265,7 @@ export class VaktorEngine {
       provider: model.provider,
       providerLabel: model.providerLabel,
       free: model.free === true,
+      ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
     }));
   }
 

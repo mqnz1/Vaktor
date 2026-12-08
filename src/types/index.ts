@@ -146,6 +146,14 @@ export interface RouterConfig {
   warnings: string[];
 }
 
+export interface ContextUsage {
+  tokens: number;
+  windowTokens: number;
+  usableTokens: number;
+  percent: number;
+  model: string;
+}
+
 export interface RouterState {
   activeModel: string;
   isAutoMode: boolean;
@@ -164,6 +172,7 @@ export interface RouterState {
   securityEnabled: boolean;
   /** Combo ativo (roteamento ponderado + fallback). */
   comboActive?: boolean;
+  context?: ContextUsage;
 }
 
 export interface SendMessageOptions {

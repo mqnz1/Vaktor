@@ -4,6 +4,7 @@ import type {
   AgentConfig,
   ChatMessage,
   CompleteOptions,
+  ContextUsage,
   RouterResponse,
   RouterConfig,
   RouterState,
@@ -12,6 +13,13 @@ import type {
 } from '../types/index.js';
 import { sanitizeMemoryText } from '../memory/index.js';
 import { splitContextWindow, trimMessagesToBudget } from '../context/budget.js';
+import {
+  assessContextUsage,
+  compactContext,
+  isContextLengthExceeded,
+  splitCompactableHistory,
+  type ContextUsageEstimate,
+} from '../context/compactor.js';
 import { vaktorWorkspaceExists, vaktorWorkspacePaths } from '../orchestrator/workspace.js';
 import { CreditManager } from './creditManager.js';
 import { getCached, setCache, isTrivialPrompt } from './cache.js';
@@ -186,6 +194,7 @@ export class AIRouter {
   private onNotification?: (message: string, type: 'info' | 'warning') => void;
   private warnings: string[];
   private comboSpentUsd = 0;
+  private lastContextTokens = 0;
 
   constructor(config: RouterConfig) {
     this.config = config;
@@ -460,7 +469,98 @@ export class AIRouter {
         comboActive: false,
       };
     }
+    const activeModel = this.state.activeModel;
+    const windowTokens = this.modelContextWindow(activeModel);
+    const usableTokens = Math.max(1000, windowTokens - this.config.maxTokensPerRequest);
+    this.state = {
+      ...this.state,
+      context: {
+        tokens: this.lastContextTokens,
+        windowTokens,
+        usableTokens,
+        percent: windowTokens > 0 ? Math.round((this.lastContextTokens / windowTokens) * 100) : 0,
+        model: activeModel,
+      },
+    };
     this.onStateChange?.(this.getState());
+  }
+
+  private modelContextWindow(model: string): number {
+    const found = findModelOwner(model);
+    const windowTokens = found?.model.contextWindow ?? 0;
+    if (windowTokens > 0) return windowTokens;
+    return this.config.contextBudgetTokens > 0 ? this.config.contextBudgetTokens : 32_768;
+  }
+
+  private updateContextState(model: string, usage: ContextUsageEstimate): void {
+    this.lastContextTokens = usage.tokens;
+    const context: ContextUsage = {
+      tokens: usage.tokens,
+      windowTokens: usage.windowTokens,
+      usableTokens: usage.usableTokens,
+      percent: Math.round(usage.percent),
+      model,
+    };
+    this.state = { ...this.state, context };
+    this.onStateChange?.(this.getState());
+  }
+
+  private async compactPayloadForModel(
+    messages: ChatMessage[],
+    model: string,
+    maxTokens: number,
+    aggressive = false,
+  ): Promise<ChatMessage[]> {
+    const windowTokens = this.modelContextWindow(model);
+    const thresholdRatio = aggressive ? 0.6 : 0.8;
+    const keepRecentTurns = aggressive ? 3 : 6;
+    const before = assessContextUsage({
+      messages,
+      windowTokens,
+      reservedOutputTokens: maxTokens,
+      thresholdRatio,
+      model,
+    });
+    this.updateContextState(model, before);
+    if (!before.overThreshold && !aggressive) return messages;
+
+    let result = compactContext(messages, {
+      windowTokens,
+      reservedOutputTokens: maxTokens,
+      thresholdRatio,
+      keepRecentTurns,
+      model,
+      aggressive,
+    });
+    if (result.after.overThreshold || aggressive) {
+      const split = splitCompactableHistory(result.messages, keepRecentTurns * 2);
+      if (split.older.length > 0) {
+        let summary = '';
+        try {
+          summary = await this.summarizeChatSession(split.older);
+        } catch {
+          summary = '';
+        }
+        result = compactContext(result.messages, {
+          windowTokens,
+          reservedOutputTokens: maxTokens,
+          thresholdRatio,
+          keepRecentTurns,
+          model,
+          aggressive,
+          forceSummary: true,
+          ...(summary.trim() ? { summaryText: summary.trim() } : {}),
+        });
+      }
+    }
+    if (result.compacted) {
+      this.onNotification?.(
+        'Contexto compactado automaticamente para continuar dentro do limite do modelo.',
+        'info',
+      );
+    }
+    this.updateContextState(model, result.after);
+    return result.messages;
   }
 
   // Trunca o contexto se estiver muito longo, preservando TODOS os blocos
@@ -1304,14 +1404,27 @@ export class AIRouter {
       useThinking,
       isTrivialPrompt,
     );
+    const compactedMessages = await this.compactPayloadForModel(messages, finalModel, maxTokens, false);
     const planMessages = plan.directive
-      ? this.withThinkingBlock(messages, plan.directive)
-      : messages;
+      ? this.withThinkingBlock(compactedMessages, plan.directive)
+      : compactedMessages;
     const variant = cacheVariant(plan);
 
-    const result = await this.executePlan(
-      finalModel, messages, planMessages, plan, maxTokens, temperature, callOpts, providerOverride,
-    );
+    let result;
+    try {
+      result = await this.executePlan(
+        finalModel, compactedMessages, planMessages, plan, maxTokens, temperature, callOpts, providerOverride,
+      );
+    } catch (error) {
+      if (!isContextLengthExceeded(error)) throw error;
+      const retryMessages = await this.compactPayloadForModel(messages, finalModel, maxTokens, true);
+      const retryPlanMessages = plan.directive
+        ? this.withThinkingBlock(retryMessages, plan.directive)
+        : retryMessages;
+      result = await this.executePlan(
+        finalModel, retryMessages, retryPlanMessages, plan, maxTokens, temperature, callOpts, providerOverride,
+      );
+    }
     const final = this.finalizeResult(result, plan, {
       text: streamedReasoning,
       ...(streamedReasoningStart ? { startedAt: streamedReasoningStart } : {}),
@@ -1331,6 +1444,21 @@ export class AIRouter {
       setCache(planMessages, finalModel, final, variant);
     }
 
+    {
+      const windowTokens = this.modelContextWindow(finalModel);
+      const usableTokens = Math.max(1000, windowTokens - maxTokens);
+      this.lastContextTokens = final.inputTokens;
+      this.state = {
+        ...this.state,
+        context: {
+          tokens: final.inputTokens,
+          windowTokens,
+          usableTokens,
+          percent: windowTokens > 0 ? Math.round((final.inputTokens / windowTokens) * 100) : 0,
+          model: finalModel,
+        },
+      };
+    }
     this.updateCreditsInState();
     return final;
   }

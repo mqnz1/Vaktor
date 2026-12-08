@@ -818,6 +818,21 @@ html[data-platform="win32"] .titlebar {
   flex: 1;
 }
 
+.context-meter {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #6f6f74;
+  white-space: nowrap;
+}
+
+.context-meter[data-level="warn"] {
+  color: #d29922;
+}
+
+.context-meter[data-level="high"] {
+  color: #f85149;
+}
+
 .link-button {
   border: 0;
   padding: 0;

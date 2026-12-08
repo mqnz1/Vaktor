@@ -108,6 +108,13 @@ export interface AppInfo {
   creditBudgetUsd: number;
   cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
+  context?: {
+    tokens: number;
+    windowTokens: number;
+    usableTokens: number;
+    percent: number;
+    model: string;
+  };
   historyId?: string;
   voiceModel: string;
   update?: AppUpdate;
@@ -121,6 +128,7 @@ export interface ModelOption {
   provider: string;
   providerLabel: string;
   free: boolean;
+  contextWindow?: number;
 }
 
 export interface ChatSendResult {

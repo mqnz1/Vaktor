@@ -14,6 +14,12 @@ import {
   splitContextWindow,
   trimMessagesToBudget,
 } from './budget.js';
+import {
+  assessContextUsage,
+  compactContext,
+  isContextLengthExceeded,
+  pruneOldToolOutputs,
+} from './compactor.js';
 import type { ChatMessage } from '../types/index.js';
 
 let failures = 0;
@@ -117,6 +123,53 @@ try {
   ], 100);
   check('mensagem única gigante é truncada', huge[0]?.content.includes('[...] (truncado)') === true);
   check('mensagem truncada não fica vazia', (huge[0]?.content.length ?? 0) > 200);
+
+  // ── Compactador automático por modelo ──────────────────────────────────
+  const recent: ChatMessage[] = Array.from({ length: 12 }, (_item, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: index === 11 ? 'continue a tarefa em src/a.ts' : `turno recente ${index}`,
+    timestamp: 20 + index,
+  }));
+  const compactMessages: ChatMessage[] = [
+    { role: 'system', content: 'regras do sistema', timestamp: 1 },
+    { role: 'user', content: 'objetivo: corrigir src/a.ts', timestamp: 2 },
+    { role: 'assistant', content: 'vou inspecionar src/a.ts e rodar os testes', timestamp: 3 },
+    {
+      role: 'user',
+      content: `## TOOL RESULT (read_file)\noutput:\n${'x'.repeat(8000)}\nerror: falhou ao ler src/a.ts`,
+      timestamp: 4,
+    },
+    ...recent,
+  ];
+  const usage = assessContextUsage({
+    messages: compactMessages,
+    windowTokens: 1000,
+    reservedOutputTokens: 100,
+  });
+  check('compactor estima ocupação da janela', usage.tokens > usage.thresholdTokens && usage.overThreshold);
+
+  const pruned = pruneOldToolOutputs(compactMessages, 12);
+  check('camada 1 poda tool result antigo', pruned.pruned >= 1
+    && pruned.messages.some(message => message.content.includes('saída antiga compactada'))
+    && pruned.messages[pruned.messages.length - 1]?.content === 'continue a tarefa em src/a.ts');
+
+  const compacted = compactContext(compactMessages, {
+    windowTokens: 1000,
+    reservedOutputTokens: 100,
+    forceSummary: true,
+    summaryText: '## Resumo estruturado\n- Objetivo: corrigir src/a.ts',
+  });
+  check('camada 2 resume preservando sistema e recentes',
+    compacted.summarized
+    && compacted.messages[0]?.content === 'regras do sistema'
+    && compacted.messages.some(message => message.content.includes('Contexto compactado automaticamente'))
+    && compacted.messages[compacted.messages.length - 1]?.content === 'continue a tarefa em src/a.ts'
+    && compacted.after.tokens < compacted.before.tokens);
+
+  check('detecta erro de limite de contexto',
+    isContextLengthExceeded(Object.assign(new Error('context length exceeded'), { status: 400 }))
+    && isContextLengthExceeded(Object.assign(new Error('payload too large'), { status: 413 }))
+    && !isContextLengthExceeded(new Error('invalid request')));
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
