@@ -6,6 +6,7 @@ import type { AgentRunSummary, ReasoningPart } from '../../types/index.js';
 import type { AgentEvent } from '../../agent/types.js';
 import { AgentActivity, DiffView } from './agent-activity.js';
 import { MarkdownBlock } from './markdown.js';
+import { deriveStatusFromReasoning, readStatusTags } from '../../text/status.js';
 
 const USER_BG = '#111111';
 const USER_BORDER = '#1e1e1e';
@@ -41,6 +42,17 @@ export interface MessageListProps {
   onRejectConfirm?: () => void;
 }
 
+function assistantContent(content: string): string {
+  return readStatusTags(content).text;
+}
+
+function streamingContext(entry: ChatEntry): string {
+  const fromTag = readStatusTags(entry.content).statuses.at(-1);
+  if (fromTag) return fromTag;
+  const fromReasoning = deriveStatusFromReasoning(entry.reasoning ?? '');
+  return fromReasoning || 'gerando…';
+}
+
 // Bloco de raciocínio (estilo OpenCode): borda à esquerda, texto muted,
 // clicável para recolher/expandir e sem os marcadores [REDACTED].
 function ReasoningBlock(props: {
@@ -49,7 +61,7 @@ function ReasoningBlock(props: {
   streaming?: boolean;
 }) {
   const [open, setOpen] = createSignal(true);
-  const clean = createMemo(() => props.text.replace(/\[REDACTED\]/g, '').trim());
+  const clean = createMemo(() => readStatusTags(props.text.replace(/\[REDACTED\]/g, '')).text.trim());
   const preview = createMemo(() => {
     const text = clean();
     if (text.length <= 160) return text;
@@ -178,7 +190,10 @@ export function MessageList(props: MessageListProps) {
                     {entry.content}
                   </text>
                 ) : (
-                  <MarkdownBlock content={entry.content} streaming={entry.streaming === true} />
+                  <MarkdownBlock
+                    content={assistantContent(entry.content)}
+                    streaming={entry.streaming === true}
+                  />
                 )}
                 {entry.reasoning && (props.showThinking ?? true) ? (
                   <ReasoningBlock
@@ -191,7 +206,7 @@ export function MessageList(props: MessageListProps) {
                 ) : null}
                 {entry.streaming ? (
                   <text fg="#d29922" wrapMode="none" marginTop={1}>
-                    {spinnerFrame()} gerando…
+                    {spinnerFrame()} {streamingContext(entry)}
                   </text>
                 ) : null}
               </box>

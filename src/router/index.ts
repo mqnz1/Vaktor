@@ -1070,6 +1070,10 @@ export class AIRouter {
             provider,
           });
         };
+        const statusOnlySink = options.onAgentEvent ? (): void => {} : undefined;
+        const tokenSink = this.state.appMode === 'code'
+          ? statusOnlySink
+          : options.onToken ?? statusOnlySink;
         const agentResult = await runAgent(
           lastUserMsg,
           incoming.filter(m => m.role !== 'user'),
@@ -1116,11 +1120,11 @@ export class AIRouter {
             ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
             ...(options.cognition ? { cognition: options.cognition } : {}),
             ...(options.signal ? { signal: options.signal } : {}),
+            ...(options.onReasoningToken ? { onReasoningToken: options.onReasoningToken } : {}),
             // No modo code o código já é aplicado aos arquivos; não transmitir
             // tokens evita que blocos de código apareçam temporariamente no chat.
-            ...(options.onToken && this.state.appMode !== 'code'
-              ? { onToken: options.onToken }
-              : {}),
+            // Ainda assim, consumimos o stream para emitir <status> contextual.
+            ...(tokenSink ? { onToken: tokenSink } : {}),
             onEvent: (event: AgentEvent) => {
               options.onAgentEvent?.(event);
               if (event.type === 'tool_end') {

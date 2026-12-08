@@ -1,3 +1,5 @@
+import { stripStatusTags } from './status.js';
+
 const HR_LINE = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
@@ -118,7 +120,7 @@ export function sanitizeMarkdownText(source: string): string {
   if (!source) return source;
 
   const protectedText = protectBlocks(source);
-  let clean = stripInternalTags(protectedText.text)
+  let clean = stripStatusTags(stripInternalTags(protectedText.text))
     .split('\n')
     .filter(line => !HR_LINE.test(line))
     .join('\n')

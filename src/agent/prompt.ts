@@ -218,6 +218,18 @@ function replacePromptPlaceholders(template: string, values: Record<string, stri
     .replace(/\}\}/g, '');
 }
 
+function statusBlock(): string {
+  return [
+    '## ANDAMENTO CONTEXTUAL',
+    'A interface mostra o andamento do trabalho. Quando ajudar, emita uma microatualização curta para esta solicitação específica:',
+    '<status>analisando a página de login</status>',
+    '- Use 2 a 8 palavras concretas, no idioma do usuário, sobre o que está examinando agora: assunto, arquivo, hipótese, página ou objetivo.',
+    '- Nunca use frases genéricas como "pensando", "processando" ou "trabalhando".',
+    '- Emita no máximo uma por mudança real de foco; não narre cada passo e não repita.',
+    '- A tag é interna: a interface a remove. Nunca a escreva na resposta final, em código ou em JSON de ferramenta.',
+  ].join('\n');
+}
+
 function chatProtocolBlock(
   allowedTools: string[] | undefined,
   effectiveTools_: readonly ToolSpec[],
@@ -300,7 +312,7 @@ function composePrompt(options: AgentPromptOptions): string {
   const hasCodeTools = !chatMode
     && (options.allowedTools === undefined || options.allowedTools.length > 0);
 
-  const parts: string[] = [markedIdentity];
+  const parts: string[] = [markedIdentity, statusBlock()];
   if (chatMode && hasChatTools) {
     parts.push(chatProtocolBlock(chatTools, effectiveTools(options)));
   }

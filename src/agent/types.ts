@@ -78,6 +78,7 @@ export type AgentEvent =
       plan?: CognitivePlan;
       memory?: WorkingMemory;
     }
+  | { type: 'status'; text: string }
   | { type: 'assistant_text'; text: string }
   | { type: 'error'; message: string }
   | { type: 'done'; text: string; iterations: number; toolCalls: number };
@@ -144,6 +145,7 @@ export interface AgentOptions {
   thinking?: boolean;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
+  onReasoningToken?: (chunk: string) => void;
   captureDiff?: boolean;
   maxFileBytes?: number;
   maxOutputChars?: number;

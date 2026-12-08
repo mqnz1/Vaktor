@@ -33,6 +33,7 @@ import {
   omitCodeBlocks,
 } from './intent.js';
 import { sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
+import { deriveStatusFromReasoning, readStatusTags, stripStatusTags } from '../text/status.js';
 
 let failures = 0;
 
@@ -128,6 +129,41 @@ async function main(): Promise<void> {
       );
       const internalFence = sanitizeMarkdownText('```html\n<thinking>exemplo</thinking>\n```');
       check('0.0 preserva tags internas dentro de code fence', internalFence.includes('<thinking>exemplo</thinking>'));
+
+      const statusStream = readStatusTags(
+        'Antes<status>analisando a página de login</status>Durante<sta',
+      );
+      check(
+        '0.0 extrai status contextual',
+        statusStream.statuses.join('|') === 'analisando a página de login',
+      );
+      check(
+        '0.0 esconde status completo e parcial',
+        statusStream.text === 'AntesDurante'
+        && !/<\/?status/i.test(statusStream.text)
+        && !statusStream.text.includes('<sta'),
+      );
+      const statusFinal = sanitizeMarkdownText(
+        '<status>validando o formulário</status>\nResposta final',
+      );
+      check(
+        '0.0 remove status do texto final',
+        statusFinal.includes('Resposta final') && !/<status/i.test(statusFinal),
+      );
+      const statusUnclosed = stripStatusTags(
+        '<status>examinando o fluxo\nresposta preservada',
+      );
+      check(
+        '0.0 status sem fechamento não engole a resposta',
+        statusUnclosed.includes('resposta preservada') && !statusUnclosed.includes('examinando'),
+      );
+      const reasoningStatus = deriveStatusFromReasoning(
+        'Primeiro leio o arquivo. Agora vou validar a página de login e o formulário.',
+      );
+      check(
+        '0.0 deriva status do reasoning',
+        reasoningStatus.includes('página de login') && reasoningStatus.length <= 96,
+      );
     }
 
     // 0. intenção de criação, omissão de código e JAILBREAK.md
@@ -173,6 +209,53 @@ async function main(): Promise<void> {
       check('2.2 toolCalls=1', result.toolCalls === 1);
       check('2.3 resultado chega ao modelo', (calls[1] ?? []).some(message => message.content.includes('## TOOL RESULT')));
       check('2.4 eventos de tool', events.some(event => event.type === 'tool_start') && events.some(event => event.type === 'tool_end'));
+    }
+
+    // 2.6 status contextual não interfere no histórico nem na resposta
+    {
+      const calls: ChatMessage[][] = [];
+      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
+        calls.push(messages);
+        return calls.length === 1
+          ? response(`<status>examinando a página de login</status>${toolCall('read_file', { path: 'a.txt' })}`)
+          : response('<status>validando o resultado</status>Resposta final');
+      };
+      const result = await runAgent('analise a página de login', [], complete, baseOptions(root, () => undefined));
+      check('2.6 status não vaza na resposta', result.text === 'Resposta final');
+      check(
+        '2.6 status não entra no histórico',
+        calls.every(messages =>
+          messages
+            .filter(message => message.role === 'assistant')
+            .every(message => !message.content.includes('<status>'))),
+      );
+    }
+
+    // 2.7 status contextual chega em streaming como evento próprio
+    {
+      const events: AgentEvent[] = [];
+      const chunks = ['<sta', 'tus>lendo o ', 'arquivo</status>', 'ok'];
+      const complete = async (
+        _messages: ChatMessage[],
+        opts?: CompleteOptions,
+      ): Promise<RouterResponse> => {
+        for (const chunk of chunks) opts?.onToken?.(chunk);
+        return response('<status>lendo o arquivo</status>ok');
+      };
+      const result = await runAgent(
+        'leia o arquivo',
+        [],
+        complete,
+        baseOptions(root, event => events.push(event), { onToken: () => undefined }),
+      );
+      const statuses = events
+        .filter((event): event is Extract<AgentEvent, { type: 'status' }> => event.type === 'status')
+        .map(event => event.text);
+      check(
+        '2.7 status contextual vira evento sem duplicar',
+        statuses.length === 1 && statuses[0] === 'lendo o arquivo',
+      );
+      check('2.7 status não vaza na resposta final', result.text === 'ok');
     }
 
     // 2.5 tool_end carrega metadados de alteração de arquivo
@@ -593,6 +676,8 @@ async function main(): Promise<void> {
         !system.includes('{{') && !system.includes('}}') && system.includes(root));
       check('20.4 não injeta os blocos antigos de modo/cognição',
         !system.includes('## MODO ATUAL') && !system.includes('AMPLIFICADOR COGNITIVO'));
+      check('20.5 ensina o status contextual no modo code',
+        system.includes('## ANDAMENTO CONTEXTUAL') && system.includes('<status>'));
     }
 
     // 21. placeholders e separação entre Chat e Code
@@ -618,6 +703,8 @@ async function main(): Promise<void> {
         !chatPrompt.includes(root)
         && !/<tool_call/.test(chatPrompt)
         && chatPrompt.includes('modelo-chat via provedor-chat'));
+      check('21.6 Chat também ensina o status contextual',
+        chatPrompt.includes('## ANDAMENTO CONTEXTUAL') && chatPrompt.includes('<status>'));
     }
 
     // 22. pipeline cognitivo completo com classificação automática

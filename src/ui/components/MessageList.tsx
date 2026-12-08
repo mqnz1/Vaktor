@@ -79,6 +79,8 @@ function AgentEventLine({ event }: { event: AgentEvent }): React.ReactElement | 
           <Text bold color="red">{truncate(event.message, 160)}</Text>
         </Box>
       );
+    case 'status':
+      return null;
     case 'assistant_text':
       return <Text dimColor>{truncate(event.text, 160)}</Text>;
     case 'done':

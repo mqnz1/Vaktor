@@ -143,6 +143,8 @@ function AgentEventLine(props: { event: AgentEvent }) {
           <text fg="#8b949e">{truncate(`${event.phase} · ${event.detail}`, 160)}</text>
         </box>
       );
+    case 'status':
+      return null;
     case 'assistant_text':
       return (
         <box flexDirection="row" columnGap={1}>
@@ -188,6 +190,8 @@ function activityLabel(events: readonly AgentEvent[]): string {
         return `corrigindo (${event.attempt}/${event.maxAttempts})`;
       case 'cognition':
         return `${event.phase} · ${event.detail}`;
+      case 'status':
+        return event.text;
       case 'assistant_text':
         return 'concluindo resposta';
       case 'error':

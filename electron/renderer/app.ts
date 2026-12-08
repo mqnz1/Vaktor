@@ -19,6 +19,7 @@ import type {
   VaktorApi,
 } from '../shared/contract.js';
 import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
+import { deriveStatusFromReasoning, readStatusTags } from '../../src/text/status.js';
 import { speechFriendlyText } from '../shared/speech.js';
 import {
   getSoundsEnabled,
@@ -64,6 +65,7 @@ interface Streaming {
   fileChanges: FileChange[];
   activities: AgentActivity[];
   liveStatus: string;
+  modelStatusSeen: boolean;
   reasoningEl: HTMLDetailsElement;
   reasoningSummaryEl: HTMLElement;
   reasoningTextEl: HTMLElement;
@@ -596,20 +598,29 @@ function scrollToBottom(force = false): void {
 }
 
 
+function visibleStreamText(target: Streaming): string {
+  return readStatusTags(stripToolCallMarkup(target.raw)).text;
+}
+
+function contextualStatus(target: Streaming): string {
+  if (target.liveStatus) return target.liveStatus;
+  const fromReasoning = deriveStatusFromReasoning(target.reasoning);
+  if (fromReasoning) return fromReasoning;
+  return target.article.dataset.mode === 'code' ? 'Pensando...' : '';
+}
+
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
 function syncThinkingState(target: Streaming): void {
-  const thinking = target.raw.trim().length === 0;
+  const thinking = visibleStreamText(target).trim().length === 0;
   target.article.classList.toggle('is-thinking', thinking);
   if (!thinking) {
     target.statusEl.hidden = true;
     return;
   }
   target.statusEl.hidden = false;
-  if (target.article.dataset.mode === 'code') {
-    target.statusTextEl.hidden = false;
-    target.statusTextEl.textContent = target.liveStatus
-      || (target.reasoning.trim().length > 0 ? 'Raciocinando...' : 'Pensando...');
-  }
+  const text = contextualStatus(target);
+  target.statusTextEl.hidden = !text;
+  target.statusTextEl.textContent = text;
 }
 
 function extractUrls(text: string): string[] {
@@ -790,11 +801,13 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
 }
 
 function setLiveStatus(target: Streaming, text: string): void {
-  target.liveStatus = compactText(text, 94);
-  if (target.article.dataset.mode !== 'code' || target.raw.trim().length > 0) return;
+  const status = compactText(text, 94);
+  if (!status) return;
+  target.liveStatus = status;
+  if (visibleStreamText(target).trim().length > 0) return;
   target.statusEl.hidden = false;
   target.statusTextEl.hidden = false;
-  target.statusTextEl.textContent = target.liveStatus;
+  target.statusTextEl.textContent = status;
 }
 
 function pushActivity(
@@ -1410,6 +1423,7 @@ function createStreaming(message: UiMessage): Streaming {
     fileChanges: [],
     activities: [],
     liveStatus: '',
+    modelStatusSeen: false,
     reasoningEl: reasoning,
     reasoningSummaryEl: summary,
     reasoningTextEl: reasoningText,
@@ -1556,8 +1570,20 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
 function renderStream(): void {
   if (!streaming) return;
   const stick = isNearBottom();
-  const visible = stripToolCallMarkup(streaming.raw);
-  const visibleReasoning = stripToolCallMarkup(streaming.reasoning);
+  const textView = readStatusTags(stripToolCallMarkup(streaming.raw));
+  const visible = textView.text;
+  const visibleReasoning = readStatusTags(stripToolCallMarkup(streaming.reasoning)).text;
+  if (textView.statuses.length > 0) {
+    streaming.modelStatusSeen = true;
+    setLiveStatus(streaming, textView.statuses.at(-1) ?? '');
+  } else if (
+    !streaming.modelStatusSeen
+    && !streaming.activities.some(activity => activity.status === 'running')
+    && visibleReasoning.trim().length > 0
+  ) {
+    const derived = deriveStatusFromReasoning(visibleReasoning);
+    if (derived) setLiveStatus(streaming, derived);
+  }
   const blocks = renderMarkdownBlocks(visible);
   for (const url of extractUrls(visible)) {
     if (!streaming.sources.some(source => source.url === url)) {
@@ -1589,11 +1615,20 @@ function handleToken(event: ChatTokenEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   if (event.kind === 'reasoning') {
     streaming.reasoning += event.chunk;
-    if (!streaming.activities.some(activity => activity.status === 'running')) {
-      streaming.liveStatus = '';
+    if (
+      !streaming.modelStatusSeen
+      && !streaming.activities.some(activity => activity.status === 'running')
+    ) {
+      const derived = deriveStatusFromReasoning(streaming.reasoning);
+      if (derived) setLiveStatus(streaming, derived);
     }
   } else {
     streaming.raw += event.chunk;
+    const view = readStatusTags(stripToolCallMarkup(streaming.raw));
+    if (view.statuses.length > 0) {
+      streaming.modelStatusSeen = true;
+      setLiveStatus(streaming, view.statuses.at(-1) ?? '');
+    }
   }
   scheduleStreamRender();
 }
@@ -1602,6 +1637,12 @@ function handleAgent(event: ChatAgentEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   const target = streaming;
   const tool = event.event;
+
+  if (tool.type === 'status') {
+    target.modelStatusSeen = true;
+    setLiveStatus(target, tool.text);
+    return;
+  }
 
   if (tool.type === 'tool_start') {
     const label = toolActivityLabel(tool.name, tool.args);
@@ -1665,13 +1706,10 @@ function handleAgent(event: ChatAgentEvent): void {
   }
 
   if (tool.type === 'cognition') {
-    if (tool.phase === 'classify') setLiveStatus(target, 'Analisando o pedido...');
-    else if (tool.phase === 'plan') setLiveStatus(target, 'Planejando a execução...');
-    else if (tool.phase === 'execute') setLiveStatus(target, tool.detail || 'Executando etapa...');
-    else if (tool.phase === 'verify') setLiveStatus(target, tool.detail || 'Verificando o resultado...');
-    else if (tool.phase === 'critic') setLiveStatus(target, 'Revisando o resultado...');
-    else if (tool.phase === 'review') setLiveStatus(target, 'Revisando o código...');
-    else if (tool.phase === 'compact') setLiveStatus(target, 'Organizando o contexto...');
+    const detail = compactText(tool.detail, 94);
+    if ((tool.phase === 'execute' || tool.phase === 'verify') && detail) {
+      setLiveStatus(target, detail);
+    }
   }
 }
 function finishStreaming(result: ChatDone): void {
@@ -1684,13 +1722,14 @@ function finishStreaming(result: ChatDone): void {
         : 'A execução terminou sem uma resposta final.')
     : 'Sem resposta do modelo.';
   current.raw = sanitizeMarkdownText(
-    stripToolCallMarkup(result.text || current.raw || noText),
+    readStatusTags(stripToolCallMarkup(result.text || current.raw || noText)).text,
   );
-  current.reasoning = stripToolCallMarkup(result.reasoning || current.reasoning);
+  current.reasoning = readStatusTags(stripToolCallMarkup(result.reasoning || current.reasoning)).text;
   current.message.content = current.raw;
   if (current.reasoning) current.message.reasoning = current.reasoning;
   current.article.classList.remove('streaming', 'is-thinking');
   current.liveStatus = '';
+  current.modelStatusSeen = false;
   stopStatusWave(current.statusEl);
   rebuildBody(current, renderMarkdownBlocks(current.raw));
   current.statusEl.hidden = true;
@@ -1719,12 +1758,11 @@ function failStreaming(event: ChatErrorEvent): void {
   stopStatusWave(current.statusEl);
   current.statusEl.hidden = true;
   current.statusEl.replaceChildren();
+  const partial = readStatusTags(stripToolCallMarkup(current.raw)).text;
   const message = sanitizeMarkdownText(
-    stripToolCallMarkup(
-      event.aborted
-        ? `${current.raw ? `${current.raw}\n\n` : ''}Resposta interrompida. O conteúdo parcial e as etapas executadas foram preservados.`
-        : `${current.raw ? `${current.raw}\n\n` : ''}${event.message}`,
-    ),
+    event.aborted
+      ? `${partial ? `${partial}\n\n` : ''}Resposta interrompida. O conteúdo parcial e as etapas executadas foram preservados.`
+      : `${partial ? `${partial}\n\n` : ''}${event.message}`,
   );
   current.message.content = message;
   current.message.error = true;

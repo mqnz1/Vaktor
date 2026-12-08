@@ -20,6 +20,7 @@ import {
 } from '../providers/catalog.js';
 import type { ProviderId, ThinkingConfig, ThinkingEffort, ThinkingMode } from '../thinking/types.js';
 import type { ComboConfig, ComboMember } from '../router/combo.js';
+import { stripStatusTags } from '../text/status.js';
 
 export interface TuiModelEntry {
   id: string;
@@ -164,7 +165,7 @@ export class RouterController implements TuiController {
       ...(opts?.images && opts.images.length > 0 ? { images: opts.images } : {}),
     });
     return {
-      text: res.text,
+      text: stripStatusTags(res.text),
       model: res.model,
       ...(res.reasoning ? { reasoning: res.reasoning } : {}),
       ...(res.reasoningParts ? { reasoningParts: res.reasoningParts } : {}),
@@ -183,7 +184,7 @@ export class RouterController implements TuiController {
   ): Promise<TuiSendResult> {
     const res = await this.router.complete(messages, opts);
     return {
-      text: res.text,
+      text: stripStatusTags(res.text),
       model: res.model,
       ...(res.reasoning ? { reasoning: res.reasoning } : {}),
       ...(res.reasoningParts ? { reasoningParts: res.reasoningParts } : {}),

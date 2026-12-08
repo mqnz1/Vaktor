@@ -55,6 +55,7 @@ import {
 } from './cognition.js';
 import type { CognitivePlan, WorkingMemory } from './cognition-types.js';
 import { sanitizeMarkdownText } from '../text/sanitize.js';
+import { readStatusTags, stripStatusTags } from '../text/status.js';
 import { isChatTool, isCodeWriteTool, withAgentTools } from './tools/index.js';
 import {
   formatCodeQualityFeedback,
@@ -538,6 +539,22 @@ export async function runAgent(
       });
     }
 
+    let statusBuffer = '';
+    let statusCount = 0;
+    const tokenSink = options.onToken;
+    const onToken = tokenSink
+      ? (chunk: string): void => {
+          statusBuffer += chunk;
+          const view = readStatusTags(statusBuffer);
+          for (let index = statusCount; index < view.statuses.length; index += 1) {
+            const text = view.statuses[index];
+            if (text) emit({ type: 'status', text });
+          }
+          statusCount = view.statuses.length;
+          tokenSink(chunk);
+        }
+      : undefined;
+
     let response;
     try {
       response = await complete(messages, {
@@ -548,7 +565,8 @@ export async function runAgent(
         ...(options.model ? { model: options.model } : {}),
         ...(options.provider ? { provider: options.provider } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.onToken ? { onToken: options.onToken } : {}),
+        ...(onToken ? { onToken } : {}),
+        ...(options.onReasoningToken ? { onReasoningToken: options.onReasoningToken } : {}),
       });
     } catch (error) {
       throw classifyAgentError(error, options.provider);
@@ -557,9 +575,10 @@ export async function runAgent(
     accumulate(response);
     lastModel = response.model;
     const beforeAssistant = [...messages];
-    messages.push({ role: 'assistant', content: response.text, timestamp: Date.now() });
+    const assistantText = stripStatusTags(response.text);
+    messages.push({ role: 'assistant', content: assistantText, timestamp: Date.now() });
 
-    const parsed = parseToolCalls(response.text);
+    const parsed = parseToolCalls(assistantText);
     if (parsed.errors.length > 0) {
       const message = parsed.errors.join('\n');
       emit({ type: 'error', message });
@@ -573,7 +592,7 @@ export async function runAgent(
     }
 
     if (parsed.calls.length === 0) {
-      let finalText = (parsed.rest || response.text).trim();
+      let finalText = (parsed.rest || assistantText).trim();
       if (!finalText) finalText = 'Não consegui produzir uma resposta final.';
 
       // Best-of-N só para resposta final, sem tool calls, em tarefa difícil.

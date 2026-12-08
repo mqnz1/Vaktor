@@ -49,6 +49,7 @@ export type AgentEventPayload =
       plan?: CognitivePlan;
       memory?: WorkingMemory;
     }
+  | { type: 'status'; text: string }
   | { type: 'assistant_text'; text: string }
   | { type: 'error'; message: string }
   | { type: 'done'; text: string; iterations: number; toolCalls: number };

@@ -123,6 +123,7 @@ export function condenseEvents(events: readonly AgentEvent[]): AgentEvent[] {
   const out: AgentEvent[] = [];
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
+    if (event.type === 'status') continue;
     if (event.type === 'tool_start') {
       const finished = events
         .slice(i + 1)
