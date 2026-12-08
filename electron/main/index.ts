@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,15 @@ import {
   updateCheckIntervalMs,
   type UpdateInfo,
 } from '../../src/update/index.js';
+import {
+  customProvidersFile,
+  ensureCustomProvidersTemplate,
+  loadCustomProviders,
+  readCustomProvidersFile,
+  refreshCustomProviderModels,
+  syncCustomProviderRegistry,
+  type CustomProviderConfig,
+} from '../../src/providers/custom.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import { preloadPromptTemplates } from '../../src/agent/prompt.js';
 import { redactSecrets } from '../../src/mcp/security.js';
@@ -46,6 +55,7 @@ import type {
   ChatRevertResult,
   CommandResult,
   CmdResult,
+  CustomProviderView,
   HistoryConversation,
   ImageAttachment,
   ModelOption,
@@ -417,6 +427,83 @@ function sanitizeOrchestrationResult<T extends { events: OrchestrationEvent[]; f
     ...(error ? { error: redactSecrets(error) } : {}),
     events: events.map(sanitizeOrchestrationEvent),
   } as T;
+}
+
+function customProviderView(provider: CustomProviderConfig): CustomProviderView {
+  return {
+    id: provider.id,
+    ...(provider.externalId !== undefined ? { externalId: provider.externalId } : {}),
+    name: provider.name,
+    providerApi: provider.baseUrl,
+    ...(provider.chatApi ? { chatApi: provider.chatApi } : {}),
+    models: provider.models,
+    modelCount: provider.models.length,
+    hasApiKey: Boolean(provider.apiKey),
+    keyCount: provider.apiKeys.length > 0 ? provider.apiKeys.length : provider.apiKey ? 1 : 0,
+    headerNames: Object.keys(provider.headers ?? {}),
+  };
+}
+
+let providersWatcher: FSWatcher | null = null;
+let providersWatchTimer: ReturnType<typeof setTimeout> | null = null;
+let providersReloading = false;
+
+async function reloadCustomProviders(): Promise<void> {
+  if (providersReloading) return;
+  providersReloading = true;
+  try {
+    const read = readCustomProvidersFile();
+    if (read.error) {
+      const message = redactSecrets(read.error);
+      settings.appendLog('error', `providers.json: ${message}`);
+      send(IPC.eventProvidersChanged, { path: customProvidersFile(), count: read.providers.length, error: message });
+      return;
+    }
+    const refreshed = await refreshCustomProviderModels({ force: true });
+    syncCustomProviderRegistry();
+    send(IPC.eventProvidersChanged, { path: customProvidersFile(), count: refreshed.providers.length });
+    sendInfo();
+  } catch (error) {
+    const message = redactSecrets(error instanceof Error ? error.message : String(error));
+    settings.appendLog('error', `providers.json: ${message}`);
+    send(IPC.eventProvidersChanged, { path: customProvidersFile(), count: 0, error: message });
+  } finally {
+    providersReloading = false;
+  }
+}
+
+function scheduleProvidersReload(): void {
+  if (providersWatchTimer) clearTimeout(providersWatchTimer);
+  providersWatchTimer = setTimeout(() => {
+    providersWatchTimer = null;
+    void reloadCustomProviders();
+  }, 300);
+}
+
+function startProvidersWatcher(): void {
+  if (providersWatcher) return;
+  try {
+    ensureCustomProvidersTemplate();
+  } catch {
+    // A criação é tentada novamente ao abrir o arquivo pela UI.
+  }
+  try {
+    providersWatcher = watch(settings.providersPath, { persistent: false }, () => scheduleProvidersReload());
+    providersWatcher.on('error', () => {
+      providersWatcher = null;
+    });
+  } catch {
+    try {
+      providersWatcher = watch(dataDir, { persistent: false }, (_event, filename) => {
+        if (!filename || filename.toString() === 'providers.json') scheduleProvidersReload();
+      });
+      providersWatcher.on('error', () => {
+        providersWatcher = null;
+      });
+    } catch {
+      providersWatcher = null;
+    }
+  }
 }
 
 function handleEngineEvent(event: EngineEvent): void {
@@ -1013,10 +1100,22 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       "document.getElementById('open-api-keys')?.click(); true",
     );
     await new Promise(resolveSmoke => setTimeout(resolveSmoke, 250));
-    checks.apiEditor = await target.webContents.executeJavaScript(`(() => ({
-      open: document.getElementById('api-editor')?.hidden === false,
-      rows: document.querySelectorAll('.api-key-row').length
-    }))()`);
+    checks.apiEditor = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const open = document.getElementById('api-editor')?.hidden === false;
+      const rows = document.querySelectorAll('.api-key-row').length;
+      document.querySelectorAll('.api-key-row').forEach(row => row.remove());
+      document.getElementById('api-save')?.click();
+      await sleep(900);
+      document.getElementById('open-api-keys')?.click();
+      await sleep(500);
+      return {
+        open,
+        rows,
+        clearedRows: document.querySelectorAll('.api-key-row').length,
+        emptyVisible: Boolean(document.querySelector('.api-key-empty'))
+      };
+    })()`);
 
     await target.webContents.executeJavaScript(
       "document.getElementById('settings-close')?.click(); true",
@@ -1409,6 +1508,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && Boolean(updateUiCheck.badgeVisible)
       && Boolean(apiCheck.open)
       && Number(apiCheck.rows) > 0
+      && Number(apiCheck.clearedRows) === 0
+      && Boolean(apiCheck.emptyVisible)
       && Boolean(menuCheck.open)
       && Boolean(menuCheck.labels)
       && menuCheck.actions.join(',') === 'copiar,ouvir,like,dislike,regenerar'
@@ -1702,6 +1803,22 @@ function registerIpc(): void {
     return currentInfo();
   });
 
+  ipcMain.handle(IPC.providersOpen, async (): Promise<{ path: string }> => {
+    const path = ensureCustomProvidersTemplate();
+    if (process.platform === 'win32') {
+      const child = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: false });
+      child.unref();
+    } else {
+      const error = await shell.openPath(path);
+      if (error) throw new Error(error);
+    }
+    scheduleProvidersReload();
+    return { path };
+  });
+
+  ipcMain.handle(IPC.providersList, (): CustomProviderView[] =>
+    loadCustomProviders().map(customProviderView));
+
   ipcMain.handle(IPC.voiceModelSet, (_event, value: unknown) => {
     const requested = typeof value === 'string' ? value.trim().slice(0, 80) : '';
     const model = requested.toLowerCase() === 'auto' ? '' : requested;
@@ -1843,6 +1960,9 @@ if (!app.requestSingleInstanceLock()) {
       join(process.cwd(), '.env.example'),
     ]);
     process.env.VAKTOR_DATA_DIR = dataDir;
+    if (!process.env.VAKTOR_PROVIDERS_FILE) {
+      process.env.VAKTOR_PROVIDERS_FILE = settings.providersPath;
+    }
     process.env.VAKTOR_ENV_FILE = configPath;
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     settings.applyStoredSecrets();
@@ -1864,6 +1984,8 @@ if (!app.requestSingleInstanceLock()) {
 
     settings.appendLog('vaktor', `iniciando ${app.getVersion()} data=${dataDir} workdir=${workdir}`);
     registerIpc();
+    startProvidersWatcher();
+    void reloadCustomProviders();
     const engineTask = Promise.resolve().then(() => initEngine());
     await createWindow();
     void preloadPromptTemplates()
@@ -1901,6 +2023,8 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     event.preventDefault();
     for (const [id] of approvalWaiters) finishApproval(id, false);
+    if (providersWatchTimer) clearTimeout(providersWatchTimer);
+    providersWatcher?.close();
     if (updateTimer) clearInterval(updateTimer);
     cmd?.cancel();
     engine?.dispose();

@@ -184,10 +184,13 @@
 
         <div class="api-editor" id="api-editor" hidden>
           <button class="back-button" id="api-back" type="button">Voltar</button>
-          <p class="settings-hint">As chaves ficam em <span id="api-data-dir">%LOCALAPPDATA%\Vaktor</span> e são protegidas pelo safeStorage quando disponível. O gerenciamento e a persistência são feitos somente dentro do Vaktor.</p>
+          <p class="settings-hint">As chaves internas ficam em <span id="api-data-dir">%LOCALAPPDATA%\Vaktor</span> e são protegidas pelo safeStorage quando disponível. Provedores personalizados ficam em <span id="providers-path">providers.json</span>.</p>
           <div class="api-key-list" id="api-key-list"></div>
-          <button class="button wide" id="api-key-add" type="button">Adicionar chave personalizada</button>
-          <button class="button primary wide" id="api-save" type="button">Salvar chaves</button>
+          <div class="custom-provider-list" id="custom-provider-list"></div>
+          <div class="modal-actions">
+            <button class="button secondary" id="api-key-add" type="button" title="Abrir providers.json no editor padrão">Adicionar chave personalizada</button>
+            <button class="button primary" id="api-save" type="button">Salvar chaves</button>
+          </div>
         </div>
         </aside>
       </div>

@@ -316,6 +316,25 @@ export interface ApiKeyEntry {
   pool?: string;
 }
 
+export interface CustomProviderView {
+  id: string;
+  externalId?: number;
+  name: string;
+  providerApi: string;
+  chatApi?: string;
+  models: string[];
+  modelCount: number;
+  hasApiKey: boolean;
+  keyCount: number;
+  headerNames: string[];
+}
+
+export interface ProvidersChangedEvent {
+  path: string;
+  count: number;
+  error?: string;
+}
+
 export interface TranscriptionRequest {
   audio: ArrayBuffer;
   mimeType: string;
@@ -371,6 +390,8 @@ export const IPC = {
   historyDelete: 'vaktor:history-delete',
   apiKeysList: 'vaktor:api-keys-list',
   apiKeysSave: 'vaktor:api-keys-save',
+  providersOpen: 'vaktor:providers-open',
+  providersList: 'vaktor:providers-list',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
   speakText: 'vaktor:speak-text',
@@ -391,6 +412,7 @@ export const IPC = {
   eventApproval: 'vaktor:event-approval',
   eventNotice: 'vaktor:event-notice',
   eventOrchestrator: 'vaktor:event-orchestrator',
+  eventProvidersChanged: 'vaktor:event-providers-changed',
 } as const;
 
 export interface ChatTokenEvent {
@@ -442,6 +464,8 @@ export interface VaktorApi {
   deleteHistory(id: string): Promise<HistoryConversation[]>;
   listApiKeys(): Promise<ApiKeyEntry[]>;
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
+  openProvidersFile(): Promise<{ path: string }>;
+  listCustomProviders(): Promise<CustomProviderView[]>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
   speakText(request: SpeechRequest): Promise<SpeechResult>;
@@ -462,4 +486,5 @@ export interface VaktorApi {
   onApproval(cb: (request: ApprovalRequest) => void): () => void;
   onNotice(cb: (event: ChatNoticeEvent) => void): () => void;
   onOrchestrator(cb: (event: OrchestrationEvent) => void): () => void;
+  onProvidersChanged(cb: (event: ProvidersChangedEvent) => void): () => void;
 }

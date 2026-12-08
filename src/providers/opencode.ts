@@ -188,7 +188,16 @@ interface CallParts {
 
 async function readError(res: Response, label: string): Promise<Error> {
   const text = await res.text().catch(() => '');
-  return new Error(`OpenCode Zen error (${label}): ${res.status} - ${redactSecrets(text).slice(0, 400)}`);
+  const clean = redactSecrets(text).slice(0, 400);
+  if (res.status === 429 && /FreeUsageLimitError|free usage limit/i.test(text)) {
+    return Object.assign(
+      new Error(
+        'OpenCode Zen: limite gratuito atingido (429 FreeUsageLimitError). Modelos gratuitos fora da CLI oficial do OpenCode exigem assinatura ou provedor compatível; não vou rotacionar o pool.',
+      ),
+      { status: 429 },
+    );
+  }
+  return Object.assign(new Error(`OpenCode Zen error (${label}): ${res.status} - ${clean}`), { status: res.status });
 }
 
 /* ── Formato 1: chat/completions (Bearer) ── */

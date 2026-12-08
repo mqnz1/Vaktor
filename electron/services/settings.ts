@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { safeStorage } from 'electron';
 import { normalizeToolPermissions, type ToolPermissions } from '../../src/tools/permissions.js';
@@ -123,6 +124,7 @@ export class SettingsStore {
   readonly settingsPath: string;
   readonly secretsPath: string;
   readonly legacySecretsPath: string;
+  readonly providersPath: string;
   readonly runsDir: string;
   readonly logsDir: string;
 
@@ -130,6 +132,7 @@ export class SettingsStore {
     this.settingsPath = join(dataDir, 'settings.ini');
     this.secretsPath = join(dataDir, 'secrets.bin');
     this.legacySecretsPath = join(dataDir, 'secrets.json');
+    this.providersPath = join(dataDir, 'providers.json');
     this.runsDir = join(dataDir, 'runs');
     this.logsDir = join(dataDir, 'logs');
   }
@@ -144,6 +147,16 @@ export class SettingsStore {
     // Remove o arquivo legado de edição externa. As chaves agora vivem
     // exclusivamente no armazenamento seguro interno do Vaktor.
     rmSync(join(this.dataDir, 'api-keys.txt'), { force: true });
+    if (!existsSync(this.providersPath)) {
+      const legacyProviders = join(homedir(), '.vaktor', 'providers.json');
+      if (existsSync(legacyProviders)) {
+        try {
+          copyFileSync(legacyProviders, this.providersPath);
+        } catch {
+          // Migração best-effort; o arquivo legado continua no lugar antigo.
+        }
+      }
+    }
     if (!existsSync(this.settingsPath)) {
       const template = templateCandidates.find(candidate => existsSync(candidate));
       if (template) {
@@ -331,6 +344,8 @@ export class SettingsStore {
 
   listApiKeys(): ApiKeyEntry[] {
     const secrets = this.readSecrets();
+    const cleared = this.getSetting('API_KEYS_CLEARED') === '1' && Object.keys(secrets).length === 0;
+    if (cleared) return [];
     const entries: ApiKeyEntry[] = KNOWN_KEYS.map(entry => ({
       ...entry,
       value: secrets[entry.key] ?? '',
@@ -361,6 +376,7 @@ export class SettingsStore {
       if (pool) secrets[poolKeyFor(key)] = pool;
     }
     this.saveSecrets(secrets);
+    this.setSetting('API_KEYS_CLEARED', Object.keys(secrets).length === 0 ? '1' : null);
   }
 
   appendLog(stream: 'vaktor' | 'error', message: string): void {

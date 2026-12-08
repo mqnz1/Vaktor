@@ -277,8 +277,38 @@ async function fetchDeepAICode(
   }
 }
 
+function deepaiCodeLaneVersion(): string {
+  const configured = process.env['DEEPAI_CODE_LANE_VERSION']?.trim();
+  return configured && /^\d+$/.test(configured) ? configured : '9';
+}
+
+function deepaiCodeCustomHeaders(): Record<string, string> {
+  const raw = process.env['DEEPAI_CODE_HEADERS']?.trim();
+  if (!raw) return {};
+  try {
+    const parsed = asRecord(JSON.parse(raw));
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && name.trim()) headers[name.trim().slice(0, 100)] = value.trim().slice(0, 500);
+    }
+    return headers;
+  } catch {
+    return {};
+  }
+}
+
+function errorWithStatus(message: string, status: number): Error {
+  return Object.assign(new Error(message), { status });
+}
+
 async function deepaiCodeError(res: Response, label: string): Promise<Error> {
   const raw = await res.text().catch(() => '');
+  if (res.status === 426 || raw.includes('lane_version_unsupported')) {
+    return errorWithStatus(
+      'DeepAI Code: versão/lane não suportada (426 lane_version_unsupported). Atualize para a lane atual (DEEPAI_CODE_LANE_VERSION=9) ou ajuste os headers do provedor; a troca de chave não resolve.',
+      426,
+    );
+  }
   if (res.status === 403 && raw.includes('social_login_required')) {
     return new Error(
       'DeepAI Code exige login social (Google/Apple). Entre no app DeepAI Code com Google ou Apple e use a chave dessa conta em DEEPAI_CODE_API_KEY.',
@@ -442,10 +472,13 @@ async function sendToDeepAICode(
     .filter(message => message.role === 'user' || message.role === 'assistant')
     .map(message => ({ role: message.role as 'user' | 'assistant', content: openAiContent(message) }));
   const requestedMax = Math.max(1, Math.min(maxTokens, entry.maxTokens));
+  const customHeaders = deepaiCodeCustomHeaders();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...customHeaders,
+    'User-Agent': customHeaders['User-Agent'] ?? 'DeepAI-Code/0.3.58',
     'api-key': key,
-    'X-DeepAI-Code-Theos': '4',
+    'X-DeepAI-Code-Theos': deepaiCodeLaneVersion(),
     'X-DeepAI-Code-Instance': DEEPAI_INSTANCE,
     ...(await deepaiMachineHeaders()),
   };

@@ -5,7 +5,7 @@
 // (ou VAKTOR_PROVIDERS_FILE), com permissão restrita. O arquivo nunca é
 // logado e a chave não entra em mensagens enviadas ao modelo.
 // =============================================================
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ChatMessage, RouterResponse } from '../types/index.js';
@@ -27,10 +27,14 @@ export type CustomProviderType = 'openai' | 'anthropic';
 
 export interface CustomProviderConfig {
   id: `custom:${string}`;
+  externalId?: number;
   name: string;
   baseUrl: string;
+  chatApi?: string;
   type: CustomProviderType;
   apiKey: string;
+  apiKeys: string[];
+  headers: Record<string, string>;
   models: string[];
   createdAt: number;
   updatedAt: number;
@@ -41,6 +45,9 @@ export interface CustomProviderDraft {
   baseUrl: string;
   type: CustomProviderType;
   apiKey: string;
+  apiKeys?: string[];
+  headers?: Record<string, string>;
+  chatApi?: string;
 }
 
 export interface CustomProviderValidation {
@@ -52,7 +59,7 @@ export interface CustomProviderValidation {
 
 interface StoredProviders {
   version: 1;
-  providers: CustomProviderConfig[];
+  providers: Array<Record<string, unknown>>;
 }
 
 const DEFAULT_INPUT_COST = 0.002;
@@ -102,37 +109,168 @@ function normalizeModels(raw: unknown): string[] {
   return models;
 }
 
-function parseConfig(raw: unknown): CustomProviderConfig | null {
+function normalizeHeaders(raw: unknown): Record<string, string> {
+  const record = asRecord(raw);
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(record)) {
+    const cleanName = name.trim().slice(0, 100);
+    if (!cleanName) continue;
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      const cleanValue = String(value).trim().slice(0, 500);
+      if (cleanValue) headers[cleanName] = cleanValue;
+    }
+  }
+  return headers;
+}
+
+function normalizeApiKeys(raw: unknown): string[] {
+  const values = Array.isArray(raw) ? raw : [raw];
+  const keys: string[] = [];
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    for (const part of value.split(/[,;\r\n]+/)) {
+      const key = part.trim();
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+  }
+  return keys;
+}
+
+function numericExternalId(raw: unknown): number | undefined {
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function nextExternalId(used: ReadonlySet<number>): number {
+  let candidate = 1;
+  while (used.has(candidate)) candidate += 1;
+  return candidate;
+}
+
+function deriveBaseUrl(providerApi: string, chatApi: string): string {
+  const api = normalizeBaseUrl(providerApi);
+  if (api) return api;
+  return normalizeBaseUrl(chatApi.replace(/\/(chat\/completions|responses)\/?$/i, ''));
+}
+
+function parseConfig(
+  raw: unknown,
+  usedExternalIds: Set<number>,
+  usedInternalIds: Set<string>,
+): CustomProviderConfig | null {
   const value = asRecord(raw);
-  const id = typeof value['id'] === 'string' ? value['id'] : '';
   const name = typeof value['name'] === 'string' ? value['name'].trim() : '';
-  const baseUrl = typeof value['baseUrl'] === 'string' ? normalizeBaseUrl(value['baseUrl']) : '';
-  const apiKey = typeof value['apiKey'] === 'string' ? value['apiKey'].trim() : '';
-  if (!isCustomProviderId(id) || !name || !baseUrl || !apiKey) return null;
+  const providerApi = typeof value['providerApi'] === 'string' ? value['providerApi'] : '';
+  const baseUrlRaw = typeof value['baseUrl'] === 'string' ? value['baseUrl'] : providerApi;
+  const chatApi = typeof value['chatApi'] === 'string' ? value['chatApi'].trim() : '';
+  const baseUrl = deriveBaseUrl(baseUrlRaw, chatApi);
+  const apiKeys = normalizeApiKeys(value['apiKey'] ?? value['apiKeys'] ?? value['key']);
+  const apiKey = apiKeys[0] ?? '';
+  if (!name || !baseUrl || !apiKey) return null;
+
+  const explicitExternalId = numericExternalId(value['id']);
+  let externalId = explicitExternalId;
+  if (externalId === undefined || usedExternalIds.has(externalId)) {
+    externalId = nextExternalId(usedExternalIds);
+  }
+  usedExternalIds.add(externalId);
+
+  const storedInternalId = typeof value['_vaktorId'] === 'string' && isCustomProviderId(value['_vaktorId'])
+    ? value['_vaktorId']
+    : typeof value['id'] === 'string' && isCustomProviderId(value['id'])
+      ? value['id']
+      : undefined;
+  let internalId: `custom:${string}` = (storedInternalId ?? `custom:p${externalId}`) as `custom:${string}`;
+  if (usedInternalIds.has(internalId)) {
+    internalId = `custom:p${externalId}` as `custom:${string}`;
+    let suffix = 2;
+    while (usedInternalIds.has(internalId)) {
+      internalId = `custom:p${externalId}-${suffix}` as `custom:${string}`;
+      suffix += 1;
+    }
+  }
+  usedInternalIds.add(internalId);
+
   const createdAt = Number(value['createdAt']) || Date.now();
   return {
-    id,
+    id: internalId,
+    externalId,
     name,
     baseUrl,
+    ...(chatApi ? { chatApi } : {}),
     type: normalizeType(value['type']),
     apiKey,
+    apiKeys,
+    headers: normalizeHeaders(value['headers']),
     models: normalizeModels(value['models']),
     createdAt,
     updatedAt: Number(value['updatedAt']) || createdAt,
   };
 }
 
-export function loadCustomProviders(): CustomProviderConfig[] {
+export function readCustomProvidersFile(): { providers: CustomProviderConfig[]; error?: string } {
+  const file = customProvidersFile();
+  if (!existsSync(file)) return { providers: [] };
+  let raw: string;
   try {
-    const raw = readFileSync(customProvidersFile(), 'utf8');
-    const parsed = asRecord(JSON.parse(raw));
-    const list = Array.isArray(parsed['providers']) ? parsed['providers'] : [];
-    return list
-      .map(parseConfig)
-      .filter((provider): provider is CustomProviderConfig => provider !== null);
+    raw = readFileSync(file, 'utf8');
   } catch {
-    return [];
+    return { providers: [], error: 'Não foi possível ler o providers.json.' };
   }
+  if (!raw.trim()) return { providers: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { providers: [], error: 'providers.json inválido: corrija o JSON e salve novamente.' };
+  }
+  const candidate: unknown = Array.isArray(parsed) ? parsed : asRecord(parsed)['providers'];
+  const list: unknown[] | null = Array.isArray(candidate) ? candidate : null;
+  if (!list) {
+    return { providers: [], error: 'providers.json inválido: esperado um array ou objeto com providers.' };
+  }
+  const usedExternalIds = new Set<number>();
+  const usedInternalIds = new Set<string>();
+  const providers = list
+    .map(item => parseConfig(item, usedExternalIds, usedInternalIds))
+    .filter((provider): provider is CustomProviderConfig => provider !== null);
+  return { providers };
+}
+
+export function loadCustomProviders(): CustomProviderConfig[] {
+  return readCustomProvidersFile().providers;
+}
+
+export function ensureCustomProvidersTemplate(): string {
+  const file = customProvidersFile();
+  ensurePrivateDir(file);
+  let needsTemplate = false;
+  try {
+    needsTemplate = !existsSync(file) || statSync(file).size === 0 || readFileSync(file, 'utf8').trim().length === 0;
+  } catch {
+    needsTemplate = true;
+  }
+  if (needsTemplate) {
+    const payload = {
+      providers: [
+        {
+          id: 1,
+          name: 'DeepAI',
+          providerApi: 'https://api.exemplo.com/v1',
+          chatApi: 'https://api.exemplo.com/v1/chat/completions',
+          apiKey: '',
+          headers: {},
+        },
+      ],
+    };
+    writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // Melhor esforço em sistemas sem chmod POSIX.
+    }
+  }
+  return file;
 }
 
 function ensurePrivateDir(file: string): void {
@@ -148,7 +286,30 @@ function ensurePrivateDir(file: string): void {
 function saveCustomProviders(providers: CustomProviderConfig[]): void {
   const file = customProvidersFile();
   ensurePrivateDir(file);
-  const payload: StoredProviders = { version: 1, providers };
+  const usedExternalIds = new Set<number>();
+  const storedProviders = providers.map(provider => {
+    let externalId = provider.externalId;
+    if (externalId === undefined || usedExternalIds.has(externalId)) {
+      externalId = nextExternalId(usedExternalIds);
+    }
+    usedExternalIds.add(externalId);
+    const apiKeys = provider.apiKeys.length > 0 ? provider.apiKeys : [provider.apiKey].filter(Boolean);
+    return {
+      id: externalId,
+      _vaktorId: provider.id,
+      name: provider.name,
+      providerApi: provider.baseUrl,
+      baseUrl: provider.baseUrl,
+      ...(provider.chatApi ? { chatApi: provider.chatApi } : {}),
+      apiKey: apiKeys.length > 1 ? apiKeys : provider.apiKey,
+      headers: provider.headers ?? {},
+      type: provider.type,
+      models: provider.models,
+      createdAt: provider.createdAt,
+      updatedAt: provider.updatedAt,
+    };
+  });
+  const payload: StoredProviders = { version: 1, providers: storedProviders };
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(payload, null, 2)}\n`, {
     encoding: 'utf8',
@@ -218,7 +379,8 @@ export function saveCustomProvider(
 ): CustomProviderConfig {
   const name = draft.name.trim();
   const baseUrl = normalizeBaseUrl(validation.baseUrl);
-  const apiKey = draft.apiKey.trim();
+  const apiKeys = normalizeApiKeys(draft.apiKeys ?? draft.apiKey);
+  const apiKey = apiKeys[0] ?? draft.apiKey.trim();
   const models = normalizeModels(validation.models);
   if (!name) throw new Error('Informe o nome do provider');
   if (!baseUrl) throw new Error('Informe a API Base URL');
@@ -231,10 +393,14 @@ export function saveCustomProvider(
   const id = existing?.id ?? makeProviderId(name, providers);
   const config: CustomProviderConfig = {
     id,
+    ...(existing?.externalId !== undefined ? { externalId: existing.externalId } : {}),
     name,
     baseUrl,
+    ...(draft.chatApi?.trim() ? { chatApi: draft.chatApi.trim() } : existing?.chatApi ? { chatApi: existing.chatApi } : {}),
     type: draft.type,
     apiKey,
+    apiKeys,
+    headers: draft.headers ? normalizeHeaders(draft.headers) : existing?.headers ?? {},
     models,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -282,71 +448,74 @@ async function fetchModelIds(
 export async function validateCustomProvider(
   draft: CustomProviderDraft,
 ): Promise<CustomProviderValidation> {
-  const base = normalizeBaseUrl(draft.baseUrl);
-  const apiKey = draft.apiKey.trim();
+  const base = normalizeBaseUrl(draft.baseUrl || deriveBaseUrl('', draft.chatApi ?? ''));
+  const apiKeys = normalizeApiKeys(draft.apiKeys ?? draft.apiKey);
+  const customHeaders = normalizeHeaders(draft.headers);
   if (!base) return { ok: false, baseUrl: base, models: [], error: 'Informe a API Base URL' };
-  if (!apiKey) return { ok: false, baseUrl: base, models: [], error: 'Informe a API Key' };
+  if (apiKeys.length === 0) return { ok: false, baseUrl: base, models: [], error: 'Informe a API Key' };
 
   if (draft.type === 'anthropic') {
     const normalized = /\/v1$/i.test(base) ? base : `${base}/v1`;
-    try {
-      const result = await fetchModelIds(`${normalized}/models`, {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      });
-      if (!result.ok) {
+    let lastStatus = 0;
+    for (const key of apiKeys) {
+      try {
+        const result = await fetchModelIds(`${normalized}/models`, {
+          ...customHeaders,
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+          'content-type': 'application/json',
+        });
+        if (result.ok && result.models.length > 0) {
+          return { ok: true, baseUrl: normalized, models: result.models };
+        }
+        lastStatus = result.status || lastStatus;
+        if (result.status === 401 || result.status === 403) continue;
+      } catch (error) {
         return {
           ok: false,
           baseUrl: normalized,
           models: [],
-          error: result.status === 401 || result.status === 403
-            ? 'API Key recusada pelo provider'
-            : `Provider respondeu HTTP ${result.status} ao listar modelos`,
+          error: redactSecrets(error instanceof Error ? error.message : String(error)),
         };
       }
-      if (result.models.length === 0) {
-        return { ok: false, baseUrl: normalized, models: [], error: 'Provider não retornou modelos' };
-      }
-      return { ok: true, baseUrl: normalized, models: result.models };
-    } catch (error) {
-      return {
-        ok: false,
-        baseUrl: normalized,
-        models: [],
-        error: redactSecrets(error instanceof Error ? error.message : String(error)),
-      };
     }
+    return {
+      ok: false,
+      baseUrl: normalized,
+      models: [],
+      error: lastStatus === 401 || lastStatus === 403
+        ? 'API Key recusada pelo provider'
+        : lastStatus > 0
+          ? `Provider respondeu HTTP ${lastStatus} ao listar modelos`
+          : 'Provider não retornou modelos',
+    };
   }
 
   const candidates = /\/v\d+$/i.test(base) ? [base] : [base, `${base}/v1`];
   let lastStatus = 0;
   for (const candidate of candidates) {
-    try {
-      const result = await fetchModelIds(`${candidate}/models`, {
-        Authorization: `Bearer ${apiKey}`,
-        'content-type': 'application/json',
-      });
-      if (result.ok && result.models.length > 0) {
-        return { ok: true, baseUrl: candidate, models: result.models };
-      }
-      lastStatus = result.status || lastStatus;
-      if (result.status === 401 || result.status === 403) {
+    for (const key of apiKeys) {
+      try {
+        const result = await fetchModelIds(`${candidate}/models`, {
+          ...customHeaders,
+          Authorization: `Bearer ${key}`,
+          'content-type': 'application/json',
+        });
+        if (result.ok && result.models.length > 0) {
+          return { ok: true, baseUrl: candidate, models: result.models };
+        }
+        lastStatus = result.status || lastStatus;
+        if (result.status === 401 || result.status === 403) continue;
+      } catch (error) {
         return {
           ok: false,
           baseUrl: candidate,
           models: [],
-          error: 'API Key recusada pelo provider',
+          error: redactSecrets(error instanceof Error ? error.message : String(error)),
         };
       }
-    } catch (error) {
-      return {
-        ok: false,
-        baseUrl: candidate,
-        models: [],
-        error: redactSecrets(error instanceof Error ? error.message : String(error)),
-      };
     }
+    if (lastStatus === 401 || lastStatus === 403) break;
   }
   return {
     ok: false,
@@ -356,6 +525,76 @@ export async function validateCustomProvider(
       ? `Provider respondeu HTTP ${lastStatus} ao listar modelos`
       : 'Provider não retornou modelos',
   };
+}
+
+function modelUrlCandidates(provider: CustomProviderConfig): string[] {
+  const urls = new Set<string>();
+  if (provider.chatApi) {
+    try {
+      const url = new URL(provider.chatApi);
+      const basePath = url.pathname.replace(/\/(chat\/completions|responses)\/?$/i, '');
+      urls.add(`${url.origin}${basePath}/models`);
+    } catch {
+      // chatApi inválida; cai para a base configurada.
+    }
+  }
+  urls.add(`${provider.baseUrl.replace(/\/+$/, '')}/models`);
+  if (provider.type === 'anthropic' && !/\/v1$/i.test(provider.baseUrl)) {
+    urls.add(`${provider.baseUrl.replace(/\/+$/, '')}/v1/models`);
+  }
+  return [...urls];
+}
+
+async function fetchProviderModelIds(provider: CustomProviderConfig): Promise<string[]> {
+  const keys = provider.apiKeys.length > 0 ? provider.apiKeys : [provider.apiKey].filter(Boolean);
+  for (const url of modelUrlCandidates(provider)) {
+    for (const key of keys) {
+      const headers: Record<string, string> = {
+        ...provider.headers,
+        'content-type': 'application/json',
+      };
+      if (provider.type === 'anthropic') {
+        headers['x-api-key'] = key;
+        headers['anthropic-version'] = '2023-06-01';
+      } else {
+        headers.Authorization = `Bearer ${key}`;
+      }
+      try {
+        const result = await fetchModelIds(url, headers);
+        if (result.ok && result.models.length > 0) return result.models;
+      } catch {
+        // Tenta a próxima URL/chave; o caller mantém a lista anterior se todas falharem.
+      }
+    }
+  }
+  return [];
+}
+
+export async function refreshCustomProviderModels(
+  options: { force?: boolean } = {},
+): Promise<{ changed: boolean; providers: CustomProviderConfig[] }> {
+  const providers = loadCustomProviders();
+  if (providers.length === 0) return { changed: false, providers };
+  let changed = false;
+  const next: CustomProviderConfig[] = [];
+  for (const provider of providers) {
+    if (!options.force && provider.models.length > 0) {
+      next.push(provider);
+      continue;
+    }
+    const models = await fetchProviderModelIds(provider);
+    if (models.length > 0 && models.join('\n') !== provider.models.join('\n')) {
+      changed = true;
+      next.push({ ...provider, models, updatedAt: Date.now() });
+    } else {
+      next.push(provider);
+    }
+  }
+  if (changed) {
+    saveCustomProviders(next);
+    syncCustomProviderRegistry();
+  }
+  return { changed, providers: changed ? loadCustomProviders() : providers };
 }
 
 function estimateTokens(text: string): number {
@@ -441,6 +680,7 @@ async function sendToAnthropic(
     const response = await fetch(`${provider.baseUrl}/messages`, {
       method: 'POST',
       headers: {
+        ...provider.headers,
         'content-type': 'application/json',
         'x-api-key': provider.apiKey,
         'anthropic-version': '2023-06-01',
@@ -528,6 +768,8 @@ export async function sendToCustomProvider(
       timeoutMs: REQUEST_TIMEOUT_MS,
       providerName: provider.name,
       auth: 'bearer',
+      extraHeaders: provider.headers,
+      ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
     },
   );
 }

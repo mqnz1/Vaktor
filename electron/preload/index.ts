@@ -13,6 +13,8 @@ import type {
   ChatTokenEvent,
   CmdResult,
   CommandResult,
+  CustomProviderView,
+  ProvidersChangedEvent,
   HistoryConversation,
   ImageAttachment,
   ModelOption,
@@ -64,6 +66,8 @@ const api: VaktorApi = {
   deleteHistory: id => ipcRenderer.invoke(IPC.historyDelete, id) as Promise<HistoryConversation[]>,
   listApiKeys: () => ipcRenderer.invoke(IPC.apiKeysList) as Promise<ApiKeyEntry[]>,
   saveApiKeys: entries => ipcRenderer.invoke(IPC.apiKeysSave, entries) as Promise<AppInfo>,
+  openProvidersFile: () => ipcRenderer.invoke(IPC.providersOpen) as Promise<{ path: string }>,
+  listCustomProviders: () => ipcRenderer.invoke(IPC.providersList) as Promise<CustomProviderView[]>,
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
   transcribeAudio: request =>
     ipcRenderer.invoke(IPC.transcribeAudio, request) as Promise<TranscriptionResult>,
@@ -89,6 +93,7 @@ const api: VaktorApi = {
   onApproval: callback => on<ApprovalRequest>(IPC.eventApproval, callback),
   onNotice: callback => on<ChatNoticeEvent>(IPC.eventNotice, callback),
   onOrchestrator: callback => on<OrchestrationEvent>(IPC.eventOrchestrator, callback),
+  onProvidersChanged: callback => on<ProvidersChangedEvent>(IPC.eventProvidersChanged, callback),
 };
 
 contextBridge.exposeInMainWorld('vaktor', api);

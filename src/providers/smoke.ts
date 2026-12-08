@@ -101,11 +101,14 @@ import { dispatchToProvider } from './adapter.js';
 import {
   formatKeyRotationNotice,
   isKeyCooling,
+  keyFailurePolicy,
   keyRotationReason,
   markKeyCooldown,
   readProviderKeyPool,
   resetKeyCooldowns,
 } from './keyPool.js';
+import { sendToOpenCode } from './opencode.js';
+import { loadCustomProviders, refreshCustomProviderModels } from './custom.js';
 import { withTimeout } from './http.js';
 import { PROVIDER_LABELS } from './registry.js';
 import { hexToRgb, lerpHex, pulseColor, pulsePhase } from '../ui/neon.js';
@@ -2028,7 +2031,8 @@ async function main(): Promise<void> {
       );
       check(
         'DeepAI Code envia lane headers',
-        capturedHeaders.get('X-DeepAI-Code-Theos') === '4' &&
+        capturedHeaders.get('X-DeepAI-Code-Theos') === '9' &&
+          capturedHeaders.get('User-Agent') === 'DeepAI-Code/0.3.58' &&
           /^[0-9a-f]{32}$/.test(capturedHeaders.get('X-DeepAI-Code-Instance') ?? ''),
       );
       check(
@@ -2728,6 +2732,87 @@ async function main(): Promise<void> {
       caught = error instanceof Error ? error.message : String(error);
     }
     check('LLMsRelay bloqueia modelo fora do catálogo', caught.includes('only claude-opus-5-5'));
+  }
+
+  {
+    const laneError = Object.assign(new Error('426 lane_version_unsupported'), { status: 426 });
+    check('426 lane version nao rotaciona pool',
+      keyFailurePolicy(laneError)?.kind === 'request' && keyRotationReason(laneError) === null);
+    const freeError = Object.assign(new Error('429 FreeUsageLimitError'), { status: 429 });
+    check('429 FreeUsageLimitError nao rotaciona pool',
+      keyFailurePolicy(freeError)?.kind === 'request' && keyRotationReason(freeError) === null);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ error: { code: 'FreeUsageLimitError', message: 'free limit' } }),
+      { status: 429 },
+    )) as typeof fetch;
+    let caught = '';
+    try {
+      await sendToOpenCode(
+        [{ role: 'user', content: 'oi', timestamp: 1 }],
+        'glm-5.3-flash',
+        128,
+        'opencode-test',
+      );
+    } catch (error) {
+      caught = error instanceof Error ? error.message : String(error);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    check('OpenCode 429 FreeUsageLimitError tem mensagem clara',
+      caught.includes('limite gratuito atingido') && caught.includes('não vou rotacionar o pool'));
+  }
+
+  {
+    const originalFetch = globalThis.fetch;
+    const originalProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+    const dir = mkdtempSync(join(tmpdir(), 'vaktor-providers-json-'));
+    const file = join(dir, 'providers.json');
+    process.env['VAKTOR_PROVIDERS_FILE'] = file;
+    writeFileSync(file, JSON.stringify({
+      providers: [
+        {
+          name: 'Exemplo',
+          providerApi: 'https://api.exemplo.com/v1',
+          apiKey: ['key-one', 'key-two'],
+          headers: { 'X-Test': 'sim' },
+        },
+        {
+          id: 7,
+          name: 'Segundo',
+          chatApi: 'https://api.exemplo.com/v2/chat/completions',
+          apiKey: 'key-three',
+        },
+      ],
+    }), 'utf8');
+    const modelCalls: Array<{ url: string; auth: string; header: string }> = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      modelCalls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('authorization') ?? '',
+        header: new Headers(init?.headers).get('x-test') ?? '',
+      });
+      return new Response(JSON.stringify({ data: [{ id: 'modelo-a' }, { id: 'modelo-b' }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const loaded = loadCustomProviders();
+      check('providers.json atribui IDs sequenciais',
+        loaded.length === 2 && loaded[0]?.externalId === 1 && loaded[1]?.externalId === 7);
+      const refreshed = await refreshCustomProviderModels({ force: true });
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as { providers: Array<Record<string, unknown>> };
+      check('providers.json carrega modelos via /models',
+        refreshed.providers[0]?.models.join(',') === 'modelo-a,modelo-b'
+        && modelCalls[0]?.url === 'https://api.exemplo.com/v1/models'
+        && modelCalls[0]?.auth === 'Bearer key-one'
+        && modelCalls[0]?.header === 'sim'
+        && saved.providers[0]?.['providerApi'] === 'https://api.exemplo.com/v1');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+      else process.env['VAKTOR_PROVIDERS_FILE'] = originalProvidersFile;
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   if (failures > 0) {

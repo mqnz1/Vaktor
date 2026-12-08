@@ -9,6 +9,7 @@ import type {
   ChatErrorEvent,
   ChatTokenEvent,
   CommandResult,
+  CustomProviderView,
   HistoryConversation,
   ImageAttachment,
   ModelOption,
@@ -171,6 +172,8 @@ const apiEditor = byId<HTMLElement>('api-editor');
 const apiBack = byId<HTMLButtonElement>('api-back');
 const apiDataDir = byId<HTMLElement>('api-data-dir');
 const apiKeyList = byId<HTMLElement>('api-key-list');
+const customProviderList = byId<HTMLElement>('custom-provider-list');
+const providersPathEl = byId<HTMLElement>('providers-path');
 const apiKeyAdd = byId<HTMLButtonElement>('api-key-add');
 const apiSave = byId<HTMLButtonElement>('api-save');
 const apiPoolOverlay = byId<HTMLElement>('api-pool-overlay');
@@ -255,6 +258,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let currentApproval: ApprovalRequest | null = null;
 let messageMenuTarget: UiMessage | null = null;
 let apiEntries: ApiKeyEntry[] = [];
+let customProviders: CustomProviderView[] = [];
 let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
 let commandPaletteOpen = false;
@@ -2310,6 +2314,7 @@ function applyInfo(next: AppInfo | null): void {
   renderCreditBudget(next.creditBudgetUsd);
   settingsDataDir.textContent = next.dataDir;
   apiDataDir.textContent = next.dataDir;
+  providersPathEl.textContent = `${next.dataDir.replace(/[\\/]+$/, '')}\\providers.json`;
   settingsVersion.textContent = `Version ${next.version}`;
   modelOptions = null;
   updateModelBadge();
@@ -2698,18 +2703,90 @@ async function openApiEditor(): Promise<void> {
   loading.textContent = 'Carregando chaves...';
   apiKeyList.append(loading);
   try {
-    apiEntries = await api.listApiKeys();
+    const [entries, providers] = await Promise.all([
+      api.listApiKeys(),
+      api.listCustomProviders().catch(() => [] as CustomProviderView[]),
+    ]);
+    apiEntries = entries;
+    customProviders = providers;
     renderApiKeys();
   } catch (error) {
     apiKeyList.replaceChildren();
+    customProviderList.replaceChildren();
     toast(error instanceof Error ? error.message : String(error));
   }
 }
 
 function renderApiKeys(): void {
   apiKeyList.replaceChildren();
+  if (apiEntries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'api-key-empty';
+    empty.textContent = 'Nenhum provedor configurado. Adicione um provedor personalizado pelo providers.json ou envie o formulário vazio para manter a lista vazia.';
+    apiKeyList.append(empty);
+  }
   for (const entry of apiEntries) {
     apiKeyList.append(apiRow(entry));
+  }
+  renderCustomProviders();
+}
+
+function renderCustomProviders(): void {
+  customProviderList.replaceChildren();
+  const heading = document.createElement('div');
+  heading.className = 'settings-label';
+  heading.textContent = 'Provedores personalizados (providers.json)';
+  customProviderList.append(heading);
+  if (customProviders.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'custom-provider-empty';
+    empty.textContent = 'Nenhum provedor personalizado no providers.json.';
+    customProviderList.append(empty);
+    return;
+  }
+  for (const provider of customProviders) {
+    const row = document.createElement('div');
+    row.className = 'custom-provider-row';
+    const main = document.createElement('div');
+    main.className = 'custom-provider-main';
+    const name = document.createElement('span');
+    name.className = 'custom-provider-name';
+    name.textContent = provider.name;
+    const meta = document.createElement('span');
+    meta.className = 'custom-provider-meta';
+    const idLabel = provider.externalId !== undefined ? `#${provider.externalId}` : provider.id;
+    meta.textContent = `${idLabel} · ${provider.providerApi}`;
+    main.append(name, meta);
+    const status = document.createElement('span');
+    status.className = 'custom-provider-status';
+    status.textContent = provider.hasApiKey
+      ? `${provider.modelCount} modelos${provider.keyCount > 1 ? ` · ${provider.keyCount} chaves` : ''}`
+      : 'sem chave';
+    row.append(main, status);
+    customProviderList.append(row);
+  }
+}
+
+async function openProvidersFileFromUi(): Promise<void> {
+  try {
+    const result = await api.openProvidersFile();
+    showToast(`Editando ${result.path}`);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function reloadApiEditorLists(): Promise<void> {
+  try {
+    const [entries, providers] = await Promise.all([
+      api.listApiKeys(),
+      api.listCustomProviders().catch(() => customProviders),
+    ]);
+    apiEntries = entries;
+    customProviders = providers;
+    if (!apiEditor.hidden) renderApiKeys();
+  } catch {
+    // O evento de provedores apenas atualiza a UI quando o modal está aberto.
   }
 }
 
@@ -3399,16 +3476,6 @@ function updateApiPoolCount(): void {
     .map(value => value.trim())
     .filter(Boolean).length;
   apiPoolCount.textContent = total === 1 ? '1 chave no pool' : `${total} chaves no pool`;
-}
-
-function addCustomApiRow(): void {
-  apiKeyList.append(apiRow({
-    key: '',
-    label: 'Chave personalizada',
-    value: '',
-    group: 'Personalizadas',
-    custom: true,
-  }));
 }
 
 function collectApiKeys(): ApiKeyEntry[] {
@@ -4428,7 +4495,7 @@ function wireEvents(): void {
     apiEditor.hidden = true;
     settingsMain.hidden = false;
   });
-  apiKeyAdd.addEventListener('click', addCustomApiRow);
+  apiKeyAdd.addEventListener('click', () => void openProvidersFileFromUi());
   apiSave.addEventListener('click', () => {
     void saveApiKeys();
   });
@@ -4685,6 +4752,11 @@ function subscribe(): void {
   api.onApproval(enqueueApproval);
   api.onNotice(event => showToast(event.message));
   api.onOrchestrator(handleOrchestratorEvent);
+  api.onProvidersChanged(event => {
+    modelOptions = null;
+    if (event.error) toast(event.error);
+    void reloadApiEditorLists();
+  });
   api.onPermissionsToggle(() => togglePermissions());
 }
 

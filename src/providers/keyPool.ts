@@ -31,7 +31,7 @@ const RATE_TEXT = /\b(?:rate limit|rate-limit|too many requests|resource exhaust
 const AUTH_TEXT = /\b(?:unauthorized|forbidden)\b/i;
 const INVALID_TEXT = /\binvalid[_ -]?(?:api[_ -]?)?(?:key|credential|token|auth)\b|\bincorrect\b[^.\n]{0,30}\b(?:api\s*)?key\b/i;
 const NETWORK_TEXT = /fetch failed|network|econn|enotfound|eai_again|socket hang up|timed? ?out|timeout|offline/i;
-const REQUEST_STATUS = new Set([400, 404, 413, 422]);
+const REQUEST_STATUS = new Set([400, 404, 413, 422, 426]);
 
 interface KeyCooldown {
   until: number;
@@ -160,7 +160,7 @@ function statusFromError(error: unknown, text: string): number | null {
   const labeled = text.match(/\b(?:http|status(?:\s*code)?)\s*[:=]?\s*([1-5]\d{2})\b/i);
   if (labeled?.[1]) return Number(labeled[1]);
 
-  const known = text.match(/\b(400|401|402|403|404|408|413|422|425|429|500|502|503|504)\b/);
+  const known = text.match(/\b(400|401|402|403|404|408|413|422|425|426|429|500|502|503|504)\b/);
   return known?.[1] ? Number(known[1]) : null;
 }
 
@@ -179,6 +179,13 @@ export function keyFailurePolicy(error: unknown, signal?: AbortSignal): KeyFailu
   const raw = error instanceof Error ? `${name} ${error.message}` : String(error);
   const text = stripHtml(raw);
   const status = statusFromError(error, text);
+
+  if (/lane_version_unsupported|vers[aã]o\/lane n[aã]o suportada/i.test(text)) {
+    return { kind: 'request', reason: '426 lane version' };
+  }
+  if (/FreeUsageLimitError|free usage limit/i.test(text)) {
+    return { kind: 'request', reason: 'free-usage-limit' };
+  }
 
   if (status !== null) {
     if (REQUEST_STATUS.has(status)) return { kind: 'request', reason: String(status) };

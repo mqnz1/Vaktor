@@ -37,6 +37,7 @@ export interface OpenAiCompatConfig {
   providerName: string;
   auth: 'bearer' | 'x-api-key';
   extraHeaders?: Record<string, string>;
+  chatUrl?: string;
   extraBody?: Record<string, unknown>;
   maxTokensCap?: number;
   reasoningParam?: 'reasoning_effort' | 'reasoning';
@@ -274,7 +275,7 @@ export async function sendOpenAiCompatible(
   }
 
   try {
-    const response = await fetchWithTimeouts(`${config.baseUrl}/chat/completions`, {
+    const response = await fetchWithTimeouts(config.chatUrl ?? `${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
