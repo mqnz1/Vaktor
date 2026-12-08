@@ -18,7 +18,7 @@ writeFileSync(
   [
     'OPENROUTER_API_KEY=sk-or-v1-smoke-placeholder',
     'DEFAULT_MODEL=auto',
-    'CREDIT_BUDGET_USD=1',
+    'CREDIT_BUDGET_USD=1.00',
     'ENABLE_AGENT=true',
     '',
   ].join('\n'),

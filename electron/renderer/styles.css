@@ -1827,6 +1827,23 @@ select.settings-value {
   cursor: pointer;
 }
 
+.settings-budget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-budget-prefix {
+  flex: 0 0 auto;
+  color: #77777d;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.settings-budget .settings-input {
+  min-width: 0;
+}
+
 .mic-select {
   position: relative;
   display: flex;

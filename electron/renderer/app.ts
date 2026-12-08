@@ -143,6 +143,7 @@ const settingsPanel = byId<HTMLElement>('settings-panel');
 const settingsClose = byId<HTMLButtonElement>('settings-close');
 const settingsMain = byId<HTMLElement>('settings-main');
 const settingsWorkdir = byId<HTMLButtonElement>('settings-workdir');
+const settingsBudget = byId<HTMLInputElement>('settings-budget');
 const settingsDataDir = byId<HTMLElement>('settings-data-dir');
 const settingsVersion = byId<HTMLElement>('settings-version');
 const settingsSounds = byId<HTMLButtonElement>('settings-sounds');
@@ -1677,8 +1678,13 @@ function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   const current = streaming;
   current.runId = '';
+  const noText = result.agent
+    ? (result.agent.modifiedFiles.length > 0
+        ? 'A execução terminou sem uma resposta final. As alterações feitas foram mantidas.'
+        : 'A execução terminou sem uma resposta final.')
+    : 'Sem resposta do modelo.';
   current.raw = sanitizeMarkdownText(
-    stripToolCallMarkup(result.text || current.raw || '_Sem resposta._'),
+    stripToolCallMarkup(result.text || current.raw || noText),
   );
   current.reasoning = stripToolCallMarkup(result.reasoning || current.reasoning);
   current.message.content = current.raw;
@@ -2226,6 +2232,7 @@ function applyInfo(next: AppInfo | null): void {
   workdirButton.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
   settingsWorkdir.textContent = next.workdir;
   settingsWorkdir.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
+  renderCreditBudget(next.creditBudgetUsd);
   settingsDataDir.textContent = next.dataDir;
   apiDataDir.textContent = next.dataDir;
   settingsVersion.textContent = `Version ${next.version}`;
@@ -2541,6 +2548,55 @@ async function loadVoiceModels(): Promise<void> {
     modelOptions = [];
   }
   updateVoiceModelOptions();
+}
+
+function formatCreditBudget(value: number): string {
+  return value.toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function parseCreditBudget(raw: string): number | null {
+  const clean = raw.trim().replace(/[^\d.,-]/g, '');
+  if (!clean) return null;
+  const comma = clean.lastIndexOf(',');
+  const dot = clean.lastIndexOf('.');
+  let normalized = clean;
+  if (comma >= 0 && dot >= 0) {
+    const decimal = comma > dot ? ',' : '.';
+    const thousands = decimal === ',' ? '.' : ',';
+    normalized = clean.split(thousands).join('').replace(decimal, '.');
+  } else if (comma >= 0) {
+    normalized = clean.replace(',', '.');
+  }
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+function renderCreditBudget(value: number): void {
+  if (document.activeElement !== settingsBudget) {
+    settingsBudget.value = formatCreditBudget(value);
+  }
+}
+
+async function saveCreditBudget(): Promise<void> {
+  const parsed = parseCreditBudget(settingsBudget.value);
+  if (parsed === null || parsed < 0 || parsed > 10000) {
+    toast('Orçamento inválido. Use um valor entre US$ 0,00 e US$ 10.000,00.');
+    renderCreditBudget(info?.creditBudgetUsd ?? 1);
+    return;
+  }
+  settingsBudget.value = formatCreditBudget(parsed);
+  try {
+    const next = await api.setCreditBudget(parsed);
+    applyInfo(next);
+    renderCreditBudget(next.creditBudgetUsd);
+    toast(`Orçamento atualizado para US$ ${formatCreditBudget(next.creditBudgetUsd)}.`);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+    renderCreditBudget(info?.creditBudgetUsd ?? 1);
+  }
 }
 
 function openSettings(): void {
@@ -3761,6 +3817,15 @@ function wireEvents(): void {
   });
 
   settingsWorkdir.addEventListener('click', chooseWorkdir);
+  settingsBudget.addEventListener('change', () => {
+    void saveCreditBudget();
+  });
+  settingsBudget.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      settingsBudget.blur();
+    }
+  });
   workdirButton.addEventListener('click', chooseWorkdir);
 
   modeToggle.addEventListener('click', () => {

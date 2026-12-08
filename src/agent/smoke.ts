@@ -220,7 +220,8 @@ async function main(): Promise<void> {
       const events: AgentEvent[] = [];
       const complete = async (): Promise<RouterResponse> => response(toolCall('list_dir', {}));
       const result = await runAgent('loop', [], complete, baseOptions(root, event => events.push(event), { maxIterations: 2 }));
-      const errorEvent = events.some(event => event.type === 'error' && event.message.includes('maxIterations'));
+      const errorEvent = events.some(event => event.type === 'error' &&
+        event.message.includes('Limite de'));
       check('4.1 para no limite', result.iterations === 2);
       check('4.2 erro de maxIterations', errorEvent);
     }
@@ -237,7 +238,7 @@ async function main(): Promise<void> {
         maxToolCalls: 30,
         cognition: 'off',
       }));
-      check('4.3 limita em 25 iterações', result.iterations === 25 && (result.error ?? '').includes('(25)'));
+      check('4.3 limita em 25 iterações', result.iterations === 25 && (result.error ?? '').includes('25 etapas'));
     }
 
     // 5. chamada duplicada não executa de novo
@@ -1285,6 +1286,26 @@ async function main(): Promise<void> {
           chatError.includes('429')
           && errorDispatches === 1
           && errorRouter.getState().activeModel === 'echo::claude-opus-4-8');
+
+        const liveBudgetRouter = new AIRouter({
+          ...loadConfig().router,
+          budgetUsd: 1,
+          enableCache: false,
+        });
+        liveBudgetRouter.setBudget(2.5);
+        check('28.5 orçamento editável atualiza o estado',
+          liveBudgetRouter.getState().credits.budgetUsd === 2.5
+          && liveBudgetRouter.getState().credits.remainingUsd === 2.5);
+
+        let negativeBudget = '';
+        try {
+          liveBudgetRouter.setBudget(-1);
+        } catch (error) {
+          negativeBudget = error instanceof Error ? error.message : String(error);
+        }
+        check('28.6 orçamento negativo é rejeitado',
+          negativeBudget.includes('inválido')
+          && liveBudgetRouter.getState().credits.budgetUsd === 2.5);
       }
     }
   } finally {

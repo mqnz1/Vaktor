@@ -75,6 +75,7 @@ export interface TuiController {
   setModel(id: string): void;
   setMode(mode: AppMode): void;
   setWorkdir(path: string): void;
+  setCreditBudget?(budgetUsd: number): void;
   send(history: ChatMessage[], opts?: TuiSendOpts): Promise<TuiSendResult>;
   /** Chamada crua com override de modelo (usada pelo orquestrador). */
   complete?(messages: ChatMessage[], opts?: CompleteOptions): Promise<TuiSendResult>;
@@ -140,6 +141,10 @@ export class RouterController implements TuiController {
 
   setWorkdir(path: string): void {
     this.router.setWorkdir(path);
+  }
+
+  setCreditBudget(budgetUsd: number): void {
+    this.router.setBudget(budgetUsd);
   }
 
   async send(

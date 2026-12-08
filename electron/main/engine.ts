@@ -210,6 +210,14 @@ export class VaktorEngine {
     return this.permissions;
   }
 
+  setCreditBudget(budgetUsd: number): void {
+    if (!this.controller?.setCreditBudget) {
+      throw new Error('Núcleo do Vaktor não inicializado');
+    }
+    this.controller.setCreditBudget(budgetUsd);
+    this.emitSnapshot();
+  }
+
   setCognitionMode(mode: CognitiveMode): void {
     this.cognitionMode = mode === 'deep' ? 'deep' : mode === 'off' ? 'off' : 'auto';
     this.emitSnapshot();

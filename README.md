@@ -446,7 +446,7 @@ Veja o guia completo em [`docs/FINE-TUNING.md`](./docs/FINE-TUNING.md).
 
 ### Como funciona
 
-O `CreditManager` rastreia cada requisição e estima o custo com base nos preços por 1k tokens de cada modelo. O orçamento é **global** (`CREDIT_BUDGET_USD`, padrão `1.0`); o runtime atual não aplica orçamentos separados por provedor.
+O `CreditManager` rastreia cada requisição e estima o custo com base nos preços por 1k tokens de cada modelo. O orçamento é **global** (`CREDIT_BUDGET_USD`, padrão `1.00`) e pode ser editado em **Configurações > Orçamento de créditos (USD)**; o runtime atual não aplica orçamentos separados por provedor.
 
 ### Combo (rotação explícita)
 
@@ -541,7 +541,7 @@ Não é gratuito nem ilimitado. Os custos estimados por token ficam em `src/prov
 | `IMAGE_API_KEY`          | —           | Chave do provedor de imagens                   |
 | `IMAGE_MODEL`            | `gpt-image-1` / `flux` | Modelo de imagem; `flux` no fallback gratuito |
 | `IMAGE_PROVIDER`         | —           | Provedor customizado para imagens (`custom:<id>`) |
-| `CREDIT_BUDGET_USD`      | `1.0`       | Orçamento global da sessão (USD)               |
+| `CREDIT_BUDGET_USD`      | `1.00`      | Orçamento global da sessão (USD), editável nas configurações |
 | `PREFER_FREE_MODELS`     | `true`      | Prioriza modelos gratuitos no modo auto        |
 | `COMBO_ENABLED`          | `false`     | Liga o combo na inicialização                  |
 | `COMBO_MODELS`           | -           | Membros no formato `provider::modelo=peso`     |
@@ -866,7 +866,7 @@ docs/
 
 ## Decisões de design
 
-- **Modelo estável por sessão**: o modelo escolhido não muda automaticamente; erros de API e orçamento esgotado param a requisição com mensagem clara. O Combo é a única rotação, e só quando ativado. O orçamento global (`CREDIT_BUDGET_USD`) bloqueia modelos pagos, mas libera grátis.
+- **Modelo estável por sessão**: o modelo escolhido não muda automaticamente; erros de API e orçamento esgotado param a requisição com mensagem clara. O Combo é a única rotação, e só quando ativado. O orçamento global (`CREDIT_BUDGET_USD`, editável nas configurações) bloqueia modelos pagos, mas libera grátis.
 - **Roteamento auto**: no modo auto, prioriza modelos gratuitos com credencial disponível (`qronos`, `unorouter`, `kilo`); prompts triviais usam `kilo::kilo-auto/free`.
 - **Estimativa de tokens**: A contagem usa `chars/4` como heurística. Para precisão, considere adicionar `tiktoken` ou `anthropic-tokenizer`.
 - **Cache em memória**: Adequado para sessões de terminal. O cache não persiste entre execuções; as sessões da TUI ficam em `~/.vaktor/sessions.json` e os metadados no banco local.

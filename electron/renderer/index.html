@@ -102,6 +102,23 @@
             <button class="settings-value" id="settings-workdir" type="button">Desktop</button>
           </section>
           <section class="settings-section">
+            <label class="settings-label" for="settings-budget">Orçamento de créditos (USD)</label>
+            <div class="settings-budget">
+              <span class="settings-budget-prefix">US$</span>
+              <input
+                class="settings-value settings-input"
+                id="settings-budget"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                value="1,00"
+                aria-describedby="settings-budget-hint"
+              />
+            </div>
+            <div class="settings-hint" id="settings-budget-hint">Padrão: US$ 1,00. Use 0 para bloquear modelos pagos.</div>
+          </section>
+          <section class="settings-section">
             <div class="settings-label">Dados do aplicativo</div>
             <div class="settings-path" id="settings-data-dir">%LOCALAPPDATA%\Vaktor</div>
           </section>

@@ -155,7 +155,7 @@ export class SettingsStore {
             '# Vaktor - configuração',
             '# Chaves de API podem ser editadas dentro do aplicativo.',
             'DEFAULT_MODEL=auto',
-            'CREDIT_BUDGET_USD=1',
+            'CREDIT_BUDGET_USD=1.00',
             'ENABLE_AGENT=true',
             'PERMISSIONS_SCOPE=project',
             'PERMISSIONS_FILES=true',

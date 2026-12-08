@@ -47,6 +47,8 @@ const api: VaktorApi = {
   runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
   listModels: () => ipcRenderer.invoke(IPC.modelsList) as Promise<ModelOption[]>,
   selectModel: id => ipcRenderer.invoke(IPC.modelsSelect, id) as Promise<AppInfo>,
+  setCreditBudget: budgetUsd =>
+    ipcRenderer.invoke(IPC.creditBudgetSet, budgetUsd) as Promise<AppInfo>,
   respondApproval: (id, approved) => ipcRenderer.send(IPC.approvalRespond, id, approved),
   listHistory: () => ipcRenderer.invoke(IPC.historyList) as Promise<HistoryConversation[]>,
   openHistory: id => ipcRenderer.invoke(IPC.historyOpen, id) as Promise<UiMessage[]>,

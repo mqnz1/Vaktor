@@ -132,6 +132,14 @@ function configHasKey(): boolean {
   return false;
 }
 
+function configuredBudgetUsd(): number {
+  const raw = settings.getSetting('CREDIT_BUDGET_USD');
+  const value = raw === undefined ? NaN : Number(raw.replace(',', '.'));
+  return Number.isFinite(value) && value >= 0 && value <= 10000
+    ? Math.round(value * 100) / 100
+    : 1;
+}
+
 function send(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
@@ -150,6 +158,7 @@ function currentInfo(): AppInfo | null {
     platform: process.platform,
     dataDir,
     ...snapshot,
+    creditBudgetUsd: configuredBudgetUsd(),
     voiceModel: settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || '',
     permissions: settings.getPermissions(),
     admin: adminStatus,
@@ -695,6 +704,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       return {
         open: panel?.hidden === false && overlay?.hidden === false,
         version: document.getElementById('settings-version')?.textContent ?? '',
+        budget: document.getElementById('settings-budget')?.value ?? '',
         hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
         externalApiFileButtons: ['api-open-file', 'api-reload-file']
           .filter(id => document.getElementById(id)).length,
@@ -704,6 +714,23 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         backdrop: styles?.backdropFilter ?? styles?.webkitBackdropFilter ?? '',
         background: styles?.backgroundColor ?? ''
       };
+    })()`);
+
+    checks.budgetSave = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const input = document.getElementById('settings-budget');
+      if (!input) return { ok: false, original: '', saved: '', budget: 0 };
+      const original = input.value;
+      input.value = '2,50';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(500);
+      const info = await window.vaktor.info();
+      const saved = input.value;
+      const budget = info.creditBudgetUsd;
+      input.value = '1,00';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(500);
+      return { ok: true, original, saved, budget };
     })()`);
 
     const settingsImage = await target.webContents.capturePage();
@@ -1048,6 +1075,12 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       };
     };
     const settingsCheck = checks.settings as Record<string, boolean | string>;
+    const budgetCheck = checks.budgetSave as {
+      ok: boolean;
+      original: string;
+      saved: string;
+      budget: number;
+    };
     const escapeCheck = checks.escapeClose as Record<string, boolean>;
     const outsideCheck = checks.outsideClose as Record<string, boolean>;
     const permissionsCheck = checks.permissionsOpen as {
@@ -1215,6 +1248,11 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && String(settingsCheck.background).includes('rgba(9, 9, 11, 0.65)')
       && Boolean(settingsCheck.hasApiEditorButton)
       && Number(settingsCheck.externalApiFileButtons) === 0
+      && String(settingsCheck.budget) === '1,00'
+      && Boolean(budgetCheck.ok)
+      && budgetCheck.original === '1,00'
+      && budgetCheck.saved === '2,50'
+      && budgetCheck.budget === 2.5
       && Boolean(escapeCheck.closed)
       && Boolean(outsideCheck.closed)
       && Boolean(permissionsCheck.closedInitially)
@@ -1428,6 +1466,24 @@ function registerIpc(): void {
     if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
     engine.selectModel(id.trim());
     return currentInfo();
+  });
+
+  ipcMain.handle(IPC.creditBudgetSet, (_event, raw: unknown) => {
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    const text = typeof raw === 'number'
+      ? String(raw)
+      : typeof raw === 'string'
+        ? raw.trim().replace(',', '.')
+        : '';
+    const value = Number(text);
+    if (!Number.isFinite(value) || value < 0 || value > 10000) {
+      throw new Error('orçamento inválido; use um valor entre 0 e 10000 USD');
+    }
+    const budgetUsd = Math.round(value * 100) / 100;
+    settings.setSetting('CREDIT_BUDGET_USD', budgetUsd.toFixed(2));
+    process.env.CREDIT_BUDGET_USD = budgetUsd.toFixed(2);
+    engine.setCreditBudget(budgetUsd);
+    return sendInfo();
   });
 
   ipcMain.on(IPC.approvalRespond, (_event, id: unknown, approved: unknown) => {

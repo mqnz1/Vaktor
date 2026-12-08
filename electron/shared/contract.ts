@@ -104,6 +104,7 @@ export interface AppInfo {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
+  creditBudgetUsd: number;
   cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
   historyId?: string;
@@ -238,6 +239,7 @@ export const IPC = {
   commandRun: 'vaktor:command-run',
   modelsList: 'vaktor:models-list',
   modelsSelect: 'vaktor:models-select',
+  creditBudgetSet: 'vaktor:credit-budget-set',
   approvalRespond: 'vaktor:approval-respond',
   historyList: 'vaktor:history-list',
   historyOpen: 'vaktor:history-open',
@@ -304,6 +306,7 @@ export interface VaktorApi {
   runCommand(text: string): Promise<CommandResult>;
   listModels(): Promise<ModelOption[]>;
   selectModel(id: string): Promise<AppInfo>;
+  setCreditBudget(budgetUsd: number): Promise<AppInfo>;
   respondApproval(id: string, approved: boolean): void;
   listHistory(): Promise<HistoryConversation[]>;
   openHistory(id: string): Promise<UiMessage[]>;

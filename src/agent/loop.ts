@@ -831,7 +831,7 @@ export async function runAgent(
     if (toolCalls + parsed.calls.length > maxToolCalls) {
       return finish(
         lastText,
-        `Limite de ${maxToolCalls} tool calls atingido; execução interrompida.`,
+        `Limite de ${maxToolCalls} chamadas de ferramentas atingido; execução interrompida.`,
       );
     }
 
@@ -940,5 +940,5 @@ export async function runAgent(
     }
   }
 
-  return finish(lastText, `maxIterations atingido (${maxIterations}); execução interrompida.`);
+  return finish(lastText, `Limite de ${maxIterations} etapas atingido; execução interrompida.`);
 }

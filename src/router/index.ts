@@ -415,6 +415,16 @@ export class AIRouter {
     return this.creditManager.isOverBudget();
   }
 
+  setBudget(budgetUsd: number): void {
+    if (!Number.isFinite(budgetUsd) || budgetUsd < 0) {
+      throw new Error('Orçamento de créditos inválido.');
+    }
+    const next = Math.round(budgetUsd * 100) / 100;
+    this.config = { ...this.config, budgetUsd: next };
+    this.creditManager.updateBudget(next);
+    this.updateCreditsInState();
+  }
+
   // Estimativa conservadora usada antes do Best-of-N e pelo Combo.
   estimateCost(messages: ChatMessage[]): number {
     return this.estimateCostFor(this.state.activeModel, messages);
@@ -1138,11 +1148,16 @@ export class AIRouter {
         const agentText = this.state.appMode === 'code'
           ? omitCodeBlocks(agentResult.text)
           : agentResult.text;
+        const interrupted = agentResult.error
+          ? (agentResult.modifiedFiles.length > 0
+              ? `${agentResult.error} As alterações feitas foram mantidas.`
+              : agentResult.error)
+          : undefined;
         const fallback = this.state.appMode === 'code' && agentResult.ok
           ? (agentResult.modifiedFiles.length > 0
               ? 'Alterações aplicadas aos arquivos do projeto.'
               : 'Concluído.')
-          : agentResult.text;
+          : agentResult.text || interrupted || 'A execução terminou sem uma resposta final.';
 
         return {
           text: agentText || fallback,

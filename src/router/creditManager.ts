@@ -68,9 +68,14 @@ export class CreditManager {
   }
 
   updateBudget(newBudgetUsd: number): void {
-    this.config.budgetUsd = newBudgetUsd;
-    this.stats.budgetUsd = newBudgetUsd;
-    this.stats.remainingUsd = Math.max(0, newBudgetUsd - this.stats.totalCostUsd);
-    this.stats.percentUsed = (this.stats.totalCostUsd / newBudgetUsd) * 100;
+    const budgetUsd = Number.isFinite(newBudgetUsd) && newBudgetUsd >= 0
+      ? Math.round(newBudgetUsd * 100) / 100
+      : 0;
+    this.config.budgetUsd = budgetUsd;
+    this.stats.budgetUsd = budgetUsd;
+    this.stats.remainingUsd = Math.max(0, budgetUsd - this.stats.totalCostUsd);
+    this.stats.percentUsed = budgetUsd > 0
+      ? (this.stats.totalCostUsd / budgetUsd) * 100
+      : 100;
   }
 }
