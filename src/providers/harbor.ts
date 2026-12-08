@@ -2,7 +2,7 @@
 // Token Harbor — gateway OpenAI-compatible (tokenharbor.ai).
 // https://tokenharbor.ai/v1
 //
-// Autenticação: Authorization: Bearer thk_live_...
+// Autenticação: Authorization: Bearer <token>
 // Catálogo oficial com preços/contexto em GET /v1/models.
 //
 // Modelos ":free" usam uma franquia rolando de 7 dias; quando esgota,

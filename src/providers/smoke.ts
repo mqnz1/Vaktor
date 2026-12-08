@@ -78,7 +78,6 @@ import {
 } from './vyceai.js';
 import { mapPuterCatalog } from './puter.js';
 import {
-  LLMSRELAY_DEFAULT_API_KEY,
   LLMSRELAY_MODELS,
   llmsRelayKey,
   sendToLlmsRelay,
@@ -306,7 +305,7 @@ async function main(): Promise<void> {
   check('maskSecret esconde o meio', maskSecret(SAMPLE_KEY) === 'echo_abc…6789');
   check('maskSecret em valor curto vira ***', maskSecret('abc') === '***');
   check('redactSecrets remove chave echo_', !redactSecrets(`falha com ${SAMPLE_KEY}`).includes('abcdefghij'));
-  check('redactSecrets remove Bearer', redactSecrets('authorization: Bearer abcdefghijklmnop').includes('Bearer ***'));
+  check('redactSecrets remove Bearer', redactSecrets('authorization: Bearer abcdefghij').includes('Bearer ***'));
   check(
     'redactSecrets limpa cabeçalho x-api-key',
     !redactSecrets('x-api-key: abcdefghijklmnop').includes('abcdefghijklmnop'),
@@ -1110,20 +1109,20 @@ async function main(): Promise<void> {
         [{ role: 'user', content: 'oi', timestamp: 1 }],
         'openai/gpt-6-luna',
         256,
-        'sk-numes-test',
+        'numes-test',
         { strategy: 'native', budgetTokens: 4096, effort: 'medium', variant: 'high' },
       );
       const night = await sendToNightRouter(
         [{ role: 'user', content: 'oi', timestamp: 1 }],
         'gpt-6-luna',
         256,
-        'sk-night-test',
+        'night-test',
         { strategy: 'native', budgetTokens: 4096, effort: 'medium', variant: 'low' },
       );
       check(
         'Numes usa o endpoint OpenAI-compatible',
         calls[0]?.url === 'https://api.numes.ai/api/v1/chat/completions' &&
-          calls[0]?.auth === 'Bearer sk-numes-test',
+          calls[0]?.auth === 'Bearer numes-test',
       );
       check(
         'Numes envia reasoning.effort',
@@ -1133,7 +1132,7 @@ async function main(): Promise<void> {
       check(
         'NightRouter usa o endpoint OpenAI-compatible',
         calls[1]?.url === 'https://api.nightrouter.ai/v1/chat/completions' &&
-          calls[1]?.auth === 'Bearer sk-night-test',
+          calls[1]?.auth === 'Bearer night-test',
       );
       check('NightRouter envia reasoning_effort', calls[1]?.body['reasoning_effort'] === 'low');
       check('NightRouter retorna texto e reasoning', night.text === 'ok' && night.reasoning === 'pensei');
@@ -2689,7 +2688,7 @@ async function main(): Promise<void> {
     check('owner LLMsRelay qualificado', ownerOf('llmsrelay::claude-opus-5-5') === 'llmsrelay');
     const savedKey = process.env['LLMSRELAY_API_KEY'];
     delete process.env['LLMSRELAY_API_KEY'];
-    check('LLMsRelay usa chave padrão editável', llmsRelayKey() === LLMSRELAY_DEFAULT_API_KEY);
+    check('LLMsRelay sem chave configurada devolve vazio', llmsRelayKey() === '');
     process.env['LLMSRELAY_API_KEY'] = 'llms-custom';
     check('LLMsRelay respeita chave configurada', llmsRelayKey() === 'llms-custom');
     if (savedKey === undefined) delete process.env['LLMSRELAY_API_KEY'];

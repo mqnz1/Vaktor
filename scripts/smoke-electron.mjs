@@ -16,7 +16,7 @@ mkdirSync(join(smokeData, 'logs'), { recursive: true });
 writeFileSync(
   join(smokeData, 'settings.ini'),
   [
-    'OPENROUTER_API_KEY=sk-or-v1-smoke-placeholder',
+    'OPENROUTER_API_KEY=smoke-placeholder',
     'DEFAULT_MODEL=auto',
     'CREDIT_BUDGET_USD=1.00',
     'ENABLE_AGENT=true',

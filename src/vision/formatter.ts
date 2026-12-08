@@ -53,7 +53,7 @@ export function extractImagePathFromText(text: string): string | null {
 
 /**
  * Formata caminho completo como placeholder [nome.ext]
- * Exemplo: "C:\Users\user\image.png" -> "[image.png]"
+ * Exemplo: caminho Windows completo -> "[image.png]"
  */
 export function formatImagePath(fullPath: string): FormattedImage {
   // Extrai nome do arquivo do caminho

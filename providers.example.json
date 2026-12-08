@@ -1,0 +1,20 @@
+{
+  "providers": [
+    {
+      "id": 1,
+      "name": "Echo Free",
+      "providerApi": "https://echo.router.merit.systems",
+      "chatApi": "https://echo.router.merit.systems/chat/completions",
+      "apiKey": "",
+      "headers": {}
+    },
+    {
+      "id": 2,
+      "name": "Meu provedor",
+      "providerApi": "https://api.exemplo.com/v1",
+      "chatApi": "https://api.exemplo.com/v1/chat/completions",
+      "apiKey": "",
+      "headers": {}
+    }
+  ]
+}

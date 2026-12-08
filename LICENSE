@@ -1,15 +1,39 @@
-ISC License
+Vaktor Source-Available License
 
-Copyright (c) 2026 mqnz1
+Copyright (c) 2026 mqnz1. All rights reserved.
 
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
+1. Grant
+Subject to this License, you may read, study, audit, and modify the
+source code of this software for personal, educational, research, and
+non-commercial purposes. You may submit contributions to the project.
 
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+2. Restrictions
+Without a separate commercial license from the copyright holder, you
+may not:
+- sell, sublicense, rent, lease, or redistribute this software or a
+  derivative work for commercial purposes;
+- offer this software, or a modified version of it, as a competing
+  commercial product or hosted service;
+- remove or alter copyright, license, or attribution notices.
+
+3. Contributions
+Unless you agree otherwise in writing, contributions submitted to this
+repository are provided under this same License and may be used in the
+project under these terms.
+
+4. Private infrastructure
+Signing certificates, update-server credentials, API keys, publishing
+tokens, and other deployment secrets are not licensed by this document
+and must never be committed to this repository.
+
+5. No warranty
+This software is provided "AS IS", without warranty of any kind,
+express or implied, including but not limited to merchantability,
+fitness for a particular purpose, and non-infringement. In no event
+shall the copyright holder be liable for any claim, damages, or other
+liability arising from use of this software.
+
+6. Commercial licensing
+For commercial redistribution, hosted-service use, or other uses not
+permitted above, contact the copyright holder through the project
+repository before proceeding.

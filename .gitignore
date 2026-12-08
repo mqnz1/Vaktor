@@ -4,6 +4,7 @@ dist/
 electron/dist/
 release/
 output/
+out/
 *.exe
 opencode.exe
 
@@ -29,10 +30,19 @@ docs/RESOURCES.md
 .env
 .env.*
 !.env.example
+providers.json
+!providers.example.json
 apis.txt
 keys_night.txt
+secrets.bin
+secrets.json
+key-cooldowns.json
+*.pfx
+*.p12
 *.key
 *.pem
+*.sqlite
+*.sqlite3
 
 # Logs e temporarios
 *.log

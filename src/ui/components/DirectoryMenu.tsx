@@ -192,7 +192,7 @@ export function DirectoryMenu({ workdir, onSelect, onClose }: DirectoryMenuProps
           <Text dimColor>Type path · Enter confirm · Esc back</Text>
 
           <Box marginTop={1}>
-            <Text dimColor>Example: C:\Users\elian\Documents</Text>
+            <Text dimColor>Example: C:\Users\exemplo\Documents</Text>
           </Box>
         </>
       )}

@@ -16,14 +16,9 @@ type ThinkingArg = boolean | ThinkingOptions | undefined;
 export const LLMSRELAY_BASE_URL = 'https://api.llmsrelay.com/v1';
 const LLMSRELAY_TIMEOUT_MS = 120_000;
 
-/** Valor inicial editável; usado somente quando não há chave salva. */
-export const LLMSRELAY_DEFAULT_API_KEY =
-  'sk-cs4-5827ba700873add789ad91af686dc09d84f0a9378ce8493b';
-
-/** Chave efetiva: ambiente/configuração primeiro, padrão editável depois. */
+/** Chave efetiva: somente ambiente/configuração local; nenhum valor embutido. */
 export function llmsRelayKey(): string {
-  const fromEnv = (process.env['LLMSRELAY_API_KEY'] || '').trim();
-  return fromEnv || LLMSRELAY_DEFAULT_API_KEY;
+  return (process.env['LLMSRELAY_API_KEY'] || '').trim();
 }
 
 export const LLMSRELAY_MODELS: ModelInfo[] = [
@@ -58,11 +53,15 @@ export async function sendToLlmsRelay(
     throw new Error(`Model ${modelId} not found in LLMsRelay catalog (only claude-opus-5-5)`);
   }
 
+  const key = apiKey.trim() || llmsRelayKey();
+  if (!key) {
+    throw new Error('LLMSRELAY_API_KEY não configurada no .env');
+  }
   return sendOpenAiCompatible(
     messages,
     modelInfo,
     maxTokens,
-    apiKey.trim() || llmsRelayKey(),
+    key,
     thinking,
     temperature,
     callOpts,

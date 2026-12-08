@@ -596,7 +596,7 @@ async function main(): Promise<void> {
     name: 'remote',
     type: 'http',
     url: 'https://mcp.example.com/mcp?k=segredo',
-    headers: { Authorization: 'Bearer t0k3n-123456', Accept: 'text/html', 'Mcp-Session-Id': 'forjado' },
+    headers: { Authorization: 'Bearer test-token', Accept: 'text/html', 'Mcp-Session-Id': 'forjado' },
     enabled: true,
   });
 
@@ -604,7 +604,7 @@ async function main(): Promise<void> {
     await http.connect('remote');
     const init = seen[0];
     assert.equal(init?.body?.['method'], 'initialize');
-    assert.equal(init?.headers['authorization'], 'Bearer t0k3n-123456');
+    assert.equal(init?.headers['authorization'], 'Bearer test-token');
     assert.equal(init?.headers['accept'], 'application/json, text/event-stream');
     assert.equal(init?.headers['mcp-session-id'], undefined);
     const initialized = seen.find((s) => s.body?.['method'] === 'notifications/initialized');
