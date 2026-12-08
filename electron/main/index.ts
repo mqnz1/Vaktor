@@ -49,6 +49,9 @@ import type {
   HistoryConversation,
   ImageAttachment,
   ModelOption,
+  OrchestrationEvent,
+  OrchestrationPlan,
+  OrchestratorRunRequest,
   PermissionState,
   SpeechResult,
   TranscriptionResult,
@@ -363,6 +366,59 @@ const cmdExec: TerminalExec = async request => {
   };
 };
 
+function sanitizeOrchestrationEvent(event: OrchestrationEvent): OrchestrationEvent {
+  const sanitizeTask = (item: NonNullable<OrchestrationEvent['task']>) => {
+    const { error, diff, ...rest } = item;
+    return {
+      ...rest,
+      text: redactSecrets(item.text),
+      ...(error ? { error: redactSecrets(error) } : {}),
+      ...(diff ? { diff: redactSecrets(diff) } : {}),
+    };
+  };
+  const task = event.task ? sanitizeTask(event.task) : undefined;
+  const tasks = event.tasks ? event.tasks.map(sanitizeTask) : undefined;
+  const {
+    finalText,
+    summaryText,
+    checks,
+    findings,
+    task: _task,
+    tasks: _tasks,
+    ...rest
+  } = event;
+  return {
+    ...rest,
+    message: redactSecrets(event.message),
+    ...(finalText ? { finalText: redactSecrets(finalText) } : {}),
+    ...(summaryText ? { summaryText: redactSecrets(summaryText) } : {}),
+    ...(checks ? { checks: checks.map(check => redactSecrets(check)) } : {}),
+    ...(findings
+      ? {
+          findings: findings.map(finding => ({
+            severity: finding.severity,
+            title: finding.title,
+            detail: redactSecrets(finding.detail),
+            ...(finding.file ? { file: finding.file } : {}),
+          })),
+        }
+      : {}),
+    ...(task ? { task } : {}),
+    ...(tasks ? { tasks } : {}),
+  };
+}
+
+function sanitizeOrchestrationResult<T extends { events: OrchestrationEvent[]; finalText?: string; summaryText?: string; error?: string }>(result: T): T {
+  const { finalText, summaryText, error, events, ...rest } = result;
+  return {
+    ...rest,
+    ...(finalText ? { finalText: redactSecrets(finalText) } : {}),
+    ...(summaryText ? { summaryText: redactSecrets(summaryText) } : {}),
+    ...(error ? { error: redactSecrets(error) } : {}),
+    events: events.map(sanitizeOrchestrationEvent),
+  } as T;
+}
+
 function handleEngineEvent(event: EngineEvent): void {
   switch (event.type) {
     case 'token':
@@ -402,6 +458,14 @@ function handleEngineEvent(event: EngineEvent): void {
         message: event.message,
         aborted: event.aborted,
       });
+      break;
+    }
+    case 'orchestration': {
+      const safe = sanitizeOrchestrationEvent(event.event);
+      if (safe.type === 'error') {
+        settings.appendLog('error', `orquestração: ${redactSecrets(safe.message).slice(0, 300)}`);
+      }
+      send(IPC.eventOrchestrator, safe);
       break;
     }
     case 'notice':
@@ -761,6 +825,42 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       closed: document.getElementById('settings-panel')?.hidden === true
         && document.getElementById('settings-overlay')?.hidden === true
     }))()`);
+
+    checks.orchestrator = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const overlay = document.getElementById('orchestrator-overlay');
+      const panel = document.getElementById('orchestrator-panel');
+      const composer = document.getElementById('composer');
+      const openWithCommand = async command => {
+        if (!composer) return false;
+        composer.value = command;
+        composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await sleep(250);
+        return overlay?.hidden === false && panel?.hidden === false;
+      };
+      const opened = await openWithCommand('/orchestrator revisar a tela de login');
+      const stages = [...document.querySelectorAll('[data-stage="planner"],[data-stage="execution"],[data-stage="validation"],[data-stage="security"],[data-stage="summary"]')];
+      const titles = stages.map(stage => stage.querySelector('.orch-stage-title')?.textContent ?? '');
+      const styles = overlay ? getComputedStyle(overlay) : null;
+      const taskValue = document.getElementById('orchestrator-task')?.value ?? '';
+      panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(120);
+      const closedByEscape = overlay?.hidden === true && panel?.hidden === true;
+      const reopened = await openWithCommand('/orquestrator');
+      overlay?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await sleep(120);
+      const closedByBackdrop = overlay?.hidden === true && panel?.hidden === true;
+      return {
+        opened,
+        stageCount: stages.length,
+        titles,
+        taskValue,
+        backdrop: styles?.backdropFilter ?? '',
+        closedByEscape,
+        reopened,
+        closedByBackdrop,
+      };
+    })()`);
 
     checks.permissionsOpen = await target.webContents.executeJavaScript(`(async () => {
       const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1166,6 +1266,16 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       freeOnly: boolean;
       closed: boolean;
     };
+    const orchestratorCheck = checks.orchestrator as {
+      opened: boolean;
+      stageCount: number;
+      titles: string[];
+      taskValue: string;
+      backdrop: string;
+      closedByEscape: boolean;
+      reopened: boolean;
+      closedByBackdrop: boolean;
+    };
     const expectedCommands = [
       '/mode',
       '/models',
@@ -1255,6 +1365,18 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && budgetCheck.budget === 2.5
       && Boolean(escapeCheck.closed)
       && Boolean(outsideCheck.closed)
+      && Boolean(orchestratorCheck.opened)
+      && Number(orchestratorCheck.stageCount) === 5
+      && orchestratorCheck.titles.includes('Planner')
+      && orchestratorCheck.titles.includes('Execução')
+      && orchestratorCheck.titles.includes('Validação')
+      && orchestratorCheck.titles.includes('Vulnerabilidades e bugs')
+      && orchestratorCheck.titles.includes('Resumo completo')
+      && String(orchestratorCheck.taskValue).includes('revisar a tela de login')
+      && String(orchestratorCheck.backdrop).includes('blur(10px)')
+      && Boolean(orchestratorCheck.closedByEscape)
+      && Boolean(orchestratorCheck.reopened)
+      && Boolean(orchestratorCheck.closedByBackdrop)
       && Boolean(permissionsCheck.closedInitially)
       && Boolean(permissionsCheck.open)
       && permissionsCheck.title === 'Como deseja conceder permissões ao agente?'
@@ -1457,6 +1579,49 @@ function registerIpc(): void {
     const result = await engine.runCommand(text);
     if (result.clear) currentConversationId = null;
     return result;
+  });
+
+  ipcMain.handle(IPC.orchestratorPlan, async (_event, taskPrompt: unknown) => {
+    if (typeof taskPrompt !== 'string' || !taskPrompt.trim()) throw new Error('Informe a tarefa do orquestrador.');
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    const result = await engine.generateOrchestrationPlan(taskPrompt.trim().slice(0, 20_000));
+    return {
+      ...result,
+      error: result.error ? redactSecrets(result.error) : result.error,
+    };
+  });
+
+  ipcMain.handle(IPC.orchestratorRun, async (_event, request: unknown) => {
+    if (!request || typeof request !== 'object') throw new Error('Pedido de orquestração inválido.');
+    const input = request as OrchestratorRunRequest;
+    if (typeof input.taskPrompt !== 'string' || !input.taskPrompt.trim()) {
+      throw new Error('Informe a tarefa do orquestrador.');
+    }
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    const plan = input.plan && typeof input.plan === 'object'
+      ? (input.plan as OrchestrationPlan)
+      : undefined;
+    const result = await engine.runOrchestration({
+      taskPrompt: input.taskPrompt.trim().slice(0, 20_000),
+      ...(plan ? { plan } : {}),
+    });
+    return sanitizeOrchestrationResult(result);
+  });
+
+  ipcMain.handle(IPC.chatAppendAssistant, (_event, text: unknown, model: unknown): UiMessage => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Resumo vazio.');
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    const content = sanitizeMarkdownText(redactSecrets(text)).slice(0, 80_000);
+    appendMessage({
+      role: 'assistant',
+      content,
+      createdAt: Date.now(),
+      ...(typeof model === 'string' && model.trim() ? { model: model.trim().slice(0, 200) } : {}),
+    });
+    const messages = currentMessages();
+    const last = messages[messages.length - 1];
+    if (!last) throw new Error('Não foi possível inserir o resumo na conversa.');
+    return last;
   });
 
   ipcMain.handle(IPC.modelsList, (): ModelOption[] => engine?.listModels() ?? []);

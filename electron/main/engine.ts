@@ -7,10 +7,15 @@ import { listConversations } from '../../src/database/local.js';
 import { closeBrowser } from '../../src/browser/index.js';
 import { closeGlobalSession, initGlobalSession } from '../../src/database/session.js';
 import { appendMemory, loadProjectMemory, memoryPath } from '../../src/memory/index.js';
-import { createVaktorApi } from '../../src/orchestrator/api.js';
+import { runOrchestration } from '../../src/orchestrator/engine.js';
 import { buildOrchestrationPayload } from '../../src/orchestrator/payload.js';
 import { orchestratorStore } from '../../src/orchestrator/store.js';
-import { roleLabel } from '../../src/orchestrator/types.js';
+import type {
+  OrchestrationEvent,
+  OrchestrationPlan,
+  OrchestrationResult,
+  OrchestratorAssignments,
+} from '../../src/orchestrator/types.js';
 import { ensureVaktorWorkspace } from '../../src/orchestrator/workspace.js';
 import {
   customProviderTypeLabel,
@@ -48,6 +53,9 @@ import type {
   ChatDone,
   CommandResult,
   ModelOption,
+  OrchestratorPlanResult,
+  OrchestratorRunRequest,
+  OrchestratorRunResult,
 } from '../shared/contract.js';
 
 function tokenizeArgs(value: string): string[] {
@@ -91,6 +99,7 @@ export type EngineEvent =
   | { type: 'done'; runId: string; result: ChatDone }
   | { type: 'error'; runId: string; message: string; aborted: boolean }
   | { type: 'snapshot'; snapshot: EngineSnapshot }
+  | { type: 'orchestration'; event: OrchestrationEvent }
   | { type: 'notice'; message: string; level: 'info' | 'warning' };
 
 interface SendHooks {
@@ -431,6 +440,79 @@ export class VaktorEngine {
     }
   }
 
+  getOrchestratorAssignments(): OrchestratorAssignments {
+    return orchestratorStore.snapshot();
+  }
+
+  async generateOrchestrationPlan(taskPrompt: string): Promise<OrchestratorPlanResult> {
+    const result = await this.runOrchestrationInternal({ taskPrompt, planOnly: true });
+    return {
+      ok: result.ok,
+      ...(result.plan ? { plan: result.plan } : {}),
+      model: result.model,
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.usage ? { usage: result.usage } : {}),
+    };
+  }
+
+  async runOrchestration(request: OrchestratorRunRequest): Promise<OrchestratorRunResult> {
+    return this.runOrchestrationInternal({
+      taskPrompt: request.taskPrompt,
+      ...(request.plan ? { plan: request.plan } : {}),
+    });
+  }
+
+  private async runOrchestrationInternal(input: {
+    taskPrompt: string;
+    plan?: OrchestrationPlan;
+    planOnly?: boolean;
+  }): Promise<OrchestrationResult> {
+    const controller = this.controller;
+    if (!controller) throw new Error(this.engineError ?? 'Núcleo do Vaktor não inicializado');
+    const taskPrompt = input.taskPrompt.trim();
+    if (!taskPrompt) throw new Error('Informe a tarefa do orquestrador.');
+    if (this.busy) throw new Error('Aguarde a operação atual terminar.');
+    if (!controller.complete) throw new Error('Núcleo não suporta orquestração.');
+
+    const workdir = controller.getState().workdir;
+    ensureVaktorWorkspace(workdir);
+    const assignments = orchestratorStore.snapshot();
+    const payload = buildOrchestrationPayload(assignments, taskPrompt);
+    const complete = controller.complete.bind(controller);
+
+    this.busy = true;
+    const abort = new AbortController();
+    this.abort = abort;
+    try {
+      return await runOrchestration(payload, {
+        complete: (messages, options) =>
+          complete(messages, {
+            ...options,
+            signal: abort.signal,
+            confirmFn: pending =>
+              this.requestApproval({
+                id: randomUUID(),
+                kind: 'agent',
+                title: pending.title,
+                detail: pending.detail,
+                ...(pending.path ? { path: pending.path } : {}),
+              }),
+            extraTools: [cmdExecTool],
+            terminalExec: this.terminalExec,
+          }),
+        workdir,
+        signal: abort.signal,
+        ...(input.plan ? { plan: input.plan } : {}),
+        ...(input.planOnly ? { planOnly: true } : {}),
+        onEvent: event => this.emit({ type: 'orchestration', event }),
+      });
+    } finally {
+      if (this.abort === abort) this.abort = null;
+      this.busy = false;
+      this.emitSnapshot();
+    }
+  }
+
   async runCommand(text: string): Promise<CommandResult> {
     const trimmed = text.trim();
     const [rawCommand, ...restTokens] = trimmed.split(/\s+/);
@@ -767,90 +849,12 @@ export class VaktorEngine {
     }
 
     if (command === '/orquestrator' || command === '/orchestrator' || command === '/orquestrador') {
-      const assignments = orchestratorStore.snapshot();
-      if (!rest) {
-        return {
-          text: [
-            'Orquestrador (planner + workers)',
-            ...Object.entries(assignments).map(([role, model]) =>
-              `- ${roleLabel(role as Parameters<typeof roleLabel>[0])}: ${model}`),
-            '',
-            'Use /orquestrator <tarefa> para executar o task graph no diretório ativo.',
-          ].join('\n'),
-        };
-      }
-      if (this.busy) {
-        return { text: 'Aguarde a operação atual terminar.', error: true };
-      }
-      const workdir = controller.getState().workdir;
-      try {
-        ensureVaktorWorkspace(workdir);
-      } catch (error) {
-        return { text: error instanceof Error ? error.message : String(error), error: true };
-      }
-      if (!controller.complete) {
-        return { text: 'Núcleo não suporta orquestração.', error: true };
-      }
-
-      this.busy = true;
-      const abort = new AbortController();
-      this.abort = abort;
-      try {
-        const complete = controller.complete.bind(controller);
-        const api = createVaktorApi({
-          workdir,
-          complete: (messages, options) =>
-            complete(messages, {
-              ...options,
-              signal: abort.signal,
-              confirmFn: pending =>
-                this.requestApproval({
-                  id: randomUUID(),
-                  kind: 'agent',
-                  title: pending.title,
-                  detail: pending.detail,
-                  ...(pending.path ? { path: pending.path } : {}),
-                }),
-              extraTools: [cmdExecTool],
-              terminalExec: this.terminalExec,
-            }),
-        });
-        const payload = buildOrchestrationPayload(assignments, rest);
-        const result = await api.startOrchestration(payload, {
-          signal: abort.signal,
-          onEvent: event => {
-            if (event.type === 'status' || event.type === 'plan' || event.type === 'task_done' || event.type === 'error') {
-              this.emit({
-                type: 'notice',
-                message: event.message.slice(0, 220),
-                level: event.type === 'error' ? 'warning' : 'info',
-              });
-            }
-          },
-        });
-        const completed = result.tasks?.filter(task => task.ok).length ?? 0;
-        const total = result.tasks?.length ?? result.plan?.tasks.length ?? 0;
-        const textLines = [
-          result.ok ? 'Orquestração concluída.' : `Orquestração falhou: ${result.error ?? 'erro desconhecido'}`,
-          `Líder: ${result.model || assignments.planner}`,
-          total > 0 ? `Tarefas concluídas: ${completed}/${total}` : '',
-          ...(result.tasks ?? []).map(task => `- ${task.title} · ${task.status} · ${task.model}`),
-          result.finalText ? `\n${result.finalText}` : '',
-        ].filter(Boolean);
-        return {
-          text: textLines.join('\n').slice(0, 80_000),
-          ...(result.ok ? {} : { error: true }),
-        };
-      } catch (error) {
-        return {
-          text: error instanceof Error ? error.message : String(error),
-          error: true,
-        };
-      } finally {
-        if (this.abort === abort) this.abort = null;
-        this.busy = false;
-        this.emitSnapshot();
-      }
+      return {
+        text: '',
+        action: 'open-orchestrator',
+        orchestratorTask: rest,
+        orchestratorAssignments: orchestratorStore.snapshot(),
+      };
     }
 
     if (command === '/directory' || command === '/diretorio' || command === '/diretório' || command === '/workdir') {

@@ -16,6 +16,9 @@ import type {
   HistoryConversation,
   ImageAttachment,
   ModelOption,
+  OrchestratorPlanResult,
+  OrchestratorRunResult,
+  OrchestrationEvent,
   PermissionState,
   SpeechResult,
   TranscriptionResult,
@@ -45,6 +48,12 @@ const api: VaktorApi = {
     ipcRenderer.invoke(IPC.chatRevert, messageId) as Promise<ChatRevertResult>,
   imageRead: path => ipcRenderer.invoke(IPC.imageRead, path) as Promise<string | null>,
   runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
+  generateOrchestrationPlan: taskPrompt =>
+    ipcRenderer.invoke(IPC.orchestratorPlan, taskPrompt) as Promise<OrchestratorPlanResult>,
+  runOrchestration: request =>
+    ipcRenderer.invoke(IPC.orchestratorRun, request) as Promise<OrchestratorRunResult>,
+  appendAssistantMessage: (text, model) =>
+    ipcRenderer.invoke(IPC.chatAppendAssistant, text, model) as Promise<UiMessage>,
   listModels: () => ipcRenderer.invoke(IPC.modelsList) as Promise<ModelOption[]>,
   selectModel: id => ipcRenderer.invoke(IPC.modelsSelect, id) as Promise<AppInfo>,
   setCreditBudget: budgetUsd =>
@@ -79,6 +88,7 @@ const api: VaktorApi = {
   onInfo: callback => on<AppInfo>(IPC.eventInfo, callback),
   onApproval: callback => on<ApprovalRequest>(IPC.eventApproval, callback),
   onNotice: callback => on<ChatNoticeEvent>(IPC.eventNotice, callback),
+  onOrchestrator: callback => on<OrchestrationEvent>(IPC.eventOrchestrator, callback),
 };
 
 contextBridge.exposeInMainWorld('vaktor', api);

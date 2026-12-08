@@ -225,6 +225,124 @@
         </aside>
       </div>
 
+      <div class="settings-overlay orchestrator-overlay" id="orchestrator-overlay" hidden>
+        <aside
+          class="settings-modal orchestrator-modal"
+          id="orchestrator-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="orchestrator-title"
+          hidden
+        >
+          <div class="side-head">
+            <div>
+              <div class="panel-kicker">Orquestrador</div>
+              <h2 id="orchestrator-title">Fluxo em 5 etapas</h2>
+            </div>
+            <button class="icon-button" id="orchestrator-close" type="button" aria-label="Fechar orquestrador">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17"/></svg>
+            </button>
+          </div>
+
+          <div class="orchestrator-scroll">
+            <label class="settings-label" for="orchestrator-task">Tarefa</label>
+            <textarea
+              class="orchestrator-textarea"
+              id="orchestrator-task"
+              rows="3"
+              placeholder="Descreva o objetivo completo para o orquestrador..."
+              spellcheck="false"
+            ></textarea>
+
+            <div class="orchestrator-actions">
+              <button class="button" id="orchestrator-generate" type="button">Gerar plano</button>
+              <button class="button primary" id="orchestrator-start" type="button">Iniciar execução</button>
+              <button class="button danger" id="orchestrator-stop" type="button" hidden>Parar</button>
+            </div>
+
+            <div class="orchestrator-assignments" id="orchestrator-assignments"></div>
+
+            <div class="orchestrator-stages">
+              <section class="orch-stage" data-stage="planner" data-status="waiting">
+                <button class="orch-stage-head" type="button" data-stage-toggle="planner" aria-expanded="true">
+                  <span class="orch-stage-index">1</span>
+                  <span class="orch-stage-title">Planner</span>
+                  <span class="orch-stage-status" data-stage-status>aguardando</span>
+                  <span class="orch-stage-toggle" aria-hidden="true"></span>
+                </button>
+                <div class="orch-stage-body">
+                  <label class="settings-label" for="orchestrator-plan-summary">Resumo do plano</label>
+                  <textarea class="orchestrator-textarea" id="orchestrator-plan-summary" rows="2" spellcheck="false"></textarea>
+                  <div class="orchestrator-plan-tasks" id="orchestrator-plan-tasks"></div>
+                  <button class="button orch-add-task" id="orchestrator-add-task" type="button">Adicionar tarefa</button>
+                  <label class="settings-label" for="orchestrator-plan-verification">Verificações planejadas</label>
+                  <textarea class="orchestrator-textarea" id="orchestrator-plan-verification" rows="3" spellcheck="false"></textarea>
+                </div>
+              </section>
+
+              <section class="orch-stage" data-stage="execution" data-status="waiting">
+                <button class="orch-stage-head" type="button" data-stage-toggle="execution" aria-expanded="true">
+                  <span class="orch-stage-index">2</span>
+                  <span class="orch-stage-title">Execução</span>
+                  <span class="orch-stage-status" data-stage-status>aguardando</span>
+                  <span class="orch-stage-toggle" aria-hidden="true"></span>
+                </button>
+                <div class="orch-stage-body">
+                  <div class="orch-output" id="orchestrator-execution">
+                    <div class="orch-empty">Nenhuma execução iniciada.</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="orch-stage" data-stage="validation" data-status="waiting">
+                <button class="orch-stage-head" type="button" data-stage-toggle="validation" aria-expanded="true">
+                  <span class="orch-stage-index">3</span>
+                  <span class="orch-stage-title">Validação</span>
+                  <span class="orch-stage-status" data-stage-status>aguardando</span>
+                  <span class="orch-stage-toggle" aria-hidden="true"></span>
+                </button>
+                <div class="orch-stage-body">
+                  <div class="orch-output" id="orchestrator-validation">
+                    <div class="orch-empty">A validação aparece após a execução.</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="orch-stage" data-stage="security" data-status="waiting">
+                <button class="orch-stage-head" type="button" data-stage-toggle="security" aria-expanded="true">
+                  <span class="orch-stage-index">4</span>
+                  <span class="orch-stage-title">Vulnerabilidades e bugs</span>
+                  <span class="orch-stage-status" data-stage-status>aguardando</span>
+                  <span class="orch-stage-toggle" aria-hidden="true"></span>
+                </button>
+                <div class="orch-stage-body">
+                  <div class="orch-output" id="orchestrator-security">
+                    <div class="orch-empty">A análise de segurança aparece após a validação.</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="orch-stage" data-stage="summary" data-status="waiting">
+                <button class="orch-stage-head" type="button" data-stage-toggle="summary" aria-expanded="true">
+                  <span class="orch-stage-index">5</span>
+                  <span class="orch-stage-title">Resumo completo</span>
+                  <span class="orch-stage-status" data-stage-status>aguardando</span>
+                  <span class="orch-stage-toggle" aria-hidden="true"></span>
+                </button>
+                <div class="orch-stage-body">
+                  <textarea class="orchestrator-textarea" id="orchestrator-summary" rows="8" readonly spellcheck="false"></textarea>
+                  <div class="orchestrator-summary-actions">
+                    <button class="button" id="orchestrator-copy-summary" type="button">Copiar resumo</button>
+                    <button class="button" id="orchestrator-composer-summary" type="button">Inserir no composer</button>
+                    <button class="button primary" id="orchestrator-insert-summary" type="button" disabled>Enviar para a conversa</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </aside>
+      </div>
+
       <div class="composer-shell">
         <div class="command-palette" id="command-palette" hidden>
           <div class="command-palette-head">Comandos (Ctrl+U fecha)</div>

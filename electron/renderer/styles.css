@@ -2243,6 +2243,263 @@ select.settings-value {
   flex: 1;
 }
 
+/* Orquestrador como modal centralizado */
+.orchestrator-overlay {
+  z-index: 120;
+}
+
+.orchestrator-modal {
+  width: min(880px, 100%);
+  max-height: min(820px, calc(100vh - 48px));
+  padding: 24px;
+  gap: 16px;
+}
+
+.orchestrator-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.orchestrator-textarea,
+.orchestrator-input,
+.orchestrator-select {
+  width: 100%;
+  border: 1px solid #2b2b30;
+  border-radius: 10px;
+  background: #0a0a0c;
+  color: #f2f2f2;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.orchestrator-textarea:focus,
+.orchestrator-input:focus,
+.orchestrator-select:focus {
+  outline: none;
+  border-color: #4b5563;
+}
+
+.orchestrator-actions,
+.orchestrator-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orchestrator-assignments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #8b949e;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.orchestrator-assignments:empty {
+  display: none;
+}
+
+.orch-assignment-chip {
+  border: 1px solid #26262b;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.orchestrator-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orch-stage {
+  border: 1px solid #26262b;
+  border-radius: 14px;
+  background: #101012;
+  overflow: hidden;
+}
+
+.orch-stage-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: #f2f2f2;
+  cursor: pointer;
+  text-align: left;
+}
+
+.orch-stage-index {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid #34343a;
+  color: #c9d1d9;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.orch-stage-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.orch-stage[data-status="active"] .orch-stage-index {
+  border-color: rgba(88, 166, 255, 0.7);
+  color: #58a6ff;
+}
+
+.orch-stage[data-status="done"] .orch-stage-index {
+  border-color: rgba(63, 185, 80, 0.65);
+  color: #3fb950;
+}
+
+.orch-stage[data-status="attention"] .orch-stage-index,
+.orch-stage[data-status="error"] .orch-stage-index {
+  border-color: rgba(210, 153, 34, 0.7);
+  color: #d29922;
+}
+
+.orch-stage-status {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8b949e;
+}
+
+.orch-stage[data-status="active"] .orch-stage-status { color: #58a6ff; }
+.orch-stage[data-status="done"] .orch-stage-status { color: #3fb950; }
+.orch-stage[data-status="attention"] .orch-stage-status,
+.orch-stage[data-status="error"] .orch-stage-status { color: #d29922; }
+
+.orch-stage-toggle {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-right: 1.5px solid #8b949e;
+  border-bottom: 1.5px solid #8b949e;
+  transform: rotate(45deg);
+  transition: transform 160ms ease;
+}
+
+.orch-stage[data-collapsed="true"] .orch-stage-toggle {
+  transform: rotate(-45deg);
+}
+
+.orch-stage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 14px 14px;
+}
+
+.orch-stage[data-collapsed="true"] .orch-stage-body {
+  display: none;
+}
+
+.orch-empty,
+.orch-output {
+  color: #8b949e;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.orch-output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orch-output-line {
+  border-left: 2px solid #26262b;
+  padding-left: 10px;
+}
+
+.orch-output-line[data-kind="error"] { border-left-color: #f85149; }
+.orch-output-line[data-kind="warning"] { border-left-color: #d29922; }
+.orch-output-line[data-kind="success"] { border-left-color: #3fb950; }
+
+.orch-plan-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orch-plan-task {
+  border: 1px solid #232329;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.orch-plan-task-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  gap: 8px;
+}
+
+.orch-plan-task-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orch-plan-task-title-row .orchestrator-input {
+  flex: 1;
+}
+
+.orch-remove-task {
+  flex: 0 0 auto;
+}
+
+.orch-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 2px solid #26262b;
+  padding-left: 10px;
+}
+
+.orch-finding[data-severity="warning"] { border-left-color: #d29922; }
+.orch-finding[data-severity="critical"] { border-left-color: #f85149; }
+.orch-finding[data-severity="info"] { border-left-color: #3fb950; }
+
+.orch-finding-title {
+  color: #f2f2f2;
+  font-weight: 600;
+}
+
+.orch-add-task {
+  align-self: flex-start;
+}
+
+@media (max-width: 640px) {
+  .orch-plan-task-grid { grid-template-columns: 1fr; }
+  .orch-stage-head { align-items: flex-start; }
+}
+
 /* ============================================================
    Permissões (Ctrl+O), anexos e atualização
    ============================================================ */

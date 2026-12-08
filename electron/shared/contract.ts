@@ -158,12 +158,133 @@ export interface ApprovalRequest {
   command?: string;
 }
 
+export type OrchestratorStageId = 'planner' | 'execution' | 'validation' | 'security' | 'summary';
+
+export interface OrchestratorFinding {
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  detail: string;
+  file?: string;
+}
+
+export type OrchestratorRoleId =
+  | 'planner'
+  | 'scout'
+  | 'builder_backend'
+  | 'builder_frontend'
+  | 'fixer';
+
+export type OrchestratorAssignments = Record<OrchestratorRoleId, string>;
+
+export interface OrchestrationTask {
+  id: string;
+  role: Exclude<OrchestratorRoleId, 'planner'>;
+  title: string;
+  instructions: string;
+  files: string[];
+  dependsOn: string[];
+}
+
+export interface OrchestrationPlan {
+  summary: string;
+  tasks: OrchestrationTask[];
+  verification: string[];
+}
+
+export interface OrchestrationTaskResult {
+  id: string;
+  role: Exclude<OrchestratorRoleId, 'planner'>;
+  title: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'blocked';
+  ok: boolean;
+  model: string;
+  provider?: string;
+  text: string;
+  modifiedFiles: string[];
+  commands: string[];
+  diff?: string;
+  error?: string;
+  durationMs: number;
+}
+
+export interface OrchestrationEvent {
+  type:
+    | 'status'
+    | 'plan'
+    | 'task_start'
+    | 'task_token'
+    | 'task_done'
+    | 'worker_start'
+    | 'worker_token'
+    | 'worker_done'
+    | 'result'
+    | 'error'
+    | 'done';
+  message: string;
+  timestamp: number;
+  role?: OrchestratorRoleId;
+  model?: string;
+  fallback?: boolean;
+  finalText?: string;
+  taskId?: string;
+  taskTitle?: string;
+  plan?: OrchestrationPlan;
+  task?: OrchestrationTaskResult;
+  tasks?: OrchestrationTaskResult[];
+  stage?: OrchestratorStageId;
+  checks?: string[];
+  findings?: OrchestratorFinding[];
+  summaryText?: string;
+  runId?: string;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+  };
+}
+
+export interface OrchestrationResult {
+  ok: boolean;
+  finalText: string;
+  model: string;
+  events: OrchestrationEvent[];
+  error?: string;
+  runId?: string;
+  plan?: OrchestrationPlan;
+  tasks?: OrchestrationTaskResult[];
+  checks?: string[];
+  findings?: OrchestratorFinding[];
+  summaryText?: string;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+  };
+}
+
+export interface OrchestratorPlanResult {
+  ok: boolean;
+  plan?: OrchestrationPlan;
+  model: string;
+  error?: string;
+  usage?: OrchestrationResult['usage'];
+}
+
+export interface OrchestratorRunRequest {
+  taskPrompt: string;
+  plan?: OrchestrationPlan;
+}
+
+export type OrchestratorRunResult = OrchestrationResult;
+
 export interface CommandResult {
   text: string;
   clear?: boolean;
-  action?: 'open-settings' | 'open-history' | 'open-models' | 'send-prompt';
+  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt';
   prompt?: string;
   modelFilter?: 'free' | 'paid';
+  orchestratorTask?: string;
+  orchestratorAssignments?: OrchestratorAssignments;
   error?: boolean;
 }
 
@@ -238,6 +359,9 @@ export const IPC = {
   chatRevert: 'vaktor:chat-revert',
   imageRead: 'vaktor:image-read',
   commandRun: 'vaktor:command-run',
+  orchestratorPlan: 'vaktor:orchestrator-plan',
+  orchestratorRun: 'vaktor:orchestrator-run',
+  chatAppendAssistant: 'vaktor:chat-append-assistant',
   modelsList: 'vaktor:models-list',
   modelsSelect: 'vaktor:models-select',
   creditBudgetSet: 'vaktor:credit-budget-set',
@@ -266,6 +390,7 @@ export const IPC = {
   eventInfo: 'vaktor:event-info',
   eventApproval: 'vaktor:event-approval',
   eventNotice: 'vaktor:event-notice',
+  eventOrchestrator: 'vaktor:event-orchestrator',
 } as const;
 
 export interface ChatTokenEvent {
@@ -305,6 +430,9 @@ export interface VaktorApi {
   /** Lê uma imagem gerada dentro do workdir e devolve como data URL. */
   imageRead(path: string): Promise<string | null>;
   runCommand(text: string): Promise<CommandResult>;
+  generateOrchestrationPlan(taskPrompt: string): Promise<OrchestratorPlanResult>;
+  runOrchestration(request: OrchestratorRunRequest): Promise<OrchestratorRunResult>;
+  appendAssistantMessage(text: string, model?: string): Promise<UiMessage>;
   listModels(): Promise<ModelOption[]>;
   selectModel(id: string): Promise<AppInfo>;
   setCreditBudget(budgetUsd: number): Promise<AppInfo>;
@@ -333,4 +461,5 @@ export interface VaktorApi {
   onInfo(cb: (info: AppInfo) => void): () => void;
   onApproval(cb: (request: ApprovalRequest) => void): () => void;
   onNotice(cb: (event: ChatNoticeEvent) => void): () => void;
+  onOrchestrator(cb: (event: OrchestrationEvent) => void): () => void;
 }

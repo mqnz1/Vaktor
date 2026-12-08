@@ -7,8 +7,8 @@
 // explícitos, e os workers NÃO rodam verificação própria.
 // =============================================================
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { ChatMessage } from '../types/index.js';
 import type { ProviderId } from '../thinking/types.js';
 import { ownerOf, parseModelRef } from '../providers/registry.js';
@@ -23,6 +23,8 @@ import {
   type OrchestrationResult,
   type OrchestrationTask,
   type OrchestrationTaskResult,
+  type OrchestratorFinding,
+  type OrchestratorStageId,
   type OrchestratorCompleteFn,
   type OrchestratorCompletion,
   type OrchestratorRole,
@@ -35,6 +37,7 @@ import {
   readVaktorAgentPrompt,
   vaktorWorkspacePaths,
 } from './workspace.js';
+import { redactSecrets } from '../dataset/index.js';
 import { writeDynamicSkill } from '../skills/dynamic.js';
 import { buildSkillsPrompt, refreshDynamicSkills, selectSkills } from '../skills/index.js';
 
@@ -48,6 +51,8 @@ export interface RunOrchestrationOptions {
   contextBudgetTokens?: number;
   compactionModel?: string;
   maxTasks?: number;
+  plan?: OrchestrationPlan;
+  planOnly?: boolean;
 }
 
 const MAX_TRANSCRIPT_CHARS = 18_000;
@@ -311,6 +316,151 @@ function parsePlan(text: string, taskPrompt: string, maxTasks: number): Orchestr
   return { summary, tasks, verification };
 }
 
+function normalizeProvidedPlan(
+  plan: OrchestrationPlan,
+  taskPrompt: string,
+  maxTasks: number,
+): OrchestrationPlan {
+  return parsePlan(JSON.stringify(plan), taskPrompt, maxTasks);
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return [...new Set(values.map(value => value.trim()).filter(Boolean))];
+}
+
+function collectSecurityFindings(
+  workdir: string,
+  results: readonly OrchestrationTaskResult[],
+  finalText: string,
+): OrchestratorFinding[] {
+  const findings: OrchestratorFinding[] = [];
+  const seen = new Set<string>();
+  const add = (
+    severity: OrchestratorFinding['severity'],
+    title: string,
+    detail: string,
+    file?: string,
+  ): void => {
+    const key = `${severity}:${title}:${file ?? ''}:${detail}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push({ severity, title, detail, ...(file ? { file } : {}) });
+  };
+
+  const root = resolve(workdir);
+  const texts: Array<{ text: string; file?: string; source: string }> = [];
+  const dangerousCommand = /\b(rm\s+-rf|del\s+\/(s|q)|format\s+[a-z]:|curl\b[^|\n]*\|\s*(sh|bash)|wget\b[^|\n]*\|\s*(sh|bash)|powershell\b[^|\n]*(-encodedcommand|invoke-expression|iex\b)|invoke-expression|\biex\b|chmod\s+777|sudo\s+)/i;
+  const secretPattern = /(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]+|Bearer\s+[A-Za-z0-9._-]{12,}|(api[_-]?key|secret|token|password)\s*[:=]\s*["'][^"']{8,}["'])/i;
+  const unsafePatterns: Array<{ pattern: RegExp; title: string; detail: string }> = [
+    { pattern: /\beval\s*\(/, title: 'Uso de eval', detail: 'Eval dinâmico pode executar entrada não confiável.' },
+    { pattern: /new\s+Function\s*\(/, title: 'Function dinâmico', detail: 'Código construído em tempo de execução amplia superfície de ataque.' },
+    { pattern: /\.innerHTML\s*=/, title: 'innerHTML sem sanitização visível', detail: 'Confirme se a origem do HTML é confiável ou sanitizada.' },
+    { pattern: /document\.write\s*\(/, title: 'document.write', detail: 'document.write pode introduzir HTML não confiável.' },
+    { pattern: /child_process.*\bexec\s*\(|\bexec\s*\([^)]*\+/, title: 'Execução dinâmica de comando', detail: 'Comando montado dinamicamente exige validação rigorosa dos argumentos.' },
+    { pattern: /shell\s*:\s*true/, title: 'shell:true', detail: 'shell:true amplia o risco de injeção em comandos.' },
+  ];
+
+  for (const result of results) {
+    if (result.text) texts.push({ text: result.text, source: result.id });
+    if (result.diff) texts.push({ text: result.diff, source: result.id });
+    if (result.error) {
+      add('warning', 'Tarefa com falha', `${result.id}: ${redactSecrets(result.error).slice(0, 180)}`);
+    }
+    for (const command of result.commands) {
+      if (dangerousCommand.test(command)) {
+        add(
+          'critical',
+          'Comando sensível',
+          `${result.id}: ${redactSecrets(command).slice(0, 180)}`,
+        );
+      }
+    }
+    for (const file of result.modifiedFiles) {
+      const absolute = isAbsolute(file) ? resolve(file) : resolve(root, file);
+      const rel = relative(root, absolute);
+      if (rel.startsWith('..') || isAbsolute(rel)) {
+        add(
+          'warning',
+          'Arquivo fora do projeto',
+          `A tarefa ${result.id} registrou alteração fora do diretório ativo.`,
+          file,
+        );
+        continue;
+      }
+      try {
+        if (existsSync(absolute) && statSync(absolute).size <= 256_000) {
+          texts.push({ text: readFileSync(absolute, 'utf8'), file, source: result.id });
+        }
+      } catch {
+        // Arquivos removidos ou binários são ignorados nesta varredura.
+      }
+    }
+  }
+  if (finalText) texts.push({ text: finalText, source: 'final' });
+
+  for (const item of texts) {
+    if (secretPattern.test(item.text)) {
+      add(
+        'critical',
+        'Possível segredo exposto',
+        'Valor com aparência de credencial detectado; o valor foi ocultado.',
+        item.file,
+      );
+    }
+    for (const unsafe of unsafePatterns) {
+      if (unsafe.pattern.test(item.text)) add('warning', unsafe.title, unsafe.detail, item.file);
+    }
+  }
+
+  if (findings.length === 0) {
+    add(
+      'info',
+      'Nenhum risco óbvio encontrado',
+      'A varredura local não encontrou segredos expostos, comandos sensíveis ou caminhos fora do projeto.',
+    );
+  }
+  return findings.slice(0, 30);
+}
+
+function composeOrchestrationSummary(input: {
+  taskPrompt: string;
+  plan: OrchestrationPlan;
+  results: readonly OrchestrationTaskResult[];
+  finalText: string;
+  checks: readonly string[];
+  findings: readonly OrchestratorFinding[];
+  model: string;
+}): string {
+  const files = uniqueStrings(input.results.flatMap(result => result.modifiedFiles));
+  const commands = uniqueStrings(input.results.flatMap(result => result.commands));
+  const lines = [
+    '## Resumo completo da orquestração',
+    '',
+    `- Tarefa: ${input.taskPrompt}`,
+    `- Líder: ${input.model}`,
+    '',
+    '### Plano executado',
+    input.plan.summary || '(sem resumo)',
+    ...input.plan.tasks.map(task => `- ${task.id} [${task.role}] ${task.title} (deps: ${task.dependsOn.join(', ') || 'nenhuma'})`),
+    '',
+    '### Arquivos criados ou alterados',
+    ...(files.length > 0 ? files.map(file => `- ${file}`) : ['- Nenhum arquivo registrado.']),
+    '',
+    '### Validação',
+    ...(input.checks.length > 0 ? input.checks.map(check => `- ${check}`) : ['- Nenhuma verificação registrada.']),
+    input.finalText.trim() ? `- Relatório final: ${redactSecrets(input.finalText).trim().slice(0, 3000)}` : '',
+    '',
+    '### Segurança e bugs',
+    ...(input.findings.length > 0
+      ? input.findings.map(finding => `- ${finding.severity} · ${finding.title} — ${finding.detail}${finding.file ? ` (${finding.file})` : ''}`)
+      : ['- Nenhum achado registrado.']),
+    '',
+    '### Comandos executados',
+    ...(commands.length > 0 ? commands.map(command => `- ${redactSecrets(command)}`) : ['- Nenhum comando registrado.']),
+  ];
+  return lines.filter(line => line !== '').join('\n');
+}
+
 function dependencyBlock(results: readonly OrchestrationTaskResult[]): string {
   if (results.length === 0) return '';
   return results.map(result => [
@@ -567,6 +717,7 @@ export async function runOrchestration(
       maxToolCalls?: number;
       taskId?: string;
       taskTitle?: string;
+      stage?: OrchestratorStageId;
     },
   ): Promise<RoleRun> => {
     const definition = roleDefinition(role);
@@ -584,6 +735,7 @@ export async function runOrchestration(
         model,
         ...(agentOptions.taskId ? { taskId: agentOptions.taskId } : {}),
         ...(agentOptions.taskTitle ? { taskTitle: agentOptions.taskTitle } : {}),
+        ...(agentOptions.stage ? { stage: agentOptions.stage } : {}),
         message: `${definition.icon} ${definition.label}: ${isFallback ? 'fallback para' : 'usando'} ${shortModel(model)}`,
         ...(isFallback ? { fallback: true } : {}),
       });
@@ -597,6 +749,7 @@ export async function runOrchestration(
           model,
           ...(agentOptions.taskId ? { taskId: agentOptions.taskId } : {}),
           ...(agentOptions.taskTitle ? { taskTitle: agentOptions.taskTitle } : {}),
+          ...(agentOptions.stage ? { stage: agentOptions.stage } : {}),
           message: full.slice(-800),
         });
       };
@@ -627,6 +780,7 @@ export async function runOrchestration(
           model,
           ...(agentOptions.taskId ? { taskId: agentOptions.taskId } : {}),
           ...(agentOptions.taskTitle ? { taskTitle: agentOptions.taskTitle } : {}),
+          ...(agentOptions.stage ? { stage: agentOptions.stage } : {}),
           message: `${definition.icon} ${definition.label} concluído (${completion.outputTokens} tokens de saída)`,
           ...(isFallback ? { fallback: true } : {}),
         });
@@ -639,6 +793,7 @@ export async function runOrchestration(
           role,
           model,
           ...(agentOptions.taskId ? { taskId: agentOptions.taskId } : {}),
+          ...(agentOptions.stage ? { stage: agentOptions.stage } : {}),
           message: `${definition.icon} ${definition.label} falhou em ${shortModel(model)}: ${errorText(error)}`,
         });
       }
@@ -705,55 +860,103 @@ export async function runOrchestration(
   emit({
     type: 'status',
     role: 'planner',
+    stage: 'planner',
     message: `🧠 Orquestração ${runId} iniciada — líder ${shortModel(assignments.planner)}`,
   });
 
   let plan: OrchestrationPlan;
-  try {
-    const leaderRun = await runRole(
-      'planner',
-      assignments.planner,
-      [
-        { role: 'system', content: leaderSystem, timestamp: Date.now() },
-        {
-          role: 'user',
-          content: [
-            `Projeto: ${workdir}`,
-            `Tarefa: ${taskPrompt}`,
-            'Inspecione o projeto com as tools de leitura e produza o Task Graph JSON.',
-          ].join('\n\n'),
-          timestamp: Date.now(),
-        },
-      ],
-      {
-        systemPrompt: leaderSystem,
-        allowedTools: READ_ONLY_TOOLS,
-        allowWrite: false,
-        verify: false,
-        maxIterations: 10,
-        maxToolCalls: 24,
-        taskTitle: 'Planejar',
-      },
-    );
-    plan = parsePlan(leaderRun.text, taskPrompt, maxTasks);
+  let planModel = assignments.planner;
+  if (options.plan) {
+    plan = normalizeProvidedPlan(options.plan, taskPrompt, maxTasks);
     emit({
       type: 'plan',
       role: 'planner',
-      model: leaderRun.model,
-      message: `🧠 Task Graph (${plan.tasks.length} tarefas):\n${plan.summary}`,
+      model: planModel,
+      stage: 'planner',
+      message: `Plano revisado (${plan.tasks.length} tarefas):\n${plan.summary}`,
       plan,
+      checks: plan.verification,
     });
-  } catch (error) {
-    emit({ type: 'error', message: `Planejamento falhou: ${errorText(error)}` });
-    emit({ type: 'done', message: 'Orquestração abortada no planejamento.' });
-    return {
-      ok: false,
-      finalText: '',
-      model: assignments.planner,
-      events,
-      error: errorText(error),
+  } else {
+    try {
+      const leaderRun = await runRole(
+        'planner',
+        assignments.planner,
+        [
+          { role: 'system', content: leaderSystem, timestamp: Date.now() },
+          {
+            role: 'user',
+            content: [
+              `Projeto: ${workdir}`,
+              `Tarefa: ${taskPrompt}`,
+              'Inspecione o projeto com as tools de leitura e produza o Task Graph JSON.',
+            ].join('\n\n'),
+            timestamp: Date.now(),
+          },
+        ],
+        {
+          systemPrompt: leaderSystem,
+          allowedTools: READ_ONLY_TOOLS,
+          allowWrite: false,
+          verify: false,
+          maxIterations: 10,
+          maxToolCalls: 24,
+          taskTitle: 'Planejar',
+          stage: 'planner',
+        },
+      );
+      planModel = leaderRun.model;
+      plan = parsePlan(leaderRun.text, taskPrompt, maxTasks);
+      emit({
+        type: 'plan',
+        role: 'planner',
+        model: leaderRun.model,
+        stage: 'planner',
+        message: `🧠 Task Graph (${plan.tasks.length} tarefas):\n${plan.summary}`,
+        plan,
+        checks: plan.verification,
+      });
+    } catch (error) {
+      emit({ type: 'error', stage: 'planner', message: `Planejamento falhou: ${errorText(error)}` });
+      emit({ type: 'done', stage: 'planner', message: 'Orquestração abortada no planejamento.' });
+      return {
+        ok: false,
+        finalText: '',
+        model: assignments.planner,
+        events,
+        error: errorText(error),
+        runId,
+        checks: [],
+        findings: [],
+        usage: { inputTokens: totalInput, outputTokens: totalOutput, estimatedCostUsd: totalCost },
+      };
+    }
+  }
+
+  if (options.planOnly) {
+    const usage = { inputTokens: totalInput, outputTokens: totalOutput, estimatedCostUsd: totalCost };
+    emit({
+      type: 'done',
+      stage: 'planner',
+      message: 'Plano gerado.',
+      model: planModel,
+      plan,
+      checks: plan.verification,
+      findings: [],
       runId,
-      usage: { inputTokens: totalInput, outputTokens: totalOutput, estimatedCostUsd: totalCost },
+      usage,
+    });
+    return {
+      ok: true,
+      finalText: '',
+      model: planModel,
+      events,
+      runId,
+      plan,
+      checks: plan.verification,
+      findings: [],
+      summaryText: '',
+      usage,
     };
   }
 
@@ -790,6 +993,7 @@ export async function runOrchestration(
     emit({
       type: 'task_start',
       role: task.role,
+      stage: 'execution',
       taskId: task.id,
       taskTitle: task.title,
       message: `${definition.icon} ${task.id}: ${task.title}`,
@@ -823,6 +1027,7 @@ export async function runOrchestration(
           maxToolCalls: workerToolCalls,
           taskId: task.id,
           taskTitle: task.title,
+          stage: 'execution',
         },
       );
       const agent = run.usage.agent;
@@ -848,6 +1053,7 @@ export async function runOrchestration(
         type: 'task_done',
         role: task.role,
         model: run.model,
+        stage: 'execution',
         taskId: task.id,
         taskTitle: task.title,
         task: result,
@@ -873,6 +1079,7 @@ export async function runOrchestration(
       emit({
         type: 'error',
         role: task.role,
+        stage: 'execution',
         taskId: task.id,
         taskTitle: task.title,
         message: `${definition.icon} ${task.id} falhou: ${errorText(error)}`,
@@ -911,6 +1118,7 @@ export async function runOrchestration(
         emit({
           type: 'error',
           role: task.role,
+          stage: 'execution',
           taskId: task.id,
           message: `${roleIconSafe(task.role)} ${task.id} bloqueada por dependências.`,
         });
@@ -934,9 +1142,16 @@ export async function runOrchestration(
 
   const taskResults = [...results.values()];
   const failed = taskResults.filter(result => !result.ok);
+  const checks: string[] = [
+    ...plan.verification.map(item => `Verificação planejada: ${item}`),
+    `${taskResults.filter(result => result.ok).length}/${taskResults.length} tarefa(s) concluída(s)`,
+    ...(failed.length > 0 ? [`${failed.length} tarefa(s) com falha: ${failed.map(result => result.id).join(', ')}`] : []),
+  ];
   emit({
     type: 'status',
     role: 'planner',
+    stage: 'validation',
+    checks,
     message: `🔎 Revisão final: ${taskResults.length} tarefas, ${failed.length} com falha, ${Date.now() - startedAt}ms.`,
   });
 
@@ -963,15 +1178,45 @@ export async function runOrchestration(
         maxIterations: reviewIterations,
         maxToolCalls: reviewToolCalls,
         taskTitle: 'Revisão final',
+        stage: 'validation',
       },
     );
     finalText = review.text.trim();
     finalModel = review.model;
     reviewOk = true;
+    const verify = review.usage.agent?.verify;
+    if (verify) {
+      checks.push(
+        verify.ran
+          ? `Verificação do agente: ${verify.ok ? 'ok' : 'falhou'}${verify.command ? ` (${verify.command})` : ''}`
+          : 'Verificação do agente: não executada',
+      );
+    }
   } catch (error) {
-    emit({ type: 'error', message: `Revisão final falhou: ${errorText(error)}` });
+    emit({ type: 'error', stage: 'validation', message: `Revisão final falhou: ${errorText(error)}` });
     finalText = taskResults.map(result => result.text).filter(Boolean).join('\n\n').trim() || plan.summary;
   }
+
+  const findings = collectSecurityFindings(workdir, taskResults, finalText);
+  checks.push(`Segurança e bugs: ${findings.length} achado(s)`);
+  emit({
+    type: 'status',
+    role: 'planner',
+    stage: 'security',
+    checks,
+    findings,
+    message: `Análise de vulnerabilidades e bugs: ${findings.length} achado(s).`,
+  });
+
+  const summaryText = composeOrchestrationSummary({
+    taskPrompt,
+    plan,
+    results: taskResults,
+    finalText,
+    checks,
+    findings,
+    model: finalModel,
+  });
 
   writeSessionFiles(workdir, runId, payload, plan, taskResults, events, finalText);
   writeLesson(workdir, runId, payload, taskResults);
@@ -981,40 +1226,69 @@ export async function runOrchestration(
     outputTokens: totalOutput,
     estimatedCostUsd: totalCost,
   };
+  const hasCritical = findings.some(finding => finding.severity === 'critical');
+  const ok = (reviewOk || failed.length === 0) && !hasCritical;
   emit({
     type: 'result',
+    stage: 'summary',
     message: `✅ Orquestração concluída — ${shortModel(finalModel)}`,
     model: finalModel,
     finalText,
     plan,
     tasks: taskResults,
+    checks,
+    findings,
+    summaryText,
     runId,
     usage: finalUsage,
   });
   emit({
     type: 'done',
+    stage: 'summary',
     message: 'Orquestração finalizada.',
     model: finalModel,
     finalText,
     plan,
     tasks: taskResults,
+    checks,
+    findings,
+    summaryText,
     runId,
     usage: finalUsage,
   });
 
   return {
-    ok: reviewOk || failed.length === 0,
+    ok,
     finalText,
     model: finalModel,
     events,
     runId,
     plan,
     tasks: taskResults,
+    checks,
+    findings,
+    summaryText,
     ...(failed.length > 0 ? { error: `${failed.length} tarefa(s) falharam.` } : {}),
+    ...(hasCritical ? { error: 'Achado crítico de segurança ou bug bloqueante.' } : {}),
     usage: { inputTokens: totalInput, outputTokens: totalOutput, estimatedCostUsd: totalCost },
   };
 }
 
 function roleIconSafe(role: WorkerRole): string {
   return roleDefinition(role).icon;
+}
+
+export async function generateOrchestrationPlan(
+  payload: OrchestrationPayload,
+  options: RunOrchestrationOptions,
+): Promise<OrchestrationResult> {
+  return runOrchestration(payload, { ...options, planOnly: true });
+}
+
+export async function executeOrchestration(
+  payload: OrchestrationPayload,
+  plan: OrchestrationPlan,
+  options: RunOrchestrationOptions,
+): Promise<OrchestrationResult> {
+  return runOrchestration(payload, { ...options, plan });
 }

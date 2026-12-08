@@ -179,6 +179,15 @@ export interface OrchestrationPlan {
   verification: string[];
 }
 
+export type OrchestratorStageId = 'planner' | 'execution' | 'validation' | 'security' | 'summary';
+
+export interface OrchestratorFinding {
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  detail: string;
+  file?: string;
+}
+
 export type OrchestrationTaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'blocked';
 
 export interface OrchestrationTaskResult {
@@ -240,6 +249,10 @@ export interface OrchestrationEvent {
   task?: OrchestrationTaskResult;
   /** Subtarefas executadas (eventos `result`/`done`). */
   tasks?: OrchestrationTaskResult[];
+  stage?: OrchestratorStageId;
+  checks?: string[];
+  findings?: OrchestratorFinding[];
+  summaryText?: string;
   runId?: string;
   usage?: {
     inputTokens: number;
@@ -257,6 +270,9 @@ export interface OrchestrationResult {
   runId?: string;
   plan?: OrchestrationPlan;
   tasks?: OrchestrationTaskResult[];
+  checks?: string[];
+  findings?: OrchestratorFinding[];
+  summaryText?: string;
   usage?: {
     inputTokens: number;
     outputTokens: number;

@@ -11,6 +11,8 @@ import {
   buildOrchestrationPayload,
   createVaktorApi,
   ensureVaktorWorkspace,
+  executeOrchestration,
+  generateOrchestrationPlan,
   normalizeOrchestrationPayload,
   OrchestratorStore,
   readVaktorAgentPrompt,
@@ -187,6 +189,73 @@ async function main(): Promise<void> {
   check('motor grava snapshot em .vaktor',
     Boolean(result.runId)
     && existsSync(join(runRoot, '.vaktor', 'memoria', 'sessions', `session-${result.runId}.md`)));
+  check('resultado traz checks, findings e resumo completo',
+    Boolean(result.checks?.some(check => check.includes('Segurança e bugs')))
+    && Boolean(result.findings && result.findings.length > 0)
+    && Boolean(result.summaryText?.includes('Resumo completo da orquestração')));
+
+  const planOnlyRoot = mkdtempSync(join(tmpdir(), 'vaktor-orch-plan-'));
+  const planOnly = await generateOrchestrationPlan(payload, {
+    complete: fakeComplete(),
+    workdir: planOnlyRoot,
+  });
+  check('planOnly gera plano sem executar tarefas',
+    planOnly.ok === true
+    && Boolean(planOnly.plan && planOnly.plan.tasks.length === 3)
+    && (planOnly.tasks?.length ?? 0) === 0
+    && planOnly.events.some(event => event.stage === 'planner' && event.type === 'plan'));
+
+  const editedPlan = {
+    ...planOnly.plan!,
+    summary: 'Plano editado pelo usuário',
+    tasks: planOnly.plan!.tasks.map((task, index) => index === 0
+      ? { ...task, title: `${task.title} editada` }
+      : task),
+  };
+  const editedEvents: Array<{ type: string; stage?: string }> = [];
+  const edited = await executeOrchestration(payload, editedPlan, {
+    complete: fakeComplete(),
+    workdir: mkdtempSync(join(tmpdir(), 'vaktor-orch-exec-')),
+    onEvent: event => editedEvents.push(event),
+  });
+  check('execução usa o plano editado', edited.plan?.summary === 'Plano editado pelo usuário'
+    && Boolean(edited.plan?.tasks.some(task => task.title.includes('editada'))));
+  check('eventos marcam as cinco etapas',
+    ['planner', 'execution', 'validation', 'security', 'summary']
+      .every(stage => editedEvents.some(event => event.stage === stage)));
+
+  const secretComplete: OrchestratorCompleteFn = async (messages: ChatMessage[], options) => {
+    const model = options?.model ?? 'unknown';
+    const system = messages.find(message => message.role === 'system')?.content ?? '';
+    const text = system.includes('revisando o resultado final')
+      ? `revisão final de ${model}: verificação ok`
+      : system.includes('Task Graph')
+        ? PLAN_JSON
+        : 'api_key = "sk-secret123456"';
+    return {
+      text,
+      model,
+      inputTokens: 10,
+      outputTokens: 5,
+      estimatedCostUsd: 0,
+      agent: {
+        ok: true,
+        iterations: 1,
+        toolCalls: 0,
+        modifiedFiles: [],
+        commands: [],
+        tools: [],
+        verify: { ran: false, ok: true, attempts: 0 },
+      },
+    };
+  };
+  const secretRun = await executeOrchestration(payload, editedPlan, {
+    complete: secretComplete,
+    workdir: mkdtempSync(join(tmpdir(), 'vaktor-orch-secret-')),
+  });
+  check('segredo vira achado crítico sem vazar no resumo',
+    Boolean(secretRun.findings?.some(finding => finding.severity === 'critical'))
+    && !(secretRun.summaryText ?? '').includes('sk-secret123456'));
 
   const api = createVaktorApi({ complete: fakeComplete(), workdir: mkdtempSync(join(tmpdir(), 'vaktor-orch-api-')), endpoint: null });
   const local = await api.startOrchestration(payload);

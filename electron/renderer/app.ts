@@ -12,6 +12,12 @@ import type {
   HistoryConversation,
   ImageAttachment,
   ModelOption,
+  OrchestrationEvent,
+  OrchestrationPlan,
+  OrchestrationTaskResult,
+  OrchestratorAssignments,
+  OrchestratorFinding,
+  OrchestratorStageId,
   PermissionSettings,
   PermissionState,
   SpeechResult,
@@ -174,6 +180,25 @@ const apiPoolCount = byId<HTMLElement>('api-pool-count');
 const apiPoolClose = byId<HTMLButtonElement>('api-pool-close');
 const apiPoolCancel = byId<HTMLButtonElement>('api-pool-cancel');
 const apiPoolSave = byId<HTMLButtonElement>('api-pool-save');
+const orchestratorOverlay = byId<HTMLElement>('orchestrator-overlay');
+const orchestratorPanel = byId<HTMLElement>('orchestrator-panel');
+const orchestratorClose = byId<HTMLButtonElement>('orchestrator-close');
+const orchestratorTaskInput = byId<HTMLTextAreaElement>('orchestrator-task');
+const orchestratorGenerate = byId<HTMLButtonElement>('orchestrator-generate');
+const orchestratorStart = byId<HTMLButtonElement>('orchestrator-start');
+const orchestratorStop = byId<HTMLButtonElement>('orchestrator-stop');
+const orchestratorAssignmentsEl = byId<HTMLElement>('orchestrator-assignments');
+const orchestratorPlanSummary = byId<HTMLTextAreaElement>('orchestrator-plan-summary');
+const orchestratorPlanTasks = byId<HTMLElement>('orchestrator-plan-tasks');
+const orchestratorAddTask = byId<HTMLButtonElement>('orchestrator-add-task');
+const orchestratorPlanVerification = byId<HTMLTextAreaElement>('orchestrator-plan-verification');
+const orchestratorExecution = byId<HTMLElement>('orchestrator-execution');
+const orchestratorValidation = byId<HTMLElement>('orchestrator-validation');
+const orchestratorSecurity = byId<HTMLElement>('orchestrator-security');
+const orchestratorSummaryInput = byId<HTMLTextAreaElement>('orchestrator-summary');
+const orchestratorCopySummary = byId<HTMLButtonElement>('orchestrator-copy-summary');
+const orchestratorComposerSummary = byId<HTMLButtonElement>('orchestrator-composer-summary');
+const orchestratorInsertSummary = byId<HTMLButtonElement>('orchestrator-insert-summary');
 const approvalOverlay = byId<HTMLElement>('approval-overlay');
 const approvalKicker = byId<HTMLElement>('approval-kicker');
 const approvalTitle = byId<HTMLElement>('approval-title');
@@ -247,6 +272,18 @@ let permissionsState: PermissionState | null = null;
 let permissionsAllConfirmed = false;
 let lastUpdate: AppUpdate | null = null;
 let updateToastHidden = false;
+let orchestratorOpen = false;
+let orchestratorRunning = false;
+let orchestratorAssignments: OrchestratorAssignments | null = null;
+let orchestratorPlan: OrchestrationPlan | null = null;
+let orchestratorModel = '';
+let orchestratorSummary = '';
+let orchestratorChecks: string[] = [];
+let orchestratorFindings: OrchestratorFinding[] = [];
+let orchestratorLastFocus: HTMLElement | null = null;
+const orchestratorTaskStatuses = new Map<string, string>();
+const orchestratorTaskResults = new Map<string, OrchestrationTaskResult>();
+const orchestratorLiveText = new Map<string, string>();
 let dragDepth = 0;
 
 const MAX_IMAGES = 6;
@@ -2418,6 +2455,9 @@ async function runSlash(text: string): Promise<void> {
   if (result.action === 'open-settings') openSettings();
   if (result.action === 'open-history') void openHistory();
   if (result.action === 'open-models') openModelPalette(result.modelFilter);
+  if (result.action === 'open-orchestrator') {
+    openOrchestrator(result.orchestratorAssignments, result.orchestratorTask);
+  }
 }
 
 function resetChatView(): void {
@@ -2761,6 +2801,589 @@ function closeApiPool(): void {
   apiPoolRow = null;
 }
 
+type OrchestratorUiStatus = 'waiting' | 'active' | 'done' | 'attention' | 'error';
+
+const ORCHESTRATOR_STAGE_LABELS: Record<OrchestratorUiStatus, string> = {
+  waiting: 'aguardando',
+  active: 'ativo',
+  done: 'concluído',
+  attention: 'atenção',
+  error: 'erro',
+};
+
+const ORCHESTRATOR_ROLES: Array<{ id: keyof OrchestratorAssignments; label: string }> = [
+  { id: 'planner', label: 'Planner' },
+  { id: 'scout', label: 'Scout' },
+  { id: 'builder_backend', label: 'Backend' },
+  { id: 'builder_frontend', label: 'Frontend' },
+  { id: 'fixer', label: 'Fixer' },
+];
+
+function orchestratorSection(stage: OrchestratorStageId): HTMLElement | null {
+  return orchestratorPanel.querySelector<HTMLElement>(`[data-stage="${stage}"]`);
+}
+
+function setOrchestratorStage(stage: OrchestratorStageId, status: OrchestratorUiStatus): void {
+  const section = orchestratorSection(stage);
+  if (!section) return;
+  section.dataset.status = status;
+  const label = section.querySelector('[data-stage-status]');
+  if (label) label.textContent = ORCHESTRATOR_STAGE_LABELS[status];
+}
+
+function expandOrchestratorStage(stage: OrchestratorStageId, expanded = true): void {
+  const section = orchestratorSection(stage);
+  if (!section) return;
+  section.dataset.collapsed = expanded ? 'false' : 'true';
+  section.querySelector<HTMLButtonElement>('[data-stage-toggle]')?.setAttribute(
+    'aria-expanded',
+    expanded ? 'true' : 'false',
+  );
+}
+
+function resetOrchestratorStages(): void {
+  const stages: OrchestratorStageId[] = ['planner', 'execution', 'validation', 'security', 'summary'];
+  for (const stage of stages) {
+    setOrchestratorStage(stage, 'waiting');
+    expandOrchestratorStage(stage, stage === 'planner');
+  }
+}
+
+function renderOrchestratorAssignments(): void {
+  orchestratorAssignmentsEl.replaceChildren();
+  if (!orchestratorAssignments) return;
+  for (const role of ORCHESTRATOR_ROLES) {
+    const chip = document.createElement('span');
+    chip.className = 'orch-assignment-chip';
+    chip.textContent = `${role.label}: ${orchestratorAssignments[role.id]}`;
+    orchestratorAssignmentsEl.append(chip);
+  }
+}
+
+function splitOrchestratorList(value: string): string[] {
+  return value
+    .split(/[,;\n]+/)
+    .map(item => item.trim())
+    .filter(Boolean)
+    .slice(0, 30);
+}
+
+function createOrchestratorTaskRow(task?: OrchestrationPlan['tasks'][number]): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'orch-plan-task';
+  row.dataset.taskId = task?.id ?? `t${Date.now().toString(36)}`;
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'orch-plan-task-title-row';
+  const title = document.createElement('input');
+  title.className = 'orchestrator-input';
+  title.dataset.field = 'title';
+  title.type = 'text';
+  title.placeholder = 'Título da tarefa';
+  title.value = task?.title ?? '';
+  title.setAttribute('aria-label', 'Título da tarefa');
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'button orch-remove-task';
+  remove.textContent = 'Remover';
+  remove.addEventListener('click', () => {
+    row.remove();
+    if (orchestratorPlanTasks.children.length === 0) appendOrchestratorTaskRow();
+  });
+  titleRow.append(title, remove);
+
+  const grid = document.createElement('div');
+  grid.className = 'orch-plan-task-grid';
+  const role = document.createElement('select');
+  role.className = 'orchestrator-select';
+  role.dataset.field = 'role';
+  role.setAttribute('aria-label', 'Papel da tarefa');
+  for (const option of ORCHESTRATOR_ROLES.filter(item => item.id !== 'planner')) {
+    const element = document.createElement('option');
+    element.value = option.id;
+    element.textContent = option.label;
+    if (task?.role === option.id) element.selected = true;
+    role.append(element);
+  }
+  const files = document.createElement('input');
+  files.className = 'orchestrator-input';
+  files.dataset.field = 'files';
+  files.type = 'text';
+  files.placeholder = 'Arquivos separados por vírgula';
+  files.value = task?.files.join(', ') ?? '';
+  files.setAttribute('aria-label', 'Arquivos da tarefa');
+  grid.append(role, files);
+
+  const instructions = document.createElement('textarea');
+  instructions.className = 'orchestrator-textarea';
+  instructions.dataset.field = 'instructions';
+  instructions.rows = 2;
+  instructions.placeholder = 'Instruções para esta tarefa';
+  instructions.value = task?.instructions ?? '';
+  instructions.setAttribute('aria-label', 'Instruções da tarefa');
+
+  const depends = document.createElement('input');
+  depends.className = 'orchestrator-input';
+  depends.dataset.field = 'dependsOn';
+  depends.type = 'text';
+  depends.placeholder = 'Depende de IDs separados por vírgula';
+  depends.value = task?.dependsOn.join(', ') ?? '';
+  depends.setAttribute('aria-label', 'Dependências da tarefa');
+
+  row.append(titleRow, grid, instructions, depends);
+  return row;
+}
+
+function appendOrchestratorTaskRow(task?: OrchestrationPlan['tasks'][number]): void {
+  orchestratorPlanTasks.append(createOrchestratorTaskRow(task));
+}
+
+function renderOrchestratorPlan(plan: OrchestrationPlan | null): void {
+  orchestratorPlan = plan;
+  orchestratorPlanSummary.value = plan?.summary ?? '';
+  orchestratorPlanVerification.value = plan?.verification.join('\n') ?? '';
+  orchestratorPlanTasks.replaceChildren();
+  orchestratorTaskStatuses.clear();
+  orchestratorTaskResults.clear();
+  orchestratorLiveText.clear();
+  if (plan && plan.tasks.length > 0) {
+    for (const task of plan.tasks) {
+      orchestratorTaskStatuses.set(task.id, 'pending');
+      appendOrchestratorTaskRow(task);
+    }
+  } else {
+    appendOrchestratorTaskRow();
+  }
+  renderOrchestratorExecution();
+}
+
+function collectOrchestratorPlan(): OrchestrationPlan | null {
+  const rows = [...orchestratorPlanTasks.querySelectorAll<HTMLElement>('.orch-plan-task')];
+  const seen = new Set<string>();
+  const tasks: OrchestrationPlan['tasks'] = [];
+  for (const [index, row] of rows.entries()) {
+    const title = row.querySelector<HTMLInputElement>('[data-field="title"]')?.value.trim() ?? '';
+    const instructions = row.querySelector<HTMLTextAreaElement>('[data-field="instructions"]')?.value.trim() ?? '';
+    if (!title && !instructions) continue;
+    const roleValue = row.querySelector<HTMLSelectElement>('[data-field="role"]')?.value ?? 'fixer';
+    const role = (['scout', 'builder_backend', 'builder_frontend', 'fixer'] as const).includes(
+      roleValue as OrchestrationPlan['tasks'][number]['role'],
+    )
+      ? (roleValue as OrchestrationPlan['tasks'][number]['role'])
+      : 'fixer';
+    let id = (row.dataset.taskId ?? '').trim() || `t${index + 1}`;
+    id = id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || `t${index + 1}`;
+    if (seen.has(id)) id = `${id}-${index + 1}`;
+    seen.add(id);
+    tasks.push({
+      id,
+      role,
+      title: title || `Tarefa ${id}`,
+      instructions: instructions || title || `Tarefa ${id}`,
+      files: splitOrchestratorList(row.querySelector<HTMLInputElement>('[data-field="files"]')?.value ?? ''),
+      dependsOn: splitOrchestratorList(row.querySelector<HTMLInputElement>('[data-field="dependsOn"]')?.value ?? ''),
+    });
+  }
+  if (tasks.length === 0) return null;
+  const ids = new Set(tasks.map(task => task.id));
+  for (const task of tasks) task.dependsOn = task.dependsOn.filter(dep => dep !== task.id && ids.has(dep));
+  return {
+    summary: orchestratorPlanSummary.value.trim().slice(0, 2000) || `Plano para: ${orchestratorTaskInput.value.trim().slice(0, 160)}`,
+    tasks,
+    verification: orchestratorPlanVerification.value
+      .split(/\r?\n/)
+      .map(item => item.trim())
+      .filter(Boolean)
+      .slice(0, 8),
+  };
+}
+
+function renderOrchestratorExecution(): void {
+  orchestratorExecution.replaceChildren();
+  const planTasks = orchestratorPlan?.tasks ?? [];
+  const resultIds = [...orchestratorTaskResults.keys()];
+  const taskIds = [...new Set([...planTasks.map(task => task.id), ...resultIds, ...orchestratorTaskStatuses.keys()])];
+  if (taskIds.length === 0 && orchestratorLiveText.size === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'orch-empty';
+    empty.textContent = 'Nenhuma execução iniciada.';
+    orchestratorExecution.append(empty);
+    return;
+  }
+  const byId = new Map(planTasks.map(task => [task.id, task]));
+  for (const id of taskIds) {
+    const task = byId.get(id);
+    const result = orchestratorTaskResults.get(id);
+    const status = result?.status ?? orchestratorTaskStatuses.get(id) ?? 'pending';
+    const live = orchestratorLiveText.get(id) ?? '';
+    const line = document.createElement('div');
+    line.className = 'orch-output-line';
+    if (status === 'failed' || status === 'blocked') line.dataset.kind = 'error';
+    if (status === 'done') line.dataset.kind = 'success';
+    const detail = result?.text || live;
+    line.textContent = `${id} · ${task?.title ?? result?.title ?? id} · ${status}${detail ? ` — ${compactText(detail, 220)}` : ''}`;
+    orchestratorExecution.append(line);
+    if (result?.modifiedFiles.length) {
+      const files = document.createElement('div');
+      files.className = 'orch-output-line';
+      files.textContent = `Arquivos: ${result.modifiedFiles.join(', ')}`;
+      orchestratorExecution.append(files);
+    }
+  }
+  const log = orchestratorLiveText.get('__log__');
+  if (log) {
+    const line = document.createElement('div');
+    line.className = 'orch-output-line';
+    line.dataset.kind = 'warning';
+    line.textContent = log;
+    orchestratorExecution.prepend(line);
+  }
+}
+
+function renderOrchestratorValidation(): void {
+  orchestratorValidation.replaceChildren();
+  if (orchestratorChecks.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'orch-empty';
+    empty.textContent = 'A validação aparece após a execução.';
+    orchestratorValidation.append(empty);
+    return;
+  }
+  for (const check of orchestratorChecks) {
+    const line = document.createElement('div');
+    line.className = 'orch-output-line';
+    if (/falhou|falha|erro/i.test(check)) line.dataset.kind = 'error';
+    else if (/ok|conclu/i.test(check)) line.dataset.kind = 'success';
+    line.textContent = check;
+    orchestratorValidation.append(line);
+  }
+}
+
+function renderOrchestratorSecurity(): void {
+  orchestratorSecurity.replaceChildren();
+  if (orchestratorFindings.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'orch-empty';
+    empty.textContent = 'A análise de segurança aparece após a validação.';
+    orchestratorSecurity.append(empty);
+    return;
+  }
+  for (const finding of orchestratorFindings) {
+    const item = document.createElement('div');
+    item.className = 'orch-finding';
+    item.dataset.severity = finding.severity;
+    const title = document.createElement('div');
+    title.className = 'orch-finding-title';
+    title.textContent = `${finding.severity} · ${finding.title}`;
+    const detail = document.createElement('div');
+    detail.textContent = `${finding.detail}${finding.file ? ` (${finding.file})` : ''}`;
+    item.append(title, detail);
+    orchestratorSecurity.append(item);
+  }
+}
+
+function renderOrchestratorSummary(): void {
+  orchestratorSummaryInput.value = orchestratorSummary;
+  orchestratorInsertSummary.disabled = !orchestratorSummary.trim();
+}
+
+function setOrchestratorBusy(running: boolean): void {
+  orchestratorRunning = running;
+  orchestratorGenerate.disabled = running;
+  orchestratorStart.disabled = running;
+  orchestratorStop.hidden = !running;
+}
+
+function openOrchestrator(
+  assignments?: OrchestratorAssignments,
+  task?: string,
+  focusTask = true,
+): void {
+  orchestratorLastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  closePanels();
+  orchestratorOpen = true;
+  orchestratorOverlay.hidden = false;
+  orchestratorPanel.hidden = false;
+  if (assignments) orchestratorAssignments = assignments;
+  if (typeof task === 'string' && task.trim()) orchestratorTaskInput.value = task;
+  renderOrchestratorAssignments();
+  if (focusTask) {
+    requestAnimationFrame(() => {
+      orchestratorTaskInput.focus();
+      orchestratorTaskInput.setSelectionRange(orchestratorTaskInput.value.length, orchestratorTaskInput.value.length);
+    });
+  }
+}
+
+function closeOrchestrator(): void {
+  orchestratorOpen = false;
+  orchestratorOverlay.hidden = true;
+  orchestratorPanel.hidden = true;
+  if (orchestratorLastFocus?.isConnected) orchestratorLastFocus.focus();
+  else composer.focus();
+}
+
+function applyOrchestratorResult(result: Awaited<ReturnType<VaktorApi['runOrchestration']>>): void {
+  orchestratorModel = result.model || orchestratorModel;
+  if (result.plan) renderOrchestratorPlan(result.plan);
+  for (const task of result.tasks ?? []) {
+    orchestratorTaskResults.set(task.id, task);
+    orchestratorTaskStatuses.set(task.id, task.status);
+  }
+  orchestratorChecks = result.checks ?? orchestratorChecks;
+  orchestratorFindings = result.findings ?? orchestratorFindings;
+  orchestratorSummary = result.summaryText || result.finalText || orchestratorSummary;
+  renderOrchestratorExecution();
+  renderOrchestratorValidation();
+  renderOrchestratorSecurity();
+  renderOrchestratorSummary();
+  const failed = (result.tasks ?? []).filter(task => !task.ok);
+  const critical = orchestratorFindings.some(finding => finding.severity === 'critical');
+  const warnings = orchestratorFindings.some(finding => finding.severity === 'warning');
+  setOrchestratorStage('planner', 'done');
+  setOrchestratorStage('execution', failed.length > 0 ? 'attention' : 'done');
+  setOrchestratorStage(
+    'validation',
+    failed.length > 0 || /falhou|falha/i.test(orchestratorChecks.join(' ')) ? 'attention' : 'done',
+  );
+  setOrchestratorStage('security', critical ? 'error' : warnings ? 'attention' : 'done');
+  setOrchestratorStage('summary', orchestratorSummary ? 'done' : 'attention');
+  expandOrchestratorStage('summary', true);
+}
+
+function handleOrchestratorEvent(event: OrchestrationEvent): void {
+  if (!orchestratorOpen && !orchestratorRunning) return;
+  if (event.plan) {
+    orchestratorPlan = event.plan;
+    for (const task of event.plan.tasks) {
+      if (!orchestratorTaskStatuses.has(task.id)) orchestratorTaskStatuses.set(task.id, 'pending');
+    }
+    setOrchestratorStage('planner', 'active');
+    expandOrchestratorStage('planner', true);
+    renderOrchestratorExecution();
+  }
+  if (event.type === 'task_start' && event.taskId) {
+    orchestratorTaskStatuses.set(event.taskId, 'running');
+    setOrchestratorStage('execution', 'active');
+    expandOrchestratorStage('execution', true);
+    renderOrchestratorExecution();
+  }
+  if (event.type === 'task_token' && event.taskId) {
+    orchestratorLiveText.set(event.taskId, event.message);
+    renderOrchestratorExecution();
+  }
+  if (event.task) {
+    orchestratorTaskResults.set(event.task.id, event.task);
+    orchestratorTaskStatuses.set(event.task.id, event.task.status);
+    setOrchestratorStage('execution', 'active');
+    renderOrchestratorExecution();
+  }
+  if (event.checks) {
+    orchestratorChecks = event.checks;
+    renderOrchestratorValidation();
+  }
+  if (event.findings) {
+    orchestratorFindings = event.findings;
+    renderOrchestratorSecurity();
+  }
+  if (event.stage === 'validation') {
+    setOrchestratorStage('execution', 'done');
+    setOrchestratorStage('validation', 'active');
+    expandOrchestratorStage('validation', true);
+  }
+  if (event.stage === 'security') {
+    const critical = orchestratorFindings.some(finding => finding.severity === 'critical');
+    const warnings = orchestratorFindings.some(finding => finding.severity === 'warning');
+    setOrchestratorStage('validation', 'done');
+    setOrchestratorStage('security', critical ? 'error' : warnings ? 'attention' : 'done');
+    expandOrchestratorStage('security', true);
+  }
+  if (event.summaryText) {
+    orchestratorSummary = event.summaryText;
+    renderOrchestratorSummary();
+    setOrchestratorStage('summary', 'done');
+    expandOrchestratorStage('summary', true);
+  }
+  if (event.type === 'error') {
+    orchestratorLiveText.set('__log__', event.message);
+    const stage = event.stage ?? 'execution';
+    setOrchestratorStage(stage, 'attention');
+    expandOrchestratorStage(stage, true);
+    renderOrchestratorExecution();
+  }
+  if (event.type === 'result' || event.type === 'done') {
+    orchestratorModel = event.model ?? orchestratorModel;
+    if (event.tasks) {
+      for (const task of event.tasks) {
+        orchestratorTaskResults.set(task.id, task);
+        orchestratorTaskStatuses.set(task.id, task.status);
+      }
+    }
+    if (event.checks) orchestratorChecks = event.checks;
+    if (event.findings) orchestratorFindings = event.findings;
+    if (event.summaryText || event.finalText) {
+      orchestratorSummary = event.summaryText || event.finalText || orchestratorSummary;
+    }
+    renderOrchestratorExecution();
+    renderOrchestratorValidation();
+    renderOrchestratorSecurity();
+    renderOrchestratorSummary();
+    if (orchestratorSummary) setOrchestratorStage('summary', 'done');
+    if (!orchestratorRunning) setOrchestratorBusy(false);
+  }
+}
+
+async function generateOrchestratorPlanFromUi(): Promise<void> {
+  if (orchestratorRunning) return;
+  const task = orchestratorTaskInput.value.trim();
+  if (!task) {
+    toast('Informe a tarefa do orquestrador.');
+    orchestratorTaskInput.focus();
+    return;
+  }
+  resetOrchestratorStages();
+  setOrchestratorStage('planner', 'active');
+  expandOrchestratorStage('planner', true);
+  setOrchestratorBusy(true);
+  try {
+    const result = await api.generateOrchestrationPlan(task);
+    if (!result.plan) throw new Error(result.error || 'O planner não gerou um plano.');
+    orchestratorModel = result.model || orchestratorModel;
+    renderOrchestratorPlan(result.plan);
+    setOrchestratorStage('planner', 'done');
+    setOrchestratorStage('execution', 'waiting');
+    expandOrchestratorStage('planner', true);
+    showToast('Plano gerado. Revise e inicie a execução.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    orchestratorLiveText.set('__log__', `Plano falhou: ${message}`);
+    setOrchestratorStage('planner', 'attention');
+    renderOrchestratorExecution();
+    toast(message);
+  } finally {
+    setOrchestratorBusy(false);
+  }
+}
+
+async function startOrchestratorRunFromUi(): Promise<void> {
+  if (orchestratorRunning) return;
+  const task = orchestratorTaskInput.value.trim();
+  if (!task) {
+    toast('Informe a tarefa do orquestrador.');
+    orchestratorTaskInput.focus();
+    return;
+  }
+  const plan = collectOrchestratorPlan();
+  if (!plan) {
+    toast('Gere ou edite um plano com pelo menos uma tarefa.');
+    expandOrchestratorStage('planner', true);
+    setOrchestratorStage('planner', 'attention');
+    return;
+  }
+  orchestratorPlan = plan;
+  orchestratorTaskStatuses.clear();
+  orchestratorTaskResults.clear();
+  orchestratorLiveText.clear();
+  orchestratorChecks = [...plan.verification];
+  orchestratorFindings = [];
+  orchestratorSummary = '';
+  for (const item of plan.tasks) orchestratorTaskStatuses.set(item.id, 'pending');
+  setOrchestratorStage('planner', 'done');
+  setOrchestratorStage('execution', 'active');
+  setOrchestratorStage('validation', 'waiting');
+  setOrchestratorStage('security', 'waiting');
+  setOrchestratorStage('summary', 'waiting');
+  expandOrchestratorStage('execution', true);
+  renderOrchestratorExecution();
+  renderOrchestratorValidation();
+  renderOrchestratorSecurity();
+  renderOrchestratorSummary();
+  setOrchestratorBusy(true);
+  try {
+    const result = await api.runOrchestration({ taskPrompt: task, plan });
+    applyOrchestratorResult(result);
+    showToast(result.ok ? 'Orquestração concluída.' : 'Orquestração concluída com pendências.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    orchestratorLiveText.set('__log__', `Execução falhou: ${message}`);
+    setOrchestratorStage('execution', 'attention');
+    expandOrchestratorStage('execution', true);
+    renderOrchestratorExecution();
+    toast(message);
+  } finally {
+    setOrchestratorBusy(false);
+  }
+}
+
+async function insertOrchestratorSummary(): Promise<void> {
+  const summary = orchestratorSummaryInput.value.trim() || orchestratorSummary.trim();
+  if (!summary) return;
+  orchestratorInsertSummary.disabled = true;
+  try {
+    const message = await api.appendAssistantMessage(summary, orchestratorModel || undefined);
+    addMessage(message);
+    closeOrchestrator();
+    scrollToBottom(true);
+    showToast('Resumo inserido na conversa.');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  } finally {
+    orchestratorInsertSummary.disabled = !summary;
+  }
+}
+
+function wireOrchestratorEvents(): void {
+  orchestratorClose.addEventListener('click', closeOrchestrator);
+  orchestratorOverlay.addEventListener('click', event => {
+    if (event.target === orchestratorOverlay) closeOrchestrator();
+  });
+  orchestratorPanel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeOrchestrator();
+    }
+  });
+  orchestratorPanel.querySelectorAll<HTMLButtonElement>('[data-stage-toggle]').forEach(button => {
+    button.addEventListener('click', () => {
+      const stage = button.dataset.stageToggle as OrchestratorStageId | undefined;
+      if (!stage) return;
+      const section = orchestratorSection(stage);
+      const expanded = section?.dataset.collapsed !== 'true';
+      expandOrchestratorStage(stage, !expanded);
+    });
+  });
+  orchestratorGenerate.addEventListener('click', () => void generateOrchestratorPlanFromUi());
+  orchestratorStart.addEventListener('click', () => void startOrchestratorRunFromUi());
+  orchestratorStop.addEventListener('click', () => {
+    void api.cancel();
+    showToast('Parando o orquestrador...');
+  });
+  orchestratorAddTask.addEventListener('click', () => {
+    appendOrchestratorTaskRow();
+    orchestratorPlanTasks.lastElementChild?.querySelector<HTMLInputElement>('[data-field="title"]')?.focus();
+  });
+  orchestratorCopySummary.addEventListener('click', async () => {
+    const summary = orchestratorSummaryInput.value;
+    if (!summary.trim()) return;
+    try {
+      await navigator.clipboard.writeText(summary);
+      showToast('Resumo copiado.');
+    } catch {
+      orchestratorSummaryInput.select();
+      showToast('Selecione o resumo para copiar.');
+    }
+  });
+  orchestratorComposerSummary.addEventListener('click', () => {
+    const summary = orchestratorSummaryInput.value.trim() || orchestratorSummary.trim();
+    if (!summary) return;
+    composer.value = summary;
+    resizeComposer();
+    closeOrchestrator();
+    composer.focus();
+  });
+  orchestratorInsertSummary.addEventListener('click', () => void insertOrchestratorSummary());
+}
+
 function normalizeApiPool(value: string): string {
   const keys: string[] = [];
   for (const part of value.split(/[,;\r\n]+/)) {
@@ -2831,6 +3454,9 @@ function closePanels(): void {
   historyPanel.hidden = true;
   settingsPanel.hidden = true;
   settingsOverlay.hidden = true;
+  orchestratorPanel.hidden = true;
+  orchestratorOverlay.hidden = true;
+  orchestratorOpen = false;
   setCommandPalette(false);
   if (modelPaletteOpen) setModelPalette(false);
   closeMessageMenu();
@@ -3499,6 +4125,12 @@ async function saveVoiceModelSetting(): Promise<void> {
 }
 
 function wireEvents(): void {
+  wireOrchestratorEvents();
+  resetOrchestratorStages();
+  renderOrchestratorPlan(null);
+  renderOrchestratorValidation();
+  renderOrchestratorSecurity();
+  renderOrchestratorSummary();
   sendButton.addEventListener('click', () => {
     if (busy) {
       void api.cancel();
@@ -4052,6 +4684,7 @@ function subscribe(): void {
   api.onInfo(applyInfo);
   api.onApproval(enqueueApproval);
   api.onNotice(event => showToast(event.message));
+  api.onOrchestrator(handleOrchestratorEvent);
   api.onPermissionsToggle(() => togglePermissions());
 }
 
