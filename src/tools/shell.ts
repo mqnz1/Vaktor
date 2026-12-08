@@ -40,6 +40,7 @@ export interface SpawnOutcome {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  canceled?: boolean;
   error?: string;
 }
 
@@ -52,17 +53,33 @@ export function runSpawn(
   return new Promise(resolvePromise => {
     let settled = false;
     let timedOut = false;
+    let canceled = false;
     let stdout = '';
     let stderr = '';
     const cap = Math.max(2000, ctx.maxOutputChars * 2);
+    let child: ReturnType<typeof spawn> | undefined;
 
     const finish = (outcome: SpawnOutcome): void => {
       if (settled) return;
       settled = true;
+      ctx.signal?.removeEventListener('abort', onAbort);
       resolvePromise(outcome);
     };
 
-    let child: ReturnType<typeof spawn>;
+    const onAbort = (): void => {
+      canceled = true;
+      if (child && typeof child.pid === 'number') {
+        killTree(child.pid, child);
+      } else {
+        try { child?.kill('SIGKILL'); } catch { /* ignore */ }
+      }
+    };
+
+    if (ctx.signal?.aborted) {
+      finish({ code: null, signal: 'ABORTED', stdout, stderr, timedOut: false, canceled: true });
+      return;
+    }
+
     try {
       child = spawn(bin, [...args], {
         cwd: ctx.workdir,
@@ -82,6 +99,8 @@ export function runSpawn(
       });
       return;
     }
+
+    ctx.signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
@@ -112,13 +131,14 @@ export function runSpawn(
         stdout,
         stderr,
         timedOut,
+        ...(canceled ? { canceled: true } : {}),
         error: error.message,
       });
     });
 
     child.on('close', (code: number | null, signal: string | null) => {
       clearTimeout(timer);
-      finish({ code, signal, stdout, stderr, timedOut });
+      finish({ code, signal, stdout, stderr, timedOut, ...(canceled ? { canceled: true } : {}) });
     });
   });
 }
@@ -129,10 +149,11 @@ export function formatOutcome(label: string, outcome: SpawnOutcome, ctx: ToolCon
   if (outcome.error) parts.push(`erro: ${outcome.error}`);
   parts.push(`exit: ${outcome.code ?? 'null'}${outcome.signal ? ` sinal: ${outcome.signal}` : ''}`);
   if (outcome.timedOut) parts.push(`timeout: ${ctx.commandTimeoutMs}ms`);
+  if (outcome.canceled) parts.push('cancelado: sinal de cancelamento');
   if (outcome.stdout.trim()) parts.push('--- stdout ---\n' + outcome.stdout.trimEnd());
   if (outcome.stderr.trim()) parts.push('--- stderr ---\n' + outcome.stderr.trimEnd());
 
-  const success = !outcome.error && !outcome.timedOut && outcome.code === 0;
+  const success = !outcome.error && !outcome.timedOut && !outcome.canceled && outcome.code === 0;
   return {
     ok: success,
     output: truncateOutput(parts.join('\n'), ctx.maxOutputChars, 'end'),

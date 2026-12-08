@@ -299,6 +299,7 @@ export async function runAgent(
     ...(mcpClient ? { mcpClient } : {}),
     ...(options.onConfirm ? { confirmAction: options.onConfirm } : {}),
     ...(options.terminalExec ? { terminalExec: options.terminalExec } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
   };
 
   const messages: ChatMessage[] = [
@@ -404,6 +405,15 @@ export async function runAgent(
     actions: [...memory.actions],
   });
 
+  const abortError = (): Error => {
+    const error = new Error('Aborted');
+    error.name = 'AbortError';
+    return error;
+  };
+  const assertNotAborted = (): void => {
+    if (options.signal?.aborted) throw abortError();
+  };
+
   const compactHistory = (): void => {
     const changed = trimToolHistoryInternal(messages);
     if (!changed || !cognitiveEnabled) return;
@@ -506,7 +516,7 @@ export async function runAgent(
   }
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    iterations = iteration;
+    assertNotAborted();
 
     if (options.isOverBudget?.()) {
       return finish(lastText, 'Orçamento de créditos esgotado; execução do agente interrompida.');
@@ -574,6 +584,7 @@ export async function runAgent(
     }
 
     accumulate(response);
+    iterations = iteration;
     lastModel = response.model;
     const beforeAssistant = [...messages];
     const assistantText = stripStatusTags(response.text);
@@ -926,6 +937,7 @@ export async function runAgent(
       });
     }
 
+    assertNotAborted();
     const parallelCalls = activeCalls.filter(call => !call.serial);
     const serialCalls = activeCalls.filter(call => call.serial);
 
@@ -946,6 +958,7 @@ export async function runAgent(
     }
 
     for (const call of serialCalls) {
+      assertNotAborted();
       emit({ type: 'tool_start', name: call.name, args: call.args });
       recordResult(call, await executeTool(call.name, call.args, toolContext, toolset));
     }
@@ -960,5 +973,5 @@ export async function runAgent(
     }
   }
 
-  return finish(lastText, `Limite de ${maxIterations} etapas atingido; execução interrompida.`);
+  return finish(lastText, `Limite de ${iterations} etapas atingido; execução interrompida.`);
 }

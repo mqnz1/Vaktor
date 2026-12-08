@@ -325,6 +325,24 @@ async function main(): Promise<void> {
       check('4.3 limita em 25 iterações', result.iterations === 25 && (result.error ?? '').includes('25 etapas'));
     }
 
+    // 4.2 cancelamento já sinalizado interrompe antes da primeira chamada
+    {
+      let called = false;
+      const complete = async (): Promise<RouterResponse> => {
+        called = true;
+        return response('não deveria chamar');
+      };
+      let caughtName = '';
+      try {
+        await runAgent('cancelar', [], complete, baseOptions(root, () => undefined, {
+          signal: AbortSignal.abort(),
+        }));
+      } catch (error) {
+        caughtName = error instanceof Error ? error.name : '';
+      }
+      check('4.4 cancelamento interrompe sem chamar o modelo', !called && caughtName === 'AbortError');
+    }
+
     // 5. chamada duplicada não executa de novo
     {
       const calls: ChatMessage[][] = [];

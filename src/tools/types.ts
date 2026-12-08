@@ -57,6 +57,8 @@ export interface ToolContext {
   confirmAction?: (pending: PendingConfirm) => Promise<boolean>;
   // Execução no PTY interativo do Electron, sempre aprovada pela UI.
   terminalExec?: TerminalExec;
+  // Cancelamento vindo da UI; ferramentas longas devem interromper na hora.
+  signal?: AbortSignal;
   // Permissões escolhidas pelo usuário (Ctrl+O). Ausente = comportamento legado.
   permissions?: ToolPermissions;
 }

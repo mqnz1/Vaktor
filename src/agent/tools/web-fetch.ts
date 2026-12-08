@@ -93,7 +93,7 @@ export const webFetchTool: ToolSpec = {
         || needsJavaScript(result, renderContent(result.body, result.contentType));
 
       if (shouldRender) {
-        const dom = await renderDomHeadless(finalUrl);
+        const dom = await renderDomHeadless(finalUrl, ctx.signal);
         if (dom) {
           body = dom;
           contentType = 'text/html';

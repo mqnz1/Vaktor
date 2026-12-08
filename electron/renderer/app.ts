@@ -72,6 +72,7 @@ interface Streaming {
   fileChanges: FileChange[];
   activities: AgentActivity[];
   liveStatus: string;
+  iterations?: number;
   modelStatusSeen: boolean;
   reasoningEl: HTMLDetailsElement;
   reasoningSummaryEl: HTMLElement;
@@ -1006,8 +1007,9 @@ function renderToolActivity(target: Streaming, final = false): void {
 
     const traceSummary = document.createElement('summary');
     traceSummary.className = 'agent-trace-summary';
+    const stepCount = final && target.iterations !== undefined ? target.iterations : target.activities.length;
     traceSummary.textContent = `${final ? 'Execução' : running ? 'Executando' : 'Execução'}`
-      + ` (${target.activities.length} etapas)`
+      + ` (${stepCount} etapas)`
       + (failures > 0 ? ` - ${failures} falha${failures > 1 ? 's' : ''}` : '');
     trace.append(traceSummary);
 
@@ -1017,7 +1019,7 @@ function renderToolActivity(target: Streaming, final = false): void {
     if (hiddenCount > 0) {
       const note = document.createElement('div');
       note.className = 'agent-step-note';
-      note.textContent = `+${hiddenCount} etapas anteriores`;
+      note.textContent = `+${hiddenCount} ações anteriores`;
       traceList.append(note);
     }
     for (const activity of target.activities.slice(-12)) {
@@ -1865,6 +1867,7 @@ function finishStreaming(result: ChatDone): void {
   current.reasoningEl.open = false;
   current.reasoningSummaryEl.textContent = 'Raciocínio';
   current.reasoningTextEl.textContent = current.reasoning;
+  if (result.agent?.iterations !== undefined) current.iterations = result.agent.iterations;
   renderToolActivity(current, true);
   renderSources(current);
   renderActions(current);
@@ -4319,6 +4322,9 @@ function wireEvents(): void {
     if (busy) {
       void api.cancel();
       showToast('Cancelando...');
+      if (streaming) {
+        failStreaming({ runId: streaming.runId, message: '', aborted: true });
+      }
       return;
     }
     if (micActive) {

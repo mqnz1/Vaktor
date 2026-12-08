@@ -71,7 +71,8 @@ async function renderWithPlaywright(url: string): Promise<string | null> {
   }
 }
 
-function renderWithBrowserCli(url: string): Promise<string | null> {
+function renderWithBrowserCli(url: string, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const executable = findBrowserExecutable();
   if (!executable) return Promise.resolve(null);
 
@@ -81,6 +82,7 @@ function renderWithBrowserCli(url: string): Promise<string | null> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(value);
     };
     const child = spawn(
@@ -98,6 +100,12 @@ function renderWithBrowserCli(url: string): Promise<string | null> {
       { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
     );
 
+    const onAbort = (): void => {
+      try { child.kill(); } catch { /* ignore */ }
+      done(null);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     let output = '';
     const timer = setTimeout(() => {
       child.kill();
@@ -114,7 +122,7 @@ function renderWithBrowserCli(url: string): Promise<string | null> {
 }
 
 /** Renderiza a página em segundo plano; retorna null se nenhum motor estiver disponível. */
-export async function renderDomHeadless(url: string): Promise<string | null> {
+export async function renderDomHeadless(url: string, signal?: AbortSignal): Promise<string | null> {
   if (rendererOverride) {
     try {
       return await rendererOverride(url);
@@ -124,5 +132,5 @@ export async function renderDomHeadless(url: string): Promise<string | null> {
   }
   const dom = await renderWithPlaywright(url);
   if (dom) return dom;
-  return renderWithBrowserCli(url);
+  return renderWithBrowserCli(url, signal);
 }
