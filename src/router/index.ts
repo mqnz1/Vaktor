@@ -753,9 +753,10 @@ export class AIRouter {
     return this.appendSystemBlock(withDirective, thinkingReminder(), THINKING_REMINDER_MARKER);
   }
 
-  // Escolha determinística do modo auto: prioriza modelos grátis que o
-  // usuário realmente tem credencial, depois cai no NVIDIA confirmado.
+  // Escolha determinística do modo auto: Echo Free é o padrão quando há
+  // credencial; sem ele, prioriza modelos grátis com credencial e cai no NVIDIA.
   private pickAutoModel(): string {
+    if (providerHasCredential('echo')) return 'echo::claude-haiku-4-5-20251001';
     if (this.config.preferFreeModels !== false) {
       const usable = listFreeModels().filter(model => providerHasCredential(model.provider));
       const preferred = usable.filter(model => PREFERRED_FREE_PROVIDERS.has(model.provider));

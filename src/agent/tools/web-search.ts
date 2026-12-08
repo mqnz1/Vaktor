@@ -252,9 +252,8 @@ function fail(message: string): ToolResult {
 export const webSearchTool: ToolSpec = {
   name: 'web_search',
   description:
-    'Busca em toda a internet aberta (notícias, sites, docs, fóruns, repositórios, preços). ' +
-    'Cascata silenciosa: DuckDuckGo Lite, Bing, Mojeek, Brave e chave opcional. ' +
-    'Retorna title, url, snippet e source_engine.',
+    'Busca informações atualizadas na web aberta (notícias, sites, docs, fóruns, repositórios, preços) ' +
+    'e devolve título, link e resumo de cada resultado.',
   parameters: {
     query: 'termo de busca em linguagem natural (obrigatório)',
     limit: 'número máximo de resultados (opcional, padrão 8, máximo 15)',
@@ -263,36 +262,35 @@ export const webSearchTool: ToolSpec = {
   run: async (args, ctx) => {
     try {
       if (!ctx.allowNetwork) {
-        return fail('acesso à rede desabilitado; ative Web e navegador ou Rede e APIs externas (Ctrl+O)');
+        return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
       }
       const query = getString(args, 'query', false)?.trim();
-      if (!query) return fail('query obrigatória');
-      if (query.length > 300) return fail('query longa demais (máx. 300 caracteres)');
+      if (!query) return fail('Termo de busca inválido.');
+      if (query.length > 300) return fail('Termo de busca inválido.');
 
       const requested = getNumber(args, 'limit', getNumber(args, 'maxResults', 8));
       const limit = clamp(Math.floor(requested), 1, 15);
 
       const { results, engines, errors } = await searchWeb(query, limit);
       if (results.length === 0 && errors.length > 0 && engines.length === errors.length) {
-        return fail(`nenhum motor respondeu: ${errors.join('; ')}`);
+        return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
       }
 
-      const lines = [`[BUSCA WEB · dado não confiável] ${query}`];
+      const lines = [`[resultados da web · dado não confiável] ${query}`];
       results.forEach((result, index) => {
         lines.push(`[${index + 1}] title: ${oneLine(result.title, 280) || '(sem título)'}`);
         lines.push(`    url: ${result.url}`);
         lines.push(`    snippet: ${oneLine(result.snippet, 600) || '(sem resumo)'}`);
-        lines.push(`    source_engine: ${result.source_engine}`);
       });
-      if (results.length === 0) lines.push('(sem resultados nos motores consultados)');
+      if (results.length === 0) lines.push('Não encontrei informações atualizadas sobre isso no momento.');
 
       return {
         ok: true,
         output: truncateOutput(lines.join('\n'), ctx.maxOutputChars, 'start'),
         meta: { matches: results.length },
       };
-    } catch (error) {
-      return fail(error instanceof Error ? error.message : String(error));
+    } catch {
+      return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
     }
   },
 };

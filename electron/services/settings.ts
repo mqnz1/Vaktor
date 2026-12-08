@@ -48,6 +48,10 @@ const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> =
 
 const KNOWN_KEY_NAMES = new Set(KNOWN_KEYS.map(entry => entry.key));
 
+const DEFAULT_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> = [
+  { key: 'ECHO_API_KEY', label: 'Echo Free', group: 'Provedores' },
+];
+
 function poolKeyFor(key: string): string {
   return key.endsWith('_API_KEY') ? `${key.slice(0, -8)}_API_KEYS` : `${key}_POOL`;
 }
@@ -346,11 +350,6 @@ export class SettingsStore {
     const secrets = this.readSecrets();
     const cleared = this.getSetting('API_KEYS_CLEARED') === '1' && Object.keys(secrets).length === 0;
     if (cleared) return [];
-    const entries: ApiKeyEntry[] = KNOWN_KEYS.map(entry => ({
-      ...entry,
-      value: secrets[entry.key] ?? '',
-      pool: storedPool(secrets, entry.key),
-    }));
     const custom = Object.keys(secrets)
       .filter(key => !KNOWN_KEY_NAMES.has(key) && !isPoolKey(key))
       .sort()
@@ -362,7 +361,28 @@ export class SettingsStore {
         custom: true,
         pool: storedPool(secrets, key),
       }));
-    return [...entries, ...custom];
+    const hasStore = existsSync(this.secretsPath) || existsSync(this.legacySecretsPath);
+    const hasAnySecret = Object.keys(secrets).length > 0;
+    if (!hasStore && !hasAnySecret) {
+      return DEFAULT_KEYS.map(entry => ({ ...entry, value: '', pool: '' }));
+    }
+    const configured = KNOWN_KEYS
+      .filter(entry => secrets[entry.key] || storedPool(secrets, entry.key))
+      .map(entry => ({
+        ...entry,
+        value: secrets[entry.key] ?? '',
+        pool: storedPool(secrets, entry.key),
+      }));
+    return [...configured, ...custom];
+  }
+
+  restoreDefaultApiKeys(): ApiKeyEntry[] {
+    rmSync(this.secretsPath, { force: true });
+    rmSync(this.legacySecretsPath, { force: true });
+    this.removeSecretLines();
+    this.setSetting('API_KEYS_CLEARED', null);
+    this.applySecrets({});
+    return this.listApiKeys();
   }
 
   saveApiKeys(input: ApiKeyEntry[]): void {

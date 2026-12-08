@@ -705,7 +705,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         hasCmdSlash: /\\/cmd\\b/i.test(text),
         hasCmdApi: 'runCmd' in window.vaktor || 'cancelCmd' in window.vaktor,
         hasRawTerminal: Boolean(document.querySelector('.xterm')),
-        shortcuts: ['Ctrl+U', '@arquivo', 'Tab'].every(item => text.includes(item)),
+        shortcutsAbsent: !document.querySelector('.shortcut-grid')
+          && Boolean(document.getElementById('intro-title')?.textContent.trim()),
         modeToggle: document.getElementById('mode-toggle')?.textContent ?? '',
         placeholder: document.getElementById('composer')?.getAttribute('placeholder') ?? '',
         version: document.getElementById('settings-version')?.textContent ?? '',
@@ -725,6 +726,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         placeholder: composer?.getAttribute('placeholder') ?? '',
         draft: composer?.value ?? '',
         introVisible: introVisible(),
+        title: document.getElementById('intro-title')?.textContent ?? '',
         messages: countMessages()
       });
       const beforeMode = toggle?.textContent ?? '';
@@ -1263,6 +1265,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         placeholder: string;
         draft: string;
         introVisible: boolean;
+        title: string;
         messages: number;
       };
       chat: {
@@ -1270,6 +1273,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         placeholder: string;
         draft: string;
         introVisible: boolean;
+        title: string;
         messages: number;
       };
     };
@@ -1412,7 +1416,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && !dom.hasCmdSlash
       && !dom.hasCmdApi
       && !dom.hasRawTerminal
-      && Boolean(dom.shortcuts)
+      && Boolean(dom.shortcutsAbsent)
       && dom.modeToggle === 'Chat'
       && /Envie uma mensagem/.test(String(dom.placeholder))
       && modeSwitchCheck.beforeMode === 'Chat'
@@ -1421,6 +1425,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && /tarefa técnica/.test(modeSwitchCheck.code.placeholder)
       && modeSwitchCheck.code.draft === 'rascunho de teste'
       && modeSwitchCheck.code.introVisible
+      && /construir hoje|plano de hoje|resolver algo|bug ou feature|tirar algo|codar|projeto ou ideia/.test(String(modeSwitchCheck.code.title ?? '').replace(/\u00a0/g, ' '))
       && modeSwitchCheck.code.messages === 0
       && modeSwitchCheck.chat.mode === 'Chat'
       && /Envie uma mensagem/.test(modeSwitchCheck.chat.placeholder)
@@ -1798,6 +1803,14 @@ function registerIpc(): void {
         ...(typeof entry.pool === 'string' ? { pool: entry.pool } : {}),
       }));
     settings.saveApiKeys(sanitized);
+    process.env.VAKTOR_ENV_OVERRIDE = '1';
+    await initEngine();
+    return currentInfo();
+  });
+
+  ipcMain.handle(IPC.apiKeysRestoreDefault, async () => {
+    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
+    settings.restoreDefaultApiKeys();
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     await initEngine();
     return currentInfo();

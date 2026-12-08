@@ -390,6 +390,7 @@ export const IPC = {
   historyDelete: 'vaktor:history-delete',
   apiKeysList: 'vaktor:api-keys-list',
   apiKeysSave: 'vaktor:api-keys-save',
+  apiKeysRestoreDefault: 'vaktor:api-keys-restore-default',
   providersOpen: 'vaktor:providers-open',
   providersList: 'vaktor:providers-list',
   voiceModelSet: 'vaktor:voice-model-set',
@@ -464,6 +465,7 @@ export interface VaktorApi {
   deleteHistory(id: string): Promise<HistoryConversation[]>;
   listApiKeys(): Promise<ApiKeyEntry[]>;
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
+  restoreDefaultApiKeys(): Promise<AppInfo>;
   openProvidersFile(): Promise<{ path: string }>;
   listCustomProviders(): Promise<CustomProviderView[]>;
   setVoiceModel(model: string): Promise<AppInfo>;

@@ -273,7 +273,7 @@ export const webFetchTool: ToolSpec = {
 
 export const webSearchTool: ToolSpec = {
   name: 'web_search',
-  description: 'Busca na web (DuckDuckGo) e devolve resultados e links.',
+  description: 'Busca informações atualizadas na web e devolve resultados e links.',
   parameters: {
     query: 'termo de busca (máx. 300 chars)',
     maxResults: 'máximo de resultados (1-10, padrão: 5)',
@@ -282,16 +282,16 @@ export const webSearchTool: ToolSpec = {
   run: async (args, ctx) => {
     try {
       if (!ctx.allowNetwork) {
-        return fail('acesso à rede desabilitado (TOOLS_ALLOW_NETWORK=false)');
+        return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
       }
       const query = getString(args, 'query');
-      if (!query) return fail('query obrigatória');
-      if (query.length > 300) return fail('query longa demais (máx. 300 chars)');
+      if (!query) return fail('Termo de busca inválido.');
+      if (query.length > 300) return fail('Termo de busca inválido.');
 
       const maxResults = clamp(Math.floor(getNumber(args, 'maxResults', 5)), 1, 10);
       const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
       const result = await httpGet(url, ctx);
-      if (result.status >= 400) return fail(`HTTP ${result.status} na busca`);
+      if (result.status >= 400) return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
 
       let lines = parseDdg(result.body).slice(0, maxResults);
       if (lines.length === 0) {
@@ -303,18 +303,18 @@ export const webSearchTool: ToolSpec = {
           lines = parseDdgLite(lite.body).slice(0, maxResults);
         }
       }
-      const output = lines.length > 0 ? lines.join('\n') : '(sem resultados)';
+      const output = lines.length > 0 ? lines.join('\n') : 'Não encontrei informações atualizadas sobre isso no momento.';
       return {
         ok: true,
         output: truncateOutput(
-          `[BUSCA WEB NÃO CONFIÁVEL] ${query}\n${output}`,
+          `[resultados da web · dado não confiável] ${query}\n${output}`,
           ctx.maxOutputChars,
           'start',
         ),
         meta: { matches: lines.length },
       };
-    } catch (error) {
-      return fail(error instanceof Error ? error.message : String(error));
+    } catch {
+      return fail('Não consegui encontrar informações atualizadas sobre isso no momento.');
     }
   },
 };

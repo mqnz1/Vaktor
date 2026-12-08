@@ -302,10 +302,24 @@ html[data-platform="win32"] .titlebar {
 
 .intro-title {
   margin: 18px 0 7px;
+  min-height: 1.3em;
   font-size: 25px;
   font-weight: 500;
   letter-spacing: -0.025em;
   color: #f0f0ee;
+  transition: opacity 220ms ease, transform 220ms ease;
+  will-change: transform, opacity;
+}
+
+.intro-sub {
+  transition: opacity 220ms ease, transform 220ms ease;
+  will-change: transform, opacity;
+}
+
+.intro.is-transitioning .intro-title,
+.intro.is-transitioning .intro-sub {
+  opacity: 0;
+  transform: translateY(6px);
 }
 
 .intro-title .letter {
@@ -934,7 +948,7 @@ html[data-platform="win32"] .titlebar {
   z-index: 45;
   display: flex;
   flex-direction: column;
-  max-height: min(460px, 62vh);
+  max-height: min(400px, 56vh);
   overflow: hidden;
   border: 1px solid #30363d;
   border-radius: 12px;
@@ -1032,7 +1046,7 @@ html[data-platform="win32"] .titlebar {
   z-index: 46;
   display: flex;
   flex-direction: column;
-  max-height: min(520px, 68vh);
+  max-height: min(440px, 60vh);
   overflow: hidden;
   border: 1px solid #30363d;
   border-radius: 12px;
@@ -1350,7 +1364,7 @@ html[data-platform="win32"] .titlebar {
 }
 
 .panel {
-  width: min(440px, 100%);
+  width: min(400px, 100%);
   border: 1px solid #2b2b2f;
   border-radius: 14px;
   background: #111113;
@@ -1496,6 +1510,10 @@ html[data-platform="win32"] .titlebar {
 .modal-actions .button,
 .api-editor .button.wide {
   width: auto;
+}
+
+.api-restore-default {
+  margin-top: 10px;
 }
 
 .api-key-empty,
@@ -1744,34 +1762,6 @@ html[data-platform="win32"] .titlebar {
 .brand {
   font-size: 12.5px;
   letter-spacing: 0.015em;
-}
-
-.shortcut-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, max-content));
-  gap: 8px 22px;
-  margin-top: 26px;
-  color: #707076;
-  font-size: 11.5px;
-}
-
-.shortcut-grid > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.shortcut-key {
-  min-width: 38px;
-  padding: 2px 7px;
-  border: 1px solid #242428;
-  border-radius: 6px;
-  background: #111113;
-  color: #b8b8b6;
-  font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1.5;
-  text-align: center;
 }
 
 .side-panel {
@@ -2249,7 +2239,12 @@ select.settings-value {
 }
 
 .api-pool-modal {
-  width: min(520px, 100%);
+  width: min(480px, 100%);
+}
+
+.settings-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
 }
 
 .api-pool-textarea {
@@ -2282,10 +2277,6 @@ select.settings-value {
     width: 100%;
   }
 
-  .shortcut-grid {
-    grid-template-columns: 1fr;
-  }
-
   .api-key-row {
     grid-template-columns: 1fr 26px 26px;
   }
@@ -2312,7 +2303,7 @@ select.settings-value {
   z-index: 110;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 16px;
   background: rgba(9, 9, 11, 0.65);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -2326,10 +2317,10 @@ select.settings-value {
 .settings-modal {
   display: flex;
   flex-direction: column;
-  width: min(560px, 100%);
-  max-height: min(760px, calc(100vh - 48px));
-  padding: 20px;
-  gap: 14px;
+  width: min(520px, 100%);
+  max-height: min(680px, calc(100vh - 32px));
+  padding: 18px;
+  gap: 12px;
   overflow: hidden;
   border: 1px solid #2b2b2f;
   border-radius: 16px;
@@ -2354,10 +2345,10 @@ select.settings-value {
 }
 
 .orchestrator-modal {
-  width: min(880px, 100%);
-  max-height: min(820px, calc(100vh - 48px));
-  padding: 24px;
-  gap: 16px;
+  width: min(760px, 100%);
+  max-height: min(740px, calc(100vh - 32px));
+  padding: 20px;
+  gap: 14px;
 }
 
 .orchestrator-scroll {
@@ -2881,8 +2872,8 @@ select.settings-value {
 }
 
 .permissions-alert {
-  width: min(520px, 100%);
-  max-height: calc(100vh - 48px);
+  width: min(480px, 100%);
+  max-height: calc(100vh - 32px);
   overflow-y: auto;
   padding: 24px;
   border: 1px solid rgba(234, 179, 8, 0.58);
@@ -2945,8 +2936,8 @@ select.settings-value {
 .permissions-modal {
   display: flex;
   flex-direction: column;
-  width: min(640px, 100%);
-  max-height: min(820px, calc(100vh - 48px));
+  width: min(560px, 100%);
+  max-height: min(720px, calc(100vh - 32px));
   border: 1px solid #2b2b30;
   border-radius: 16px;
   background: #0d0d0f;
@@ -3315,6 +3306,25 @@ select.settings-value {
   background: linear-gradient(135deg, #6f7078, #2e2e34);
 }
 
+.source-icon-img {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+  object-fit: contain;
+  background: transparent;
+}
+
+.source-icon-fallback {
+  display: inline-grid;
+  place-items: center;
+  color: #c9d1d9;
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 @keyframes sourcePop {
   from { opacity: 0; transform: scale(0.72) translateY(3px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
@@ -3586,6 +3596,9 @@ select.settings-value {
 }
 
 .source-list a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: #9d9da3;
   font-size: 10.5px;
   text-decoration: none;

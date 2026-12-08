@@ -255,9 +255,9 @@ export function ensureCustomProvidersTemplate(): string {
       providers: [
         {
           id: 1,
-          name: 'DeepAI',
-          providerApi: 'https://api.exemplo.com/v1',
-          chatApi: 'https://api.exemplo.com/v1/chat/completions',
+          name: 'Echo Free',
+          providerApi: 'https://echo.router.merit.systems',
+          chatApi: 'https://echo.router.merit.systems/chat/completions',
           apiKey: '',
           headers: {},
         },

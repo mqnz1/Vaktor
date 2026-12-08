@@ -131,6 +131,7 @@ const chatScroll = byId<HTMLElement>('chat-scroll');
 const messagesEl = byId<HTMLElement>('messages');
 const introEl = byId<HTMLElement>('intro');
 const introTitle = byId<HTMLElement>('intro-title');
+const introSub = byId<HTMLParagraphElement>('intro-sub');
 const composer = byId<HTMLTextAreaElement>('composer');
 const sendButton = byId<HTMLButtonElement>('send-button');
 const sendIcon = byId<HTMLElement>('send-icon');
@@ -355,13 +356,67 @@ function escapeAttr(value: string): string {
   return escapeHtml(value);
 }
 
-function buildIntro(): void {
-  introTitle.innerHTML = [...'Bom te ver.']
+type IntroMode = 'chat' | 'code';
+
+const INTRO_GREETINGS: Record<IntroMode, string[]> = {
+  chat: [
+    'E aí, por onde começamos?',
+    'Bom te ver.',
+    'Pronto quando você estiver.',
+    'Como posso ajudar agora?',
+    'Manda o que você tem em mente.',
+  ],
+  code: [
+    'O que vamos construir hoje?',
+    'Qual é o plano de hoje?',
+    'Bora resolver algo hoje?',
+    'Qual bug ou feature vamos atacar?',
+    'Vamos tirar algo do papel?',
+    'Pronto para codar ou trocar ideia.',
+    'Qual projeto ou ideia entra em cena hoje?',
+  ],
+};
+
+const INTRO_SUBTITLES: Record<IntroMode, string> = {
+  chat: 'Pergunte, escreva código ou peça para o agente agir no seu projeto.',
+  code: 'Descreva uma tarefa técnica ou peça para o agente agir no seu projeto.',
+};
+
+let introMode: IntroMode = 'chat';
+let introTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function introGreetingText(mode: IntroMode): string {
+  const list = INTRO_GREETINGS[mode];
+  return list[Math.floor(Math.random() * list.length)] ?? list[0]!;
+}
+
+function renderIntroText(text: string): void {
+  introTitle.innerHTML = [...text]
     .map((char, index) => {
       const safe = char === ' ' ? '&nbsp;' : escapeHtml(char);
       return `<span class="letter" style="--i:${index}">${safe}</span>`;
     })
     .join('');
+}
+
+function buildIntro(): void {
+  renderIntroText(introGreetingText(introMode));
+  introSub.textContent = INTRO_SUBTITLES[introMode];
+}
+
+function updateIntroForMode(mode: IntroMode): void {
+  if (mode === introMode) return;
+  introMode = mode;
+  const text = introGreetingText(mode);
+  const subtitle = INTRO_SUBTITLES[mode];
+  introEl.classList.add('is-transitioning');
+  if (introTransitionTimer) clearTimeout(introTransitionTimer);
+  introTransitionTimer = setTimeout(() => {
+    renderIntroText(text);
+    introSub.textContent = subtitle;
+    introEl.classList.remove('is-transitioning');
+    introTransitionTimer = null;
+  }, 140);
 }
 
 function renderInline(raw: string): string {
@@ -682,6 +737,37 @@ function domainOf(url: string): string {
   }
 }
 
+function createSourceIcon(url: string): HTMLElement {
+  const host = domainOf(url);
+  const icon = document.createElement('img');
+  icon.className = 'source-icon-img';
+  icon.alt = '';
+  icon.referrerPolicy = 'no-referrer';
+  icon.loading = 'lazy';
+  icon.decoding = 'async';
+  icon.draggable = false;
+  const candidates = [
+    `https://${host}/favicon.ico`,
+    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`,
+    `https://icons.duckduckgo.com/ip3/${host}.ico`,
+  ];
+  let step = 0;
+  icon.src = candidates[0]!;
+  icon.addEventListener('error', () => {
+    step += 1;
+    const next = candidates[step];
+    if (next) {
+      icon.src = next;
+    } else {
+      const fallback = document.createElement('span');
+      fallback.className = 'source-icon source-icon-fallback';
+      fallback.textContent = (host[0] ?? '?').toUpperCase();
+      icon.replaceWith(fallback);
+    }
+  });
+  return icon;
+}
+
 function countContentWords(value: string): number {
   let count = 0;
   for (const token of value.split(/(\s+|https?:\/\/[^\s<>"`)\]]+)/g).filter(Boolean)) {
@@ -729,7 +815,7 @@ function decorate(target: Streaming, root: Node, startIndex: number, revealFrom:
         chip.href = url;
         chip.target = '_blank';
         chip.rel = 'noopener noreferrer';
-        chip.innerHTML = '<span class="source-icon"></span>';
+        chip.prepend(createSourceIcon(url));
         chip.append(document.createTextNode(domainOf(url)));
         fragment.append(chip);
         // Consome um slot de palavra: o chip é contado como 1 em toda passada.
@@ -764,7 +850,7 @@ function renderSources(target: Streaming): void {
     link.href = source.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = `${source.title} · ${source.url}`;
+    link.append(createSourceIcon(source.url), document.createTextNode(`${source.title} · ${source.url}`));
     target.sourceListEl.append(link);
   }
   target.sourcesEl.hidden = target.sources.length === 0;
@@ -2300,6 +2386,7 @@ function updateModeUi(): void {
     ? 'Descreva uma tarefa técnica ou comando no diretório ativo...'
     : 'Envie uma mensagem para o Vaktor...';
   document.documentElement.dataset.mode = code ? 'code' : 'chat';
+  updateIntroForMode(code ? 'code' : 'chat');
 }
 
 function applyInfo(next: AppInfo | null): void {
@@ -2722,7 +2809,13 @@ function renderApiKeys(): void {
   if (apiEntries.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'api-key-empty';
-    empty.textContent = 'Nenhum provedor configurado. Adicione um provedor personalizado pelo providers.json ou envie o formulário vazio para manter a lista vazia.';
+    empty.append(document.createTextNode('Nenhum provedor configurado. Adicione um provedor personalizado pelo providers.json ou restaure o padrão.'));
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'button danger api-restore-default';
+    restore.textContent = 'Restaurar Echo Free';
+    restore.addEventListener('click', () => void restoreDefaultApiKeysFromUi());
+    empty.append(restore);
     apiKeyList.append(empty);
   }
   for (const entry of apiEntries) {
@@ -2764,6 +2857,17 @@ function renderCustomProviders(): void {
       : 'sem chave';
     row.append(main, status);
     customProviderList.append(row);
+  }
+}
+
+async function restoreDefaultApiKeysFromUi(): Promise<void> {
+  try {
+    const next = await api.restoreDefaultApiKeys();
+    applyInfo(next);
+    await reloadApiEditorLists();
+    showToast('Echo Free restaurado como provedor padrão.');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
   }
 }
 

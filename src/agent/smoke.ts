@@ -893,20 +893,24 @@ async function main(): Promise<void> {
           && search.output.includes('title: Notícia sobre energia')
           && search.output.includes('url: https://noticias.example.com/a')
           && search.output.includes('snippet: Resumo da notícia')
-          && search.output.includes('source_engine: duckduckgo-lite')
+          && !search.output.includes('source_engine')
           && search.meta?.matches === 2);
         check('25.2 web_search limita a 15',
           (await webSearchTool.run({ query: 'x', limit: 99 }, webCtx)).meta?.matches === 2);
 
         ddgHtmlBody = '<html><body><table></table></body></html>';
         const emptyFallback = await webSearchTool.run({ query: 'bing', limit: 3 }, webCtx);
-        check('25.3 fallback automático para Bing quando vazio',
-          emptyFallback.ok && emptyFallback.output.includes('source_engine: bing-rss'));
+        check('25.3 fallback automático quando vazio',
+          emptyFallback.ok
+          && emptyFallback.output.includes('Resultado Bing')
+          && !emptyFallback.output.includes('source_engine'));
 
         ddgStatus = 429;
         const rateFallback = await webSearchTool.run({ query: 'rate limit', limit: 3 }, webCtx);
         check('25.4 fallback automático quando rate-limit',
-          rateFallback.ok && rateFallback.output.includes('source_engine: bing-rss'));
+          rateFallback.ok
+          && rateFallback.output.includes('Resultado Bing')
+          && !rateFallback.output.includes('source_engine'));
         ddgStatus = 200;
         ddgHtmlBody = ddgHtml;
 

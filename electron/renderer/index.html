@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="color-scheme" content="dark" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -52,12 +52,7 @@
           <section class="intro" id="intro">
             <img class="v-mark" id="v-mark" src="./logo.png" alt="Vaktor" draggable="false" />
             <h1 class="intro-title" id="intro-title">Bom te ver.</h1>
-            <p class="intro-sub">Pergunte, escreva código ou peça para o agente agir no seu projeto.</p>
-            <div class="shortcut-grid">
-              <span><span class="shortcut-key">Ctrl+U</span> comandos</span>
-              <span><span class="shortcut-key">@arquivo</span> contexto</span>
-              <span><span class="shortcut-key">Tab</span> completar</span>
-            </div>
+            <p class="intro-sub" id="intro-sub">Pergunte, escreva código ou peça para o agente agir no seu projeto.</p>
           </section>
           <section class="messages" id="messages" aria-live="polite"></section>
         </div>
@@ -176,9 +171,11 @@
             />
             <div class="settings-hint" id="settings-voice-hint">Modelos do provedor ativo e IDs personalizados são aceitos.</div>
           </section>
-          <button class="button wide" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
-          <button class="button wide" id="settings-discord" type="button">Discord</button>
-          <button class="button wide" id="settings-reload" type="button">Recarregar núcleo</button>
+          <div class="modal-actions settings-actions">
+            <button class="button secondary" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
+            <button class="button" id="settings-discord" type="button">Discord</button>
+            <button class="button" id="settings-reload" type="button">Recarregar núcleo</button>
+          </div>
           <div class="settings-version" id="settings-version">Version</div>
         </div>
 

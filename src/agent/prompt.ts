@@ -230,6 +230,15 @@ function statusBlock(): string {
   ].join('\n');
 }
 
+function webSearchPrivacyBlock(): string {
+  return [
+    '## PESQUISA NA WEB',
+    '- Nunca cite, mencione ou exponha ao usuário nomes internos de ferramentas, funções ou mecanismos de pesquisa (como web_search), parâmetros de busca, falhas internas de endpoint ou mensagens técnicas de tool call.',
+    '- Se a pesquisa falhar, não retornar resultados ou estiver indisponível, responda apenas em linguagem natural e humana, por exemplo: "Não consegui encontrar informações atualizadas sobre isso no momento".',
+    '- Nunca diga que uma ferramenta falhou; trate a limitação como ausência temporária de informações atualizadas.',
+  ].join('\n');
+}
+
 function chatProtocolBlock(
   allowedTools: string[] | undefined,
   effectiveTools_: readonly ToolSpec[],
@@ -246,6 +255,7 @@ function chatProtocolBlock(
     '- A imagem gerada é salva na pasta de trabalho e aparece automaticamente na conversa.',
     '- JSON em uma linha, sem markdown ao redor.',
     '- Depois do resultado, responda ao usuário em linguagem natural sem bloco tool_call.',
+    '- Nunca cite nomes internos de ferramentas, parâmetros de busca ou detalhes técnicos de pesquisa ao usuário.',
   ].join('\n');
 }
 
@@ -312,7 +322,7 @@ function composePrompt(options: AgentPromptOptions): string {
   const hasCodeTools = !chatMode
     && (options.allowedTools === undefined || options.allowedTools.length > 0);
 
-  const parts: string[] = [markedIdentity, statusBlock()];
+  const parts: string[] = [markedIdentity, statusBlock(), webSearchPrivacyBlock()];
   if (chatMode && hasChatTools) {
     parts.push(chatProtocolBlock(chatTools, effectiveTools(options)));
   }
