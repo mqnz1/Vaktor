@@ -142,7 +142,8 @@ function collectModifiedFiles(traces: readonly ToolTrace[]): string[] {
   for (const trace of traces) {
     if (!trace.ok) continue;
     if (!MODIFYING_TOOLS.has(trace.name)) continue;
-    const path = trace.args['path'];
+    const rawPath = trace.args['path'] ?? trace.args['file_path'] ?? trace.args['filePath'];
+    const path = typeof rawPath === 'string' ? rawPath : undefined;
     if (typeof path === 'string' && path.trim()) files.add(path.trim().replace(/\\/g, '/'));
   }
   return [...files];

@@ -170,7 +170,8 @@ async function main(): Promise<void> {
     {
       check('0.1 chat detecta pedido de site', isProjectCreationRequest('crie um site para minha empresa'));
       check('0.2 pergunta conceitual não é pedido', !isProjectCreationRequest('como criar um site?'));
-      check('0.3 modo code omite bloco de código', omitCodeBlocks('feito\n```ts\nconst x = 1;\n```') === 'feito\n_(código omitido do chat; veja os arquivos no diretório)_');
+      check('0.3 sem arquivo gravado mantém bloco visível', omitCodeBlocks('feito\n```ts\nconst x = 1;\n```') === 'feito\n```ts\nconst x = 1;\n```');
+      check('0.3 modo code com arquivo omite e indica caminho', omitCodeBlocks('feito\n```ts\nconst x = 1;\n```', ['src/a.ts']) === 'feito\n_(código omitido do chat; veja src/a.ts)_');
       check('0.4 resposta do chat não tem código', !CHAT_MODE_PROJECT_REPLY.includes('```'));
 
       let system = '';

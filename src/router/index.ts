@@ -1250,8 +1250,8 @@ export class AIRouter {
         });
         this.updateCreditsInState();
 
-        const agentText = this.state.appMode === 'code'
-          ? omitCodeBlocks(agentResult.text)
+        const agentText = this.state.appMode === 'code' && agentResult.modifiedFiles.length > 0
+          ? omitCodeBlocks(agentResult.text, agentResult.modifiedFiles)
           : agentResult.text;
         const interrupted = agentResult.error
           ? (agentResult.modifiedFiles.length > 0

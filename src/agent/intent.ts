@@ -28,10 +28,16 @@ export function isProjectCreationRequest(text: string): boolean {
   return PROJECT_NOUN.test(clean) && ACTION_VERB.test(clean);
 }
 
-/** Remove blocos de código da resposta do modo code (o código já está nos arquivos). */
-export function omitCodeBlocks(text: string): string {
+/**
+ * Omite blocos de código somente quando a execução gravou arquivos reais.
+ * Sem arquivo gravado, exemplos e comandos permanecem visíveis no chat.
+ */
+export function omitCodeBlocks(text: string, modifiedFiles: readonly string[] = []): string {
+  const files = modifiedFiles.map(file => file.trim()).filter(Boolean);
+  if (files.length === 0) return text;
+  const where = files.length === 1 ? files[0] : files.join(', ');
   return text
-    .replace(/```[\s\S]*?```/g, '_(código omitido do chat; veja os arquivos no diretório)_')
+    .replace(/```[\s\S]*?```/g, `_(código omitido do chat; veja ${where})_`)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
