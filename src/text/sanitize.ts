@@ -130,5 +130,5 @@ export function sanitizeMarkdownText(source: string): string {
     clean = clean.replace(placeholder(index), () => block);
   });
 
-  return clean;
+  return clean.replace(/\u0000VAKTOR_PROTECTED_\d+\u0000/g, '').replace(/\u0000/g, '');
 }

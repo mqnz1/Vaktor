@@ -514,34 +514,17 @@ function renderMarkdownBlocks(source: string): string[] {
     return `\u0000CODE${index}\u0000`;
   });
 
-  const out: string[] = [];
-  const blocks = text.split(/\n{2,}/);
-  for (const block of blocks) {
-    const trimmed = block.trim();
-    if (!trimmed) continue;
-
-    if (/^\u0000CODE\d+\u0000$/.test(trimmed)) {
-      const index = Number(trimmed.replace(/\u0000CODE|\u0000/g, ''));
-      const item = codeBlocks[index];
-      if (item) out.push(renderCodeBlock(item.language, item.code));
-      continue;
-    }
-
+  const renderTextBlock = (trimmed: string): string | null => {
     if (/^#{1,6}\s/.test(trimmed)) {
       const level = Math.min(6, (trimmed.match(/^#+/)?.[0].length ?? 1) + 1);
-      out.push(`<h${level}>${renderInline(trimmed.replace(/^#+\s*/, ''))}</h${level}>`);
-      continue;
+      return `<h${level}>${renderInline(trimmed.replace(/^#+\s*/, ''))}</h${level}>`;
     }
 
     const table = renderMarkdownTable(trimmed);
-    if (table) {
-      out.push(table);
-      continue;
-    }
+    if (table) return table;
 
     if (/^>\s?/.test(trimmed)) {
-      out.push(`<blockquote>${renderInline(trimmed.replace(/^>\s?/gm, ''))}</blockquote>`);
-      continue;
+      return `<blockquote>${renderInline(trimmed.replace(/^>\s?/gm, ''))}</blockquote>`;
     }
 
     if (/^[-*]\s+/m.test(trimmed)) {
@@ -549,8 +532,7 @@ function renderMarkdownBlocks(source: string): string[] {
         .filter(line => /^[-*]\s+/.test(line))
         .map(line => `<li>${renderInline(line.replace(/^[-*]\s+/, ''))}</li>`)
         .join('');
-      out.push(`<ul>${items}</ul>`);
-      continue;
+      return `<ul>${items}</ul>`;
     }
 
     if (/^\d+\.\s+/m.test(trimmed)) {
@@ -558,15 +540,32 @@ function renderMarkdownBlocks(source: string): string[] {
         .filter(line => /^\d+\.\s+/.test(line))
         .map(line => `<li>${renderInline(line.replace(/^\d+\.\s+/, ''))}</li>`)
         .join('');
-      out.push(`<ol>${items}</ol>`);
-      continue;
+      return `<ol>${items}</ol>`;
     }
 
     const paragraph = trimmed.split('\n');
-    out.push(`<p>${renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`);
+    return `<p>${renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`;
+  };
+
+  const out: string[] = [];
+  const blocks = text.split(/\n{2,}/);
+  for (const block of blocks) {
+    const parts = block.split(/(\u0000CODE\d+\u0000)/g);
+    for (const part of parts) {
+      const marker = part.match(/^\u0000CODE(\d+)\u0000$/);
+      if (marker) {
+        const item = codeBlocks[Number(marker[1])];
+        if (item) out.push(renderCodeBlock(item.language, item.code));
+        continue;
+      }
+      const trimmed = part.replace(/\u0000/g, '').trim();
+      if (!trimmed) continue;
+      const rendered = renderTextBlock(trimmed);
+      if (rendered) out.push(rendered);
+    }
   }
 
-  return out;
+  return out.map(html => html.replace(/\u0000CODE\d+\u0000/g, '').replace(/\u0000/g, ''));
 }
 
 function renderMarkdown(source: string): string {

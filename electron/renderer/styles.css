@@ -1805,13 +1805,13 @@ html[data-platform="win32"] .titlebar {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
 }
 
 .side-head h2 {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   color: #eeeeec;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -1891,7 +1891,7 @@ html[data-platform="win32"] .titlebar {
 .api-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-height: 0;
   overflow: auto;
   padding-right: 2px;
@@ -1905,8 +1905,8 @@ html[data-platform="win32"] .titlebar {
 .settings-section {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 10px 11px;
+  gap: 4px;
+  padding: 8px 10px;
   border: 1px solid #202024;
   border-radius: 9px;
   background: #101012;
@@ -2115,7 +2115,7 @@ select.settings-value {
 
 .settings-input {
   width: 100%;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: 1px solid #26262b;
   border-radius: 7px;
   outline: none;
@@ -2186,10 +2186,10 @@ select.settings-value {
 
 .api-key-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.9fr) 26px 26px;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.9fr) 24px 24px;
   align-items: center;
-  gap: 7px;
-  padding: 8px;
+  gap: 6px;
+  padding: 6px;
   border: 1px solid #202024;
   border-radius: 7px;
   background: #101012;
@@ -2223,7 +2223,7 @@ select.settings-value {
 .api-key-name {
   width: 100%;
   min-width: 0;
-  padding: 5px 7px;
+  padding: 4px 7px;
   border: 1px solid #28282c;
   border-radius: 5px;
   background: #0b0b0d;
@@ -2254,7 +2254,7 @@ select.settings-value {
 }
 
 .api-pool-modal {
-  width: min(480px, 100%);
+  width: min(440px, 100%);
 }
 
 .settings-actions {
@@ -2318,7 +2318,7 @@ select.settings-value {
   z-index: 110;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: 12px;
   background: rgba(9, 9, 11, 0.65);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -2332,10 +2332,10 @@ select.settings-value {
 .settings-modal {
   display: flex;
   flex-direction: column;
-  width: min(520px, 100%);
-  max-height: min(680px, calc(100vh - 32px));
-  padding: 18px;
-  gap: 12px;
+  width: min(460px, 100%);
+  max-height: min(600px, calc(100vh - 24px));
+  padding: 14px;
+  gap: 10px;
   overflow: hidden;
   border: 1px solid #2b2b2f;
   border-radius: 16px;
