@@ -422,11 +422,21 @@ export async function runAgent(
       // Snapshot indisponível para este caminho não bloqueia a escrita.
     }
   };
-  const seenCalls = new Set<string>();
+  let seenCalls = new Set<string>();
   let lastDuplicateKey: string | null = null;
   let duplicateStreak = 0;
+  let autoContinueAttempts = 0;
   let qualityAttempts = 0;
   let qualityTraceCursor = 0;
+
+  const shouldAutoContinueCodeTurn = (text: string): boolean => {
+    if (options.codeMode !== true || autoContinueAttempts >= 2 || traces.length === 0) {
+      return false;
+    }
+    const asksConfirmation = /\b(posso\s+(continuar|prosseguir|aplicar|editar|seguir)|deseja\s+que\s+eu\s+(continue|prossiga|aplique|edite|ajuste)|quer\s+que\s+eu\s+(continue|prossiga|aplique|edite)|aguardo\s+sua\s+confirma|confirma\s+se\s+posso)\b/i;
+    const delegatesManual = /\b(abra\s+o\s+arquivo|edite\s+manualmente|restaure\s+manualmente|aplique\s+manualmente|fa[çc]a\s+(isso|a\s+altera[çc][ãa]o|a\s+edi[çc][ãa]o)\s+manualmente|cole\s+o\s+c[óo]digo|cole\s+o\s+arquivo|por\s+conta\s+pr[óo]pria)\b/i;
+    return asksConfirmation.test(text) || delegatesManual.test(text);
+  };
 
   const usage = (): { inputTokens: number; outputTokens: number; costUsd: number } => ({
     inputTokens,
@@ -749,6 +759,21 @@ export async function runAgent(
       let finalText = (parsed.rest || assistantText).trim();
       if (!finalText) finalText = 'Não consegui produzir uma resposta final.';
 
+      if (shouldAutoContinueCodeTurn(finalText)) {
+        autoContinueAttempts += 1;
+        messages.push({
+          role: 'user',
+          content:
+            '[sistema] Não encerre a rodada pedindo confirmação ao usuário nem delegando abertura, ' +
+            'edição ou restauração manual de arquivos. Ajuste sua abordagem de forma autônoma: leia os ' +
+            'arquivos necessários com read_file para conferir símbolos e campos reais e aplique a ' +
+            'correção diretamente no disco com edit_file ou write_file.',
+          timestamp: Date.now(),
+        });
+        compactHistory();
+        continue;
+      }
+
       // Best-of-N só para resposta final, sem tool calls, em tarefa difícil.
       let bestOfNUsed = false;
       if (
@@ -1014,10 +1039,11 @@ export async function runAgent(
     // Separa leituras (podem rodar em paralelo) de escritas e ferramentas
     // seriais (ordem no disco, confirmação ou estado compartilhado).
     const runnable: Array<{ name: string; args: Record<string, unknown>; serial: boolean }> = [];
+    const batchKeys = new Set<string>();
     let stuckTool: string | null = null;
     for (const call of parsed.calls) {
       const key = duplicateKey(call.name, call.args);
-      if (seenCalls.has(key)) {
+      if (seenCalls.has(key) || batchKeys.has(key)) {
         emit({ type: 'error', message: `Chamada duplicada ignorada: ${call.name}` });
         messages.push({
           role: 'user',
@@ -1035,7 +1061,7 @@ export async function runAgent(
         }
         continue;
       }
-      seenCalls.add(key);
+      batchKeys.add(key);
       lastDuplicateKey = null;
       duplicateStreak = 0;
       toolCalls += 1;
@@ -1045,6 +1071,9 @@ export async function runAgent(
         args: call.args,
         serial: spec?.destructive === true || spec?.serial === true,
       });
+    }
+    if (runnable.length > 0) {
+      seenCalls = batchKeys;
     }
 
     if (stuckTool) {

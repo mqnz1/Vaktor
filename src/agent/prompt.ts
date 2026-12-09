@@ -302,7 +302,8 @@ function protocolBlock(
     '- Depois de alterar código, use run_command com label "typecheck"/"test"/"build" quando existirem.',
     '- Se a verificação ou qualquer ferramenta falhar (ou após o encerramento de um lote de etapas), releia o estado real do arquivo no disco com read_file e continue aplicando as correções diretamente via edit_file/write_file, sem delegar a edição ao usuário.',
     '- Não declare sucesso sem ter visto a saída da verificação.',
-    '- Execução contínua: não há limite fixo de iterações ou tool calls por turno ou por sessão. Execute todas as leituras, edições e comandos necessários até concluir a tarefa de verdade; pare apenas ao concluir, travar repetindo as mesmas chamadas sem progresso ou quando o usuário cancelar. Nunca peça para abrir uma nova sessão ou colar arquivos por falta de etapas.',
+    '- Execução contínua e autônoma: não há limite fixo de iterações ou tool calls por turno ou por sessão. Execute todas as leituras, edições e comandos necessários até concluir a tarefa de verdade; pare apenas ao concluir ou quando o usuário cancelar.',
+    '- Se uma chamada de ferramenta for bloqueada por repetição ou uma etapa falhar com trabalho pendente no workspace, NUNCA pare para pedir confirmação ao usuário nem mande o usuário abrir, editar ou restaurar arquivos manualmente. Ajuste a abordagem (leia os arquivos com read_file para conferir símbolos/campos reais e aplique a correção direto via write_file/edit_file) e continue autonomamente.',
     `- ${creditStatus}`,
   ].join('\n');
 }

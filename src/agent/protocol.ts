@@ -456,7 +456,8 @@ export function formatProtocolError(message: string): string {
 export function formatDuplicateWarning(name: string): string {
   return [
     '## TOOL CALL WARNING',
-    `A chamada "${name}" com os mesmos argumentos acabou de ser executada.`,
-    'Não repita a mesma chamada em sequência. Use o resultado obtido, releia o estado real do arquivo no disco se precisar ou execute a próxima edição/verificação diretamente via ferramentas.',
+    `A chamada "${name}" com os mesmos argumentos acabou de ser executada em sequência.`,
+    'Não repita a mesma chamada nem pare para pedir confirmação ou edição manual ao usuário.',
+    'Ajuste a abordagem agora: leia os arquivos necessários com read_file para conferir símbolos/campos reais e aplique a correção diretamente no disco com edit_file ou write_file.',
   ].join('\n');
 }
