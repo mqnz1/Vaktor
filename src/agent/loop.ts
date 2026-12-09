@@ -24,7 +24,7 @@ import {
 } from './protocol.js';
 import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
 import { estimateComplexity } from '../thinking/index.js';
-import { buildRepoMap, renderRepoMap, selectContext } from '../context/index.js';
+import { buildRepoMap, invalidateRepoMap, renderRepoMap, selectContext } from '../context/index.js';
 import { loadProjectInstructions } from '../memory/index.js';
 import { loadResources } from '../resources/index.js';
 import { loadSecurityProfile } from '../security/index.js';
@@ -82,6 +82,44 @@ function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
       ...(message.tokenCount !== undefined ? { tokenCount: message.tokenCount } : {}),
       ...(message.reasoning !== undefined ? { reasoning: message.reasoning } : {}),
     }));
+}
+
+const COMPACTION_SUMMARY_PREFIXES = [
+  '## Resumo da sessão',
+  '## Contexto compactado automaticamente',
+];
+
+function extractCompactionSummary(history: ChatMessage[]): string | undefined {
+  let found: string | undefined;
+  for (const message of history) {
+    if (message.role !== 'system') continue;
+    const text = message.content.trimStart();
+    if (COMPACTION_SUMMARY_PREFIXES.some(prefix => text.startsWith(prefix))) {
+      found = message.content;
+    }
+  }
+  return found;
+}
+
+function oneLine(text: string, maxChars: number): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, maxChars);
+}
+
+function sessionObjective(messages: readonly ChatMessage[], fallback: string): string {
+  const firstUser = messages.find(
+    message => message.role === 'user' && !message.content.startsWith('## TOOL RESULT'),
+  );
+  return oneLine(firstUser?.content ?? fallback, 1200);
+}
+
+function userConstraints(messages: readonly ChatMessage[]): string[] {
+  const noted: string[] = [];
+  for (const message of messages) {
+    if (message.role !== 'user' || message.content.startsWith('## TOOL RESULT')) continue;
+    const line = oneLine(message.content, 300);
+    if (/não|nunca|sempre|sem |preciso|deve|limite|proibid/i.test(line)) noted.push(line);
+  }
+  return noted.slice(-3);
 }
 
 function compactToolResult(content: string): string {
@@ -312,14 +350,21 @@ export async function runAgent(
     ...(options.signal ? { signal: options.signal } : {}),
   };
 
-  const sessionStateIndex = chatMode ? -1 : 1;
+  const sessionStateIndex = 1;
+  const compactionSummary = extractCompactionSummary(history);
+  const initialObjective = sessionObjective(history, input);
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt, timestamp: Date.now() },
-    ...(chatMode ? [] : [{
+    {
       role: 'system',
-      content: `[sistema] Workspace ativo: ${workdir}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
+      content: chatMode
+        ? `[sistema] Foco ativo da sessão\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`
+        : `[sistema] Workspace ativo: ${workdir}\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
       timestamp: Date.now(),
-    } satisfies ChatMessage]),
+    },
+    ...(compactionSummary
+      ? [{ role: 'system', content: compactionSummary, timestamp: Date.now() } satisfies ChatMessage]
+      : []),
     ...normalizeHistory(history),
     ...(mcpContext ? [{ role: 'system', content: mcpContext, timestamp: Date.now() } satisfies ChatMessage] : []),
     {
@@ -433,11 +478,37 @@ export async function runAgent(
   const refreshSessionState = (): void => {
     if (sessionStateIndex < 0) return;
     const files = collectModifiedFiles(traces);
+    const objective = sessionObjective(messages, input);
+    const constraints = userConstraints(messages);
+    const lines = [
+      `[sistema] ${chatMode ? 'Foco ativo da sessão' : 'Estado vivo da sessão'}`,
+      `Objetivo principal: ${objective || '(conversa em andamento)'}`,
+    ];
+    if (constraints.length > 0) {
+      lines.push(`Restrições/decisões recentes do usuário: ${constraints.join('; ')}`);
+    }
+    lines.push(
+      `Arquivos criados/alterados nesta execução: ${files.length > 0 ? files.join(', ') : '(nenhum ainda)'}`,
+    );
+    if (chatMode) {
+      lines.push(
+        'Mantenha o tema, o objetivo e o histórico recente estruturado; não peça ao usuário para colar arquivos nem rodar comandos.',
+      );
+    } else {
+      lines.push(`Workspace ativo: ${workdir}`);
+      try {
+        const map = renderRepoMap(buildRepoMap(workdir, 150), 2500);
+        if (map) lines.push(`Mapa atual de arquivos (atualizado):\n${map}`);
+      } catch {
+        // Mapa indisponível não derruba a execução; as tools releem o disco.
+      }
+      lines.push(
+        'Antes de afirmar o que existe ou não existe no disco, releia o workspace real com read_file/search_code/list_files.',
+      );
+    }
     messages[sessionStateIndex] = {
       role: 'system',
-      content:
-        `[sistema] Workspace ativo: ${workdir}\n` +
-        `Arquivos criados/alterados nesta execução: ${files.length > 0 ? files.join(', ') : '(nenhum ainda)'}`,
+      content: lines.join('\n'),
       timestamp: Date.now(),
     };
   };
@@ -930,6 +1001,7 @@ export async function runAgent(
       result: Awaited<ReturnType<typeof executeTool>>,
     ): void => {
       traces.push({ name: call.name, args: call.args, ok: result.ok });
+      if (result.ok && MODIFYING_TOOLS.has(call.name)) invalidateRepoMap();
       if (cognitiveEnabled && workingMemory) {
         recordMemory(workingMemory, { name: call.name, args: call.args, ok: result.ok }, result.output);
       }

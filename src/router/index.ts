@@ -640,7 +640,7 @@ export class AIRouter {
             {
               role: 'system',
               content:
-                'Você compacta histórico técnico. Preserve decisões, arquivos, erros e pendências. ' +
+                'Você compacta histórico técnico. Preserve o objetivo principal da sessão, as restrições e decisões do usuário, arquivos, erros e pendências. ' +
                 'Seja objetivo e não invente informação.',
               timestamp: Date.now(),
             },
@@ -673,9 +673,19 @@ export class AIRouter {
 
   private localChatSummary(session: readonly ChatMessage[]): string {
     const maxChars = Math.max(1000, Math.floor(this.config.contextBudgetTokens * 0.4 * 4));
-    return session
-      .map(message => `${message.role}: ${message.content.replace(/\s+/g, ' ').trim().slice(0, 240)}`)
-      .slice(-24)
+    const firstUserIndex = session.findIndex(message => message.role === 'user');
+    const lines = session.map((message, index) => {
+      const limit = index === firstUserIndex ? 600 : 240;
+      return `${message.role}: ${message.content.replace(/\s+/g, ' ').trim().slice(0, limit)}`;
+    });
+    const keep = new Set<number>();
+    if (firstUserIndex >= 0) keep.add(firstUserIndex);
+    for (let index = Math.max(0, session.length - 16); index < session.length; index += 1) {
+      keep.add(index);
+    }
+    return [...keep]
+      .sort((a, b) => a - b)
+      .map(index => lines[index]!)
       .join('\n')
       .slice(0, maxChars);
   }

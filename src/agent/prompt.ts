@@ -230,6 +230,15 @@ function statusBlock(): string {
   ].join('\n');
 }
 
+function sessionFocusBlock(): string {
+  return [
+    '## FOCO DA SESSÃO (persistente)',
+    '- Mantenha o objetivo ativo da sessão e as decisões/restrições já definidas pelo usuário como prioridade, inclusive após compactação do histórico.',
+    '- Se houver estado de foco ou resumo compactado nas mensagens, continue a partir deles sem mudar de assunto nem pedir repetições ao usuário.',
+    '- Respostas vagas ou genéricas são proibidas quando o objetivo/foco da sessão estiver definido; conecte a resposta ao pedido e ao histórico recente.',
+  ].join('\n');
+}
+
 function webSearchPrivacyBlock(): string {
   return [
     '## PESQUISA NA WEB',
@@ -256,6 +265,7 @@ function chatProtocolBlock(
     '- JSON em uma linha, sem markdown ao redor.',
     '- Depois do resultado, responda ao usuário em linguagem natural sem bloco tool_call.',
     '- Nunca cite nomes internos de ferramentas, parâmetros de busca ou detalhes técnicos de pesquisa ao usuário.',
+    '- Respeite o objetivo ativo da sessão, o foco e o histórico recente; não desvie para outro tema nem peça ao usuário para colar arquivos ou rodar comandos.',
   ].join('\n');
 }
 
@@ -326,7 +336,7 @@ function composePrompt(options: AgentPromptOptions): string {
   const hasCodeTools = !chatMode
     && (options.allowedTools === undefined || options.allowedTools.length > 0);
 
-  const parts: string[] = [markedIdentity, statusBlock(), webSearchPrivacyBlock()];
+  const parts: string[] = [markedIdentity, statusBlock(), webSearchPrivacyBlock(), sessionFocusBlock()];
   if (chatMode && hasChatTools) {
     parts.push(chatProtocolBlock(chatTools, effectiveTools(options)));
   }

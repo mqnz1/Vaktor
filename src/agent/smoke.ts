@@ -20,6 +20,7 @@ import { runAgent } from './loop.js';
 import {
   buildAgentSystemPrompt,
   buildChatSystemPrompt,
+  buildCodeSystemPrompt,
   ensurePromptTemplatesLoaded,
   getPromptTemplates,
 } from './prompt.js';
@@ -1419,6 +1420,37 @@ async function main(): Promise<void> {
           negativeBudget.includes('inválido')
           && liveBudgetRouter.getState().credits.budgetUsd === 2.5);
       }
+    }
+
+    // 29. foco persistente compartilhado e resumo de compactação preservado
+    {
+      const chatPrompt = buildChatSystemPrompt({ workdir: root });
+      const codePrompt = buildCodeSystemPrompt({ workdir: root });
+      check(
+        '29.1 prompts ensinam foco da sessão',
+        chatPrompt.includes('FOCO DA SESSÃO') && codePrompt.includes('FOCO DA SESSÃO'),
+      );
+      const calls: ChatMessage[][] = [];
+      const complete = async (messages: ChatMessage[]): Promise<RouterResponse> => {
+        calls.push(messages.map(message => ({ ...message })));
+        return response('ok');
+      };
+      const history: ChatMessage[] = [
+        { role: 'user', content: 'objetivo principal: montar a landing', timestamp: 1 },
+        { role: 'system', content: '## Resumo da sessão (contexto base)\ndecisão: usar azul', timestamp: 2 },
+        { role: 'assistant', content: 'ok', timestamp: 3 },
+      ];
+      await runAgent('continue a landing', history, complete, baseOptions(root, () => undefined, { chatMode: true }));
+      check(
+        '29.2 chat recebe foco com objetivo',
+        calls.some(call => call.some(message =>
+          message.content.includes('Foco ativo da sessão')
+          && message.content.includes('montar a landing'))),
+      );
+      check(
+        '29.3 resumo de compactação preservado',
+        calls.some(call => call.some(message => message.content.includes('decisão: usar azul'))),
+      );
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
