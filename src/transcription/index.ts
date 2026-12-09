@@ -115,9 +115,11 @@ function resolveProviderTarget(provider: string, modelId: string): Transcription
   const prefix = (PROVIDER_ENV_KEYS as Record<string, string | undefined>)[provider];
   const keys = provider === 'openai'
     ? envKeyPool('OPENAI')
-    : prefix
-      ? envKeyPool(prefix)
-      : [];
+    : provider === 'proxygatellm'
+      ? envKeyPool('GROQ')
+      : prefix
+        ? envKeyPool(prefix)
+        : [];
   if (keys.length === 0) return null;
   return { provider, baseUrl: normalizeBaseUrl(baseUrl), keys, modelId };
 }

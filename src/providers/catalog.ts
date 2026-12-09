@@ -104,7 +104,7 @@ function priorityOf(free: boolean, tier: ModelTier, category: ModelCategory, pri
 function rank(provider: ProviderId, model: CatalogModel): RankedModel {
   const input = model.costPer1kTokensInput ?? 0;
   const output = model.costPer1kTokensOutput ?? 0;
-  const free = isFreeModel(model);
+  const free = provider === 'echo' || isFreeModel(model);
   const tier = normalizeTier(model.tier, input * 1000 + output * 100);
   const category = classifyModel(model);
   return {

@@ -43,9 +43,9 @@ function sanitizeAssignments(input: unknown): OrchestratorAssignments {
     const value = raw[role];
     if (typeof value !== 'string' || !value.trim() || value === 'auto') continue;
     const clean = qualify(value.trim());
-    // Migração: stores antigos guardavam defaults de provedores que hoje
-    // respondem 402/403/401. Mantém o usuário longe de uma config quebrada.
-    if (/^(echo|requesty|agentrouter)::/.test(clean)) continue;
+    // Migração: stores antigos guardavam defaults de provedores removidos.
+    // Mantém o usuário longe de uma config quebrada. Echo é o provedor padrão.
+    if (/^(requesty|agentrouter)::/.test(clean)) continue;
     result[role] = clean;
   }
   return result;
@@ -74,8 +74,8 @@ export class OrchestratorStore {
       throw new Error('Escolha um modelo específico para o papel (auto não é suportado).');
     }
     const clean = qualify(raw);
-    if (/^(echo|requesty|agentrouter)::/.test(clean)) {
-      throw new Error(`Provedor indisponível para ${roleLabel(role)}: ${clean.split('::')[0]}`);
+    if (/^(requesty|agentrouter)::/.test(raw) || /^(requesty|agentrouter)::/.test(clean)) {
+      throw new Error(`Provedor indisponível para ${roleLabel(role)}: ${(raw.split('::')[0] ?? clean.split('::')[0])}`);
     }
     this.assignments = { ...this.assignments, [role]: clean };
     this.persist();

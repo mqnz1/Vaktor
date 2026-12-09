@@ -52,13 +52,13 @@ check('two-pass: passes=2 e diretiva pede só o plano',
 
 console.log('--- nativo ---');
 const r1 = prepareThinking('explica closures', 'claude-opus-4-8', 'echo', { ...base, mode: 'always' }, true);
-check('claude-opus-4-8 + always → native, directive vazia', r1.strategy === 'native' && r1.directive === '');
+check('claude-opus-4-8 + always via echo → scratchpad (parâmetros ainda não validados)', r1.strategy === 'scratchpad' && r1.directive.length > 0);
 const r1hard = prepareThinking(trace, 'deepseek-r1', 'echo', { ...base, maxPasses: 2 }, true);
 check('nativo nunca vira two-pass', r1hard.strategy === 'native');
-check('gpt-5 nativo via echo', supportsNativeReasoning('gpt-5', 'echo'));
-check('claude-sonnet-4.5 via echo é nativo', supportsNativeReasoning('claude-sonnet-4.5', 'echo'));
-check('claude via echo não é nativo em todos os casos (depends)', !supportsNativeReasoning('claude-sonnet-4.5', 'echo') || supportsNativeReasoning('claude-opus-4-8', 'echo'));
-check('gpt-5 via echo é nativo', supportsNativeReasoning('gpt-5', 'echo'));
+check('gpt-5 via echo não é nativo (parâmetro não repassado)', !supportsNativeReasoning('gpt-5', 'echo'));
+check('claude-sonnet-4.5 via echo não é nativo', !supportsNativeReasoning('claude-sonnet-4.5', 'echo'));
+check('claude-opus-4-8 via echo não é nativo', !supportsNativeReasoning('claude-opus-4-8', 'echo'));
+check('deepseek-r1 é always-on nativo via echo', supportsNativeReasoning('deepseek-r1', 'echo'));
 check('gpt-4o não é nativo', !supportsNativeReasoning('gpt-4o', 'echo'));
 
 console.log('--- parsing ---');
@@ -93,8 +93,8 @@ check('cacheVariant scratchpad inclui estratégia e orçamento', cacheVariant(sp
 console.log('--- variantes de esforço ---');
 check('parseThinkingEffort aceita high', parseThinkingEffort('HIGH') === 'high');
 check('parseThinkingEffort rejeita inválido', parseThinkingEffort('turbo') === undefined);
-check('claude via echo expõe high/max', listThinkingVariants('claude-opus-4-8', 'echo').includes('high'));
-check('gpt-5 via echo expõe xhigh', listThinkingVariants('gpt-5', 'echo').includes('xhigh'));
+check('claude via echo não expõe variantes', listThinkingVariants('claude-opus-4-8', 'echo').length === 0);
+check('gpt-5 via echo não expõe variantes', listThinkingVariants('gpt-5', 'echo').length === 0);
 check('gpt-4o via echo não expõe variantes', listThinkingVariants('gpt-4o', 'echo').length === 0);
 const variantCfg = normalizeThinkingConfig({ ...base, variant: 'high' });
 check('config normaliza variante', variantCfg.variant === 'high');

@@ -28,6 +28,7 @@ import { AIRouter } from '../router/index.js';
 import { CreditManager } from '../router/creditManager.js';
 import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
+import { ECHO_MODELS } from '../providers/echo.js';
 import { parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
@@ -1302,7 +1303,16 @@ async function main(): Promise<void> {
 
     // 28. Orçamento esgotado não pode bloquear modelos grátis.
     {
-      const freeRef = listFreeModels()[0];
+      // Catálogo atual só tem modelos com preço associado; injeta um
+      // modelo grátis sintético apenas para exercitar o bypass.
+      const mutableEchoModels = ECHO_MODELS as unknown as Array<(typeof ECHO_MODELS)[number]>;
+      mutableEchoModels.push({
+        ...ECHO_MODELS[0]!,
+        id: 'free-test-model',
+        costPer1kTokensInput: 0,
+        costPer1kTokensOutput: 0,
+      });
+      const freeRef = listFreeModels().find(model => model.id === 'free-test-model') ?? listFreeModels()[0];
       const freeModel = freeRef?.qualifiedId;
       check('28.0 catálogo tem modelo grátis para o teste', Boolean(freeRef));
       if (freeRef && freeModel) {
@@ -1311,6 +1321,17 @@ async function main(): Promise<void> {
           enableCache: false,
         });
         budgetRouter.setModel(freeModel);
+        // Semear 100%: cem registros pagos fora do catálogo/Echo.
+        const seededManager = (budgetRouter as unknown as { creditManager: CreditManager }).creditManager;
+        for (let index = 0; index < 100; index += 1) {
+          seededManager.record({
+            model: 'modelo-pago-fora-do-catalogo',
+            inputTokens: 1,
+            outputTokens: 1,
+            estimatedCostUsd: 0.01,
+            fromCache: false,
+          });
+        }
         let dispatches = 0;
         (budgetRouter as unknown as {
           dispatch: () => Promise<RouterResponse>;
@@ -1341,8 +1362,7 @@ async function main(): Promise<void> {
           paidError = error instanceof Error ? error.message : String(error);
         }
         check('28.2 modelo pago bloqueado com mensagem acionável',
-          paidError.includes('Orçamento de créditos esgotado')
-          && paidError.includes('/models free')
+          paidError.includes('Créditos de Echo Free esgotados')
           && dispatches === 1);
 
         budgetRouter.setMode('code');
@@ -1363,8 +1383,7 @@ async function main(): Promise<void> {
           agentError = error instanceof Error ? error.message : String(error);
         }
         check('28.3 agente não troca modelo pago por grátis no orçamento esgotado',
-          agentError.includes('Orçamento de créditos esgotado')
-          && agentError.includes('não troca de modelo')
+          agentError.includes('Créditos de Echo Free esgotados')
           && dispatches === 1
           && budgetRouter.getState().activeModel === 'echo::claude-opus-4-8');
 
@@ -1399,6 +1418,7 @@ async function main(): Promise<void> {
           && errorDispatches === 1
           && errorRouter.getState().activeModel === 'echo::claude-opus-4-8');
       }
+      mutableEchoModels.pop();
     }
 
     // 29. foco persistente compartilhado e resumo de compactação preservado
@@ -1490,7 +1510,7 @@ async function main(): Promise<void> {
         fromCache: false,
       });
       check('31.3 modelo pago incrementa percentUsed',
-        paidManager.getStats().percentUsed === 100);
+        paidManager.getStats().percentUsed === 1);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

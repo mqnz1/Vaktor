@@ -158,7 +158,6 @@ const settingsPanel = byId<HTMLElement>('settings-panel');
 const settingsClose = byId<HTMLButtonElement>('settings-close');
 const settingsMain = byId<HTMLElement>('settings-main');
 const settingsWorkdir = byId<HTMLButtonElement>('settings-workdir');
-const settingsBudget = byId<HTMLInputElement>('settings-budget');
 const settingsDataDir = byId<HTMLElement>('settings-data-dir');
 const settingsVersion = byId<HTMLElement>('settings-version');
 const settingsSounds = byId<HTMLButtonElement>('settings-sounds');
@@ -2790,30 +2789,6 @@ async function loadVoiceModels(): Promise<void> {
   updateVoiceModelOptions();
 }
 
-function formatCreditBudget(value: number): string {
-  return value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function parseCreditBudget(raw: string): number | null {
-  const clean = raw.trim().replace(/[^\d.,-]/g, '');
-  if (!clean) return null;
-  const comma = clean.lastIndexOf(',');
-  const dot = clean.lastIndexOf('.');
-  let normalized = clean;
-  if (comma >= 0 && dot >= 0) {
-    const decimal = comma > dot ? ',' : '.';
-    const thousands = decimal === ',' ? '.' : ',';
-    normalized = clean.split(thousands).join('').replace(decimal, '.');
-  } else if (comma >= 0) {
-    normalized = clean.replace(',', '.');
-  }
-  const value = Number(normalized);
-  return Number.isFinite(value) ? value : null;
-}
-
 function openSettings(): void {
   closePanels();
   settingsOverlay.hidden = false;
@@ -4706,15 +4681,6 @@ function wireEvents(): void {
   });
 
   settingsWorkdir.addEventListener('click', chooseWorkdir);
-  settingsBudget.addEventListener('change', () => {
-    void saveCreditBudget();
-  });
-  settingsBudget.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      settingsBudget.blur();
-    }
-  });
   workdirButton.addEventListener('click', chooseWorkdir);
 
   modeToggle.addEventListener('click', () => {

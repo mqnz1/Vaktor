@@ -98,8 +98,8 @@ async function main(): Promise<void> {
   check('5 papéis definidos', ORCHESTRATOR_ROLES.length === 5);
   check('planner é o líder', roleDefinition('planner').kind === 'leader');
   check('defaults cobrem todos os papéis', ORCHESTRATOR_ROLES.every(role => DEFAULT_ASSIGNMENTS[role.id].length > 0));
-  const brokenProvider = /^(echo|requesty|agentrouter|opencode|gemini|openrouter|harbor|apinex|vyceai|qoder|deepai|numes|nightrouter|fta)::/;
-  const confirmedProvider = /^(nvidia|zro|unorouter|qronos|kilo)::/;
+  const brokenProvider = /^(requesty|agentrouter|opencode|gemini|openrouter|harbor|apinex|vyceai|qoder|deepai|numes|nightrouter|fta)::/;
+  const confirmedProvider = /^(echo)::/;
   check('defaults não usam provedores quebrados',
     !Object.values(DEFAULT_ASSIGNMENTS).some(model => brokenProvider.test(model)));
   check('fallbacks usam só provedores confirmados',
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
   check('líder é planner com provider explícito', payload.orchestration.leader.role === 'planner'
     && payload.orchestration.leader.provider.length > 0);
   check('líder aponta modelo ativo',
-    payload.orchestration.leader.model === 'nvidia/nemotron-3-ultra-550b-a55b');
+    payload.orchestration.leader.model === 'claude-opus-4-8');
   check('4 workers no payload', payload.orchestration.workers.length === 4);
   check('workers têm provider explícito',
     payload.orchestration.workers.every(worker => worker.provider.length > 0));
@@ -154,17 +154,17 @@ async function main(): Promise<void> {
 
   const storeFile = join(mkdtempSync(join(tmpdir(), 'vaktor-orch-')), 'orchestrator.json');
   const store = new OrchestratorStore(storeFile);
-  store.set('scout', 'opencode::deepseek-v4.1-flash');
+  store.set('scout', 'echo::claude-haiku-4-5-20251001');
   const reloaded = new OrchestratorStore(storeFile);
-  check('store persiste seleção por papel', reloaded.get('scout') === 'opencode::deepseek-v4.1-flash');
+  check('store persiste seleção por papel', reloaded.get('scout') === 'echo::claude-haiku-4-5-20251001');
   check('store usa defaults para os demais', reloaded.get('planner') === DEFAULT_ASSIGNMENTS.planner);
-  store.set('builder_backend', 'deepseek-v4.1-flash');
+  store.set('builder_backend', 'claude-sonnet-4-5-20250929');
   const qualified = new OrchestratorStore(storeFile);
   check('store qualifica modelo sem provider',
-    qualified.get('builder_backend') === 'opencode::deepseek-v4.1-flash');
+    qualified.get('builder_backend') === 'echo::claude-sonnet-4-5-20250929');
   let rejected = false;
   try {
-    store.set('fixer', 'echo::modelo-x');
+    store.set('fixer', 'requesty::modelo-x');
   } catch {
     rejected = true;
   }
@@ -173,7 +173,7 @@ async function main(): Promise<void> {
   const events: string[] = [];
   const runRoot = mkdtempSync(join(tmpdir(), 'vaktor-orch-run-'));
   const result = await runOrchestration(payload, {
-    complete: fakeComplete(['nemotron-3-ultra-550b-a55b']),
+    complete: fakeComplete(['claude-opus-4-8']),
     workdir: runRoot,
     onEvent: event => events.push(`${event.type}:${event.role ?? '-'}`),
   });

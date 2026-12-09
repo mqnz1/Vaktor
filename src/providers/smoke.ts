@@ -25,7 +25,8 @@ export async function smoke(): Promise<void> {
 
   // ── 2. Provider ownership ───────────────────────────────────────────────
   check('Echo owns seu próprio catálogo', ownerOf('claude-haiku-4-5-20251001') === 'echo');
-  check('modelsOwnedBy("echo") retorna Echo models', modelsOwnedBy('echo') === ECHO_MODELS);
+  check('modelsOwnedBy("echo") retorna Echo models', modelsOwnedBy('echo').length === ECHO_MODELS.length
+    && modelsOwnedBy('echo').every((model, index) => model === ECHO_MODELS[index]));
   check('findModelOwner resolve Echo models', findModelOwner('claude-haiku-4-5-20251001')?.provider === 'echo');
   check('modelo desconhecido cai no Echo', ownerOf('modelo-inexistente-xyz') === 'echo');
   check('ID qualificado fixa Echo', ownerOf('echo::gpt-4o') === 'echo');

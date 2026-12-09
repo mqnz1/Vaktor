@@ -875,20 +875,13 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     })()`);
 
     checks.budgetSave = await target.webContents.executeJavaScript(`(async () => {
-      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       const input = document.getElementById('settings-budget');
-      if (!input) return { ok: false, original: '', saved: '', budget: 0 };
-      const original = input.value;
-      input.value = '2,50';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      await sleep(500);
       const info = await window.vaktor.info();
-      const saved = input.value;
-      const budget = info.creditBudgetUsd;
-      input.value = '1,00';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      await sleep(500);
-      return { ok: true, original, saved, budget };
+      const percentUsed = info.credits?.percentUsed;
+      return {
+        ok: input === null && typeof percentUsed === 'number',
+        percentUsed: typeof percentUsed === 'number' ? percentUsed : -1,
+      };
     })()`);
 
     const settingsImage = await target.webContents.capturePage();
@@ -1285,9 +1278,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     const settingsCheck = checks.settings as Record<string, boolean | string>;
     const budgetCheck = checks.budgetSave as {
       ok: boolean;
-      original: string;
-      saved: string;
-      budget: number;
+      percentUsed: number;
     };
     const escapeCheck = checks.escapeClose as Record<string, boolean>;
     const outsideCheck = checks.outsideClose as Record<string, boolean>;
@@ -1467,11 +1458,9 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && String(settingsCheck.background).includes('rgba(9, 9, 11, 0.65)')
       && Boolean(settingsCheck.hasApiEditorButton)
       && Number(settingsCheck.externalApiFileButtons) === 0
-      && String(settingsCheck.budget) === '1,00'
+      && String(settingsCheck.budget) === ''
       && Boolean(budgetCheck.ok)
-      && budgetCheck.original === '1,00'
-      && budgetCheck.saved === '2,50'
-      && budgetCheck.budget === 2.5
+      && budgetCheck.percentUsed === 0
       && Boolean(escapeCheck.closed)
       && Boolean(outsideCheck.closed)
       && Boolean(orchestratorCheck.opened)

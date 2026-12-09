@@ -64,7 +64,7 @@ class FakeController implements TuiController {
   listModels(): TuiModelEntry[] {
     return [
       { id: 'fake-1', name: 'Fake Um', provider: 'echo', providerLabel: 'Echo', costPer1kTokensInput: 0 },
-      { id: 'fake-2', name: 'Fake Dois', provider: 'echo', providerLabel: 'Echo', costPer1kTokensInput: 0 },
+      { id: 'fake-2', name: 'Fake Dois', provider: 'echo', providerLabel: 'NVIDIA', costPer1kTokensInput: 0 },
     ];
   }
 
@@ -264,7 +264,7 @@ try {
   check('rodapé mostra Ctrl+U commands', setup.captureCharFrame().includes('Ctrl+U commands'));
   check(
     'rodapé mostra créditos, % e modelo',
-    setup.captureCharFrame().includes('$0.0000 (0.0%) fake-1'),
+    setup.captureCharFrame().includes('0.0% fake-1'),
   );
   const frame0 = setup.captureCharFrame();
   check('logo V visível', frame0.includes('██      ██') && frame0.includes('▀██▀'));
