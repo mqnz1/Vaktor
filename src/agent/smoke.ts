@@ -25,6 +25,7 @@ import {
   getPromptTemplates,
 } from './prompt.js';
 import { AIRouter } from '../router/index.js';
+import { CreditManager } from '../router/creditManager.js';
 import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
 import { parseToolCalls } from './protocol.js';
@@ -1307,7 +1308,6 @@ async function main(): Promise<void> {
       if (freeRef && freeModel) {
         const budgetRouter = new AIRouter({
           ...loadConfig().router,
-          budgetUsd: 0,
           enableCache: false,
         });
         budgetRouter.setModel(freeModel);
@@ -1370,7 +1370,6 @@ async function main(): Promise<void> {
 
         const errorRouter = new AIRouter({
           ...loadConfig().router,
-          budgetUsd: 100,
           enableCache: false,
         });
         errorRouter.setModel('echo::claude-opus-4-8');
@@ -1399,26 +1398,6 @@ async function main(): Promise<void> {
           chatError.includes('429')
           && errorDispatches === 1
           && errorRouter.getState().activeModel === 'echo::claude-opus-4-8');
-
-        const liveBudgetRouter = new AIRouter({
-          ...loadConfig().router,
-          budgetUsd: 1,
-          enableCache: false,
-        });
-        liveBudgetRouter.setBudget(2.5);
-        check('28.5 orçamento editável atualiza o estado',
-          liveBudgetRouter.getState().credits.budgetUsd === 2.5
-          && liveBudgetRouter.getState().credits.remainingUsd === 2.5);
-
-        let negativeBudget = '';
-        try {
-          liveBudgetRouter.setBudget(-1);
-        } catch (error) {
-          negativeBudget = error instanceof Error ? error.message : String(error);
-        }
-        check('28.6 orçamento negativo é rejeitado',
-          negativeBudget.includes('inválido')
-          && liveBudgetRouter.getState().credits.budgetUsd === 2.5);
       }
     }
 
@@ -1479,6 +1458,39 @@ async function main(): Promise<void> {
         '30.3 snapshot marca arquivo criado',
         createdEntry?.existed === false && createdEntry.content === undefined,
       );
+    }
+
+    // 31. orçamento: modelo grátis/Echo não debita; percentual seguro
+    {
+      const manager = new CreditManager();
+      manager.record({
+        model: 'echo::claude-haiku-4-5-20251001',
+        inputTokens: 1000,
+        outputTokens: 1000,
+        estimatedCostUsd: 999,
+        fromCache: false,
+      });
+      check('31.1 Echo Free nao debita creditos',
+        manager.getStats().percentUsed === 0 && !manager.isOverBudget());
+      const paidManager = new CreditManager();
+      paidManager.record({
+        model: 'echo::claude-opus-4-8',
+        inputTokens: 10,
+        outputTokens: 10,
+        estimatedCostUsd: 0.5,
+        fromCache: false,
+      });
+      check('31.2 percentual finito apos registro',
+        Number.isFinite(paidManager.getStats().percentUsed));
+      paidManager.record({
+        model: 'modelo-pago-fora-do-catalogo',
+        inputTokens: 10,
+        outputTokens: 10,
+        estimatedCostUsd: 0.5,
+        fromCache: false,
+      });
+      check('31.3 modelo pago incrementa percentUsed',
+        paidManager.getStats().percentUsed === 100);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

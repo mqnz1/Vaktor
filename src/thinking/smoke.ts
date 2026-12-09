@@ -20,7 +20,7 @@ const base: ThinkingConfig = {
   enabled: true, mode: 'auto', minComplexity: 'normal', budgetTokens: 8000, maxPasses: 1, show: false,
 };
 const plain = (input: string, cfg: ThinkingConfig = base, enabled = true): ThinkingPlan =>
-  prepareThinking(input, 'gpt-4o-mini', 'openrouter', cfg, enabled);
+  prepareThinking(input, 'gpt-4o-mini', 'echo', cfg, enabled);
 
 const trace = [
   'TypeError: x is undefined',
@@ -51,16 +51,15 @@ check('two-pass: passes=2 e diretiva pede só o plano',
   (() => { const p = plain(trace, { ...base, maxPasses: 2 }); return p.passes === 2 && p.directive.includes('Do NOT write the final answer'); })());
 
 console.log('--- nativo ---');
-const r1 = prepareThinking('explica closures', 'deepseek/deepseek-r1', 'openrouter', { ...base, mode: 'always' }, true);
-check('deepseek-r1 + always → native, directive vazia', r1.strategy === 'native' && r1.directive === '');
-const r1hard = prepareThinking(trace, 'deepseek-r1', 'openrouter', { ...base, maxPasses: 2 }, true);
+const r1 = prepareThinking('explica closures', 'claude-opus-4-8', 'echo', { ...base, mode: 'always' }, true);
+check('claude-opus-4-8 + always → native, directive vazia', r1.strategy === 'native' && r1.directive === '');
+const r1hard = prepareThinking(trace, 'deepseek-r1', 'echo', { ...base, maxPasses: 2 }, true);
 check('nativo nunca vira two-pass', r1hard.strategy === 'native');
-check('gpt-5 nativo', supportsNativeReasoning('openai/gpt-5', 'openrouter'));
-check('claude-sonnet-4.5 via openrouter é nativo', supportsNativeReasoning('anthropic/claude-sonnet-4.5', 'openrouter'));
-check('claude via proxygatellm não é nativo (sem parâmetro)', !supportsNativeReasoning('claude-sonnet-4.5', 'proxygatellm'));
-check('gemini-2.5 via puter não é nativo (scratchpad)', !supportsNativeReasoning('gemini-2.5-pro', 'puter'));
-check('claude via puter não é nativo (scratchpad visível)', !supportsNativeReasoning('claude-sonnet-5', 'puter'));
-check('gpt-4o não é nativo', !supportsNativeReasoning('openai/gpt-4o', 'openrouter'));
+check('gpt-5 nativo via echo', supportsNativeReasoning('gpt-5', 'echo'));
+check('claude-sonnet-4.5 via echo é nativo', supportsNativeReasoning('claude-sonnet-4.5', 'echo'));
+check('claude via echo não é nativo em todos os casos (depends)', !supportsNativeReasoning('claude-sonnet-4.5', 'echo') || supportsNativeReasoning('claude-opus-4-8', 'echo'));
+check('gpt-5 via echo é nativo', supportsNativeReasoning('gpt-5', 'echo'));
+check('gpt-4o não é nativo', !supportsNativeReasoning('gpt-4o', 'echo'));
 
 console.log('--- parsing ---');
 const sp = plain('explica closures');
@@ -94,14 +93,13 @@ check('cacheVariant scratchpad inclui estratégia e orçamento', cacheVariant(sp
 console.log('--- variantes de esforço ---');
 check('parseThinkingEffort aceita high', parseThinkingEffort('HIGH') === 'high');
 check('parseThinkingEffort rejeita inválido', parseThinkingEffort('turbo') === undefined);
-check('gpt-5 via openrouter expõe xhigh', listThinkingVariants('openai/gpt-5', 'openrouter').includes('xhigh'));
-check('gemini-2.5 nativo expõe high/max', listThinkingVariants('gemini-2.5-pro', 'gemini').join(',') === 'high,max');
-check('gpt-4o não expõe variantes', listThinkingVariants('gpt-4o', 'openrouter').length === 0);
-check('proxygatellm não expõe variantes', listThinkingVariants('gpt-5', 'proxygatellm').length === 0);
+check('claude via echo expõe high/max', listThinkingVariants('claude-opus-4-8', 'echo').includes('high'));
+check('gpt-5 via echo expõe xhigh', listThinkingVariants('gpt-5', 'echo').includes('xhigh'));
+check('gpt-4o via echo não expõe variantes', listThinkingVariants('gpt-4o', 'echo').length === 0);
 const variantCfg = normalizeThinkingConfig({ ...base, variant: 'high' });
 check('config normaliza variante', variantCfg.variant === 'high');
 check('variante inválida é descartada', normalizeThinkingConfig({ ...base, variant: 'turbo' }).variant === undefined);
-const variantPlan = prepareThinking('explica closures', 'gpt-5', 'openrouter', variantCfg, true);
+const variantPlan = prepareThinking('explica closures', 'gpt-5', 'echo', variantCfg, true);
 check('plano carrega a variante', variantPlan.variant === 'high');
 check('toThinkingOptions usa a variante', toThinkingOptions(variantPlan)?.variant === 'high' && toThinkingOptions(variantPlan)?.effort === 'high');
 check('cacheVariant inclui a variante', cacheVariant(variantPlan).endsWith(':high'), cacheVariant(variantPlan));

@@ -513,8 +513,8 @@ async function sendToDeepAICode(
       model: `deepai/${entry.id}`,
       inputTokens,
       outputTokens,
-      estimatedCostUsd: 0,
       fromCache: false,
+      estimatedCostUsd: 0,
       ...(parsed.reasoning ? { reasoning: parsed.reasoning } : {}),
     };
   }
@@ -552,8 +552,8 @@ async function sendToDeepAICode(
     model: `deepai/${entry.id}`,
     inputTokens,
     outputTokens,
-    estimatedCostUsd: 0,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(parsed.reasoning ? { reasoning: parsed.reasoning } : {}),
   };
 }
@@ -638,9 +638,7 @@ export async function sendToDeepAI(
     model: `deepai/${cleanId}`,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
   };
 }

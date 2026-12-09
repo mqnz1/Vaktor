@@ -40,7 +40,6 @@ export async function main(): Promise<void> {
   // Atualiza a sessão com informações do roteador
   session.update({
     defaultModel: config.router.defaultModel,
-    budgetUsd: config.router.budgetUsd,
     agentEnabled: config.router.agent.enabled,
     thinkingEnabled: config.router.thinking.enabled,
   });

@@ -1,19 +1,15 @@
 import type {
   CreditStats,
   CreditUsage,
-  RouterConfig,
 } from '../types/index.js';
+import { findModelOwner } from '../providers/registry.js';
+import { isFreeModel } from '../providers/catalog.js';
 
 export class CreditManager {
   private stats: CreditStats;
-  private config: RouterConfig;
 
-  constructor(config: RouterConfig) {
-    this.config = config;
+  constructor() {
     this.stats = {
-      totalCostUsd: 0,
-      budgetUsd: config.budgetUsd,
-      remainingUsd: config.budgetUsd,
       percentUsed: 0,
       totalInputTokens: 0,
       totalOutputTokens: 0,
@@ -30,14 +26,18 @@ export class CreditManager {
     if (usage.fromCache) {
       this.stats.cacheHits++;
       this.stats.savedByCache += usage.estimatedCostUsd;
-      return; // Não debita do orçamento se veio do cache
+      return;
     }
 
-    this.stats.totalCostUsd += usage.estimatedCostUsd;
+    const owner = usage.model ? findModelOwner(usage.model) : null;
+    const freeModel = owner ? (owner.provider === 'echo' || isFreeModel(owner.model)) : false;
+
+    if (!freeModel) {
+      this.stats.percentUsed = Math.min(100, this.stats.percentUsed + 1);
+    }
+
     this.stats.totalInputTokens += usage.inputTokens;
     this.stats.totalOutputTokens += usage.outputTokens;
-    this.stats.remainingUsd = Math.max(0, this.stats.budgetUsd - this.stats.totalCostUsd);
-    this.stats.percentUsed = (this.stats.totalCostUsd / this.stats.budgetUsd) * 100;
   }
 
   getStats(): Readonly<CreditStats> {
@@ -45,12 +45,7 @@ export class CreditManager {
   }
 
   isOverBudget(): boolean {
-    return this.stats.totalCostUsd >= this.stats.budgetUsd;
-  }
-
-  // Verifica se adicionar X tokens vai ultrapassar o orçamento
-  wouldExceedBudget(estimatedCostUsd: number): boolean {
-    return (this.stats.totalCostUsd + estimatedCostUsd) >= this.stats.budgetUsd;
+    return this.stats.percentUsed >= 100;
   }
 
   getRemainingBudgetPercent(): number {
@@ -60,22 +55,31 @@ export class CreditManager {
   getFormattedStats(): string {
     const s = this.stats;
     return [
-      `Gasto: $${s.totalCostUsd.toFixed(4)} / $${s.budgetUsd.toFixed(2)}`,
-      `Restante: $${s.remainingUsd.toFixed(4)} (${(100 - s.percentUsed).toFixed(1)}%)`,
+      `Créditos: ${s.percentUsed.toFixed(1)}% usado`,
       `Tokens: ${s.totalInputTokens.toLocaleString()} in / ${s.totalOutputTokens.toLocaleString()} out`,
-      `Cache: ${s.cacheHits} hits — economizou $${s.savedByCache.toFixed(4)}`,
+      `Cache: ${s.cacheHits} hits`,
     ].join('\n');
   }
 
-  updateBudget(newBudgetUsd: number): void {
-    const budgetUsd = Number.isFinite(newBudgetUsd) && newBudgetUsd >= 0
-      ? Math.round(newBudgetUsd * 100) / 100
-      : 0;
-    this.config.budgetUsd = budgetUsd;
-    this.stats.budgetUsd = budgetUsd;
-    this.stats.remainingUsd = Math.max(0, budgetUsd - this.stats.totalCostUsd);
-    this.stats.percentUsed = budgetUsd > 0
-      ? (this.stats.totalCostUsd / budgetUsd) * 100
-      : 100;
+  setEchoResetCountdown(seconds: number): void {
+    if (seconds > 0) {
+      (this.stats as { echoResetCountdown: number | undefined }).echoResetCountdown = seconds;
+    } else {
+      (this.stats as { echoResetCountdown: number | undefined }).echoResetCountdown = undefined;
+    }
+  }
+
+  decrementEchoResetCountdown(): void {
+    if (this.stats.echoResetCountdown !== undefined && this.stats.echoResetCountdown > 0) {
+      this.stats.echoResetCountdown = this.stats.echoResetCountdown - 1;
+      if (this.stats.echoResetCountdown === 0) {
+        this.resetCredits();
+      }
+    }
+  }
+
+  resetCredits(): void {
+    this.stats.percentUsed = 0;
+    (this.stats as { echoResetCountdown: number | undefined }).echoResetCountdown = undefined;
   }
 }

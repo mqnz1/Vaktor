@@ -272,9 +272,7 @@ function chatProtocolBlock(
 function protocolBlock(
   options: AgentPromptOptions,
 ): string {
-  const budget = typeof options.budgetUsd === 'number'
-    ? `Orçamento restante: US$ ${options.budgetUsd.toFixed(4)}.`
-    : 'Orçamento: respeite o limite de créditos da sessão.';
+  const creditStatus = 'Respeite o limite de créditos (0-100%) da sessão.';
   return [
     '## FERRAMENTAS DISPONÍVEIS',
     formatToolCatalog(options.allowedTools, effectiveTools(options)),
@@ -304,7 +302,7 @@ function protocolBlock(
     '- Se a verificação falhar, corrija os erros e verifique de novo.',
     '- Não declare sucesso sem ter visto a saída da verificação.',
     `- Limites: no máximo ${options.maxIterations} iterações e ${options.maxToolCalls} tool calls.`,
-    `- ${budget}`,
+    `- ${creditStatus}`,
   ].join('\n');
 }
 
@@ -394,7 +392,6 @@ export interface AgentPromptOptions extends PromptContext {
   jailbreak?: string;
   maxIterations: number;
   maxToolCalls: number;
-  budgetUsd?: number;
   basePrompt?: string;
   allowedTools?: string[];
   extraTools?: readonly ToolSpec[];

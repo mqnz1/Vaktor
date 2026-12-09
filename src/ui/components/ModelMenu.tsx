@@ -1,29 +1,11 @@
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { ProviderId } from '../../thinking/types.js';
-import { PUTER_MODELS } from '../../providers/puter.js';
-import { AGENTROUTER_MODELS } from '../../providers/agentrouter.js';
-import { OPENROUTER_MODELS } from '../../providers/openrouter.js';
-import { REQUESTY_MODELS } from '../../providers/requesty.js';
-import { KILO_MODELS } from '../../providers/kilo.js';
-import { FTA_MODELS } from '../../providers/fta.js';
-import { PROXYGATELLM_MODELS } from '../../providers/proxygatellm.js';
 import { ECHO_MODELS, echoFamily } from '../../providers/echo.js';
-import { NVIDIA_MODELS } from '../../providers/nvidia.js';
-import { OPENCODE_MODELS, opencodeFamily } from '../../providers/opencode.js';
-import { HARBOR_MODELS } from '../../providers/harbor.js';
-import { GEMINI_MODELS } from '../../providers/gemini.js';
-import { ITERACOMPUTE_MODELS } from '../../providers/iteracompute.js';
-import { QODER_MODELS } from '../../providers/qoder.js';
-import { APINEX_MODELS } from '../../providers/apinex.js';
-import { QRONOS_MODELS } from '../../providers/qronos.js';
-import { ZRO_MODELS } from '../../providers/zro.js';
-import { UNOROUTER_MODELS } from '../../providers/unorouter.js';
-import { DEEPAI_MODELS } from '../../providers/deepai.js';
 import { PROVIDER_CATALOGS, PROVIDER_LABELS, qualifyModelId } from '../../providers/registry.js';
 
 type View = 'models' | 'providers';
-type Filter = 'all' | 'puter' | 'agentrouter' | 'openrouter' | 'requesty' | 'kilo' | 'fta' | 'gemini' | 'iteracompute' | 'qoder' | 'qronos' | 'zro' | 'unorouter' | 'apinex' | 'deepai' | 'proxygatellm' | 'echo' | 'nvidia' | 'opencode' | 'harbor';
+type Filter = 'all' | 'echo';
 type ProviderFilter = Exclude<Filter, 'all'>;
 const VISIBLE = 18;
 
@@ -57,29 +39,9 @@ const PROVIDERS: Array<{
   envKey: string;
   note: string;
 }> = [
-  { id: 'puter', name: 'Puter', envKey: 'PUTER_API_KEY', note: 'Puter.com' },
-  { id: 'agentrouter', name: 'AgentRouter', envKey: 'AGENTROUTER_API_KEY', note: 'OpenAI-compatible' },
-  { id: 'openrouter', name: 'OpenRouter', envKey: 'OPENROUTER_API_KEY', note: 'Modelos curados' },
-  { id: 'requesty', name: 'Requesty', envKey: 'REQUESTY_API_KEY', note: '13 modelos free' },
-  { id: 'kilo', name: 'Kilo Code', envKey: 'KILO_API_KEY', note: '17 modelos free' },
-  { id: 'fta', name: 'FreeTheAI', envKey: 'FTAI_API_KEY', note: 'Modelos free' },
-  { id: 'gemini', name: 'Google Gemini', envKey: 'GEMINI_API_KEY', note: 'Catálogo da sua chave' },
-  { id: 'proxygatellm', name: 'Groq', envKey: 'GROQ_API_KEY', note: 'Alto desempenho' },
   { id: 'echo', name: PROVIDER_LABELS.echo, envKey: 'ECHO_API_KEY', note: 'Anthropic · OpenAI · Gemini' },
-  { id: 'nvidia', name: 'NVIDIA', envKey: 'NVIDIA_API_KEY', note: 'NIM' },
-  { id: 'opencode', name: 'OpenCode', envKey: 'OPENCODE_API_KEY', note: 'Zen' },
-  { id: 'harbor', name: 'Token Harbor', envKey: 'HARBOR_API_KEY', note: '2 modelos free' },
-  { id: 'iteracompute', name: 'Itera Compute', envKey: 'ITERACOMPUTE_API_KEY', note: 'Qwen3.8 free (30M/mês)' },
-  { id: 'qoder', name: 'Qoder', envKey: 'QODER_API_KEY', note: '15 modelos (PAT)' },
-  { id: 'qronos', name: 'Qronos AI', envKey: 'QRONOS_API_KEY', note: 'free tier · custo zero' },
-  { id: 'zro', name: 'Zro', envKey: 'ZRO_API_KEY', note: 'Flash free diário' },
-  { id: 'unorouter', name: 'UnoRouter', envKey: 'UNOROUTER_API_KEY', note: 'modelos :free verificados' },
-  { id: 'apinex', name: 'APInex', envKey: 'APINEX_API_KEY', note: '42 modelos · carteira USD' },
-  { id: 'deepai', name: 'DeepAI', envKey: 'DEEPAI_CODE_API_KEY', note: '18 modelos Code + texto/resumo' },
 ];
 
-// Cada catálogo é exibido por inteiro. IDs repetidos entre provedores são
-// qualificados (`puter::gpt-5`) para que a seleção fixe o provedor certo.
 function buildModelsList(filter: Filter): MenuEntry[] {
   const entries: MenuEntry[] = [
     { id: 'auto', label: 'Auto', description: 'Router picks the best model' },
@@ -90,30 +52,6 @@ function buildModelsList(filter: Filter): MenuEntry[] {
     provider: ProviderFilter;
     models: readonly MenuModel[];
   }> = [];
-  if (filter === 'all' || filter === 'puter') {
-    sections.push({ label: '─ Puter ─', provider: 'puter', models: PUTER_MODELS });
-  }
-  if (filter === 'all' || filter === 'agentrouter') {
-    sections.push({ label: '─ AgentRouter ─', provider: 'agentrouter', models: AGENTROUTER_MODELS });
-  }
-  if (filter === 'all' || filter === 'openrouter') {
-    sections.push({ label: '─ OpenRouter ─', provider: 'openrouter', models: OPENROUTER_MODELS });
-  }
-  if (filter === 'all' || filter === 'requesty') {
-    sections.push({ label: '─ Requesty · free ─', provider: 'requesty', models: REQUESTY_MODELS });
-  }
-  if (filter === 'all' || filter === 'kilo') {
-    sections.push({ label: '─ Kilo Code · free ─', provider: 'kilo', models: KILO_MODELS });
-  }
-  if (filter === 'all' || filter === 'fta') {
-    sections.push({ label: '─ FreeTheAI · free ─', provider: 'fta', models: FTA_MODELS });
-  }
-  if (filter === 'all' || filter === 'proxygatellm') {
-    sections.push({ label: '─ Groq ─', provider: 'proxygatellm', models: PROXYGATELLM_MODELS });
-  }
-  if (filter === 'all' || filter === 'gemini') {
-    sections.push({ label: '✦ Google Gemini ✦', provider: 'gemini', models: GEMINI_MODELS });
-  }
   if (filter === 'all' || filter === 'echo') {
     const families = ['Anthropic', 'OpenAI', 'Gemini'] as const;
     for (const family of families) {
@@ -126,46 +64,6 @@ function buildModelsList(filter: Filter): MenuEntry[] {
         });
       }
     }
-  }
-  if (filter === 'all' || filter === 'nvidia') {
-    sections.push({ label: '─ NVIDIA NIM ─', provider: 'nvidia', models: NVIDIA_MODELS });
-  }
-  if (filter === 'all' || filter === 'opencode') {
-    const families = ['Claude', 'GPT', 'Gemini', 'Grok', 'Qwen', 'GLM', 'Kimi', 'MiniMax', 'DeepSeek', 'Muse', 'Mistral', 'Outros'];
-    for (const family of families) {
-      const models = OPENCODE_MODELS.filter(m => opencodeFamily(m.id) === family);
-      if (models.length > 0) {
-        sections.push({
-          label: `─ OpenCode Zen · ${family} ─`,
-          provider: 'opencode',
-          models,
-        });
-      }
-    }
-  }
-  if (filter === 'all' || filter === 'harbor') {
-    sections.push({ label: '─ Token Harbor ─', provider: 'harbor', models: HARBOR_MODELS });
-  }
-  if (filter === 'all' || filter === 'iteracompute') {
-    sections.push({ label: '─ Itera Compute · free ─', provider: 'iteracompute', models: ITERACOMPUTE_MODELS });
-  }
-  if (filter === 'all' || filter === 'qoder') {
-    sections.push({ label: '─ Qoder ─', provider: 'qoder', models: QODER_MODELS });
-  }
-  if (filter === 'all' || filter === 'qronos') {
-    sections.push({ label: '─ Qronos AI · free ─', provider: 'qronos', models: QRONOS_MODELS });
-  }
-  if (filter === 'all' || filter === 'zro') {
-    sections.push({ label: '─ Zro · free diário ─', provider: 'zro', models: ZRO_MODELS });
-  }
-  if (filter === 'all' || filter === 'unorouter') {
-    sections.push({ label: '─ UnoRouter · free ─', provider: 'unorouter', models: UNOROUTER_MODELS });
-  }
-  if (filter === 'all' || filter === 'apinex') {
-    sections.push({ label: '─ APInex ─', provider: 'apinex', models: APINEX_MODELS });
-  }
-  if (filter === 'all' || filter === 'deepai') {
-    sections.push({ label: '─ DeepAI ─', provider: 'deepai', models: DEEPAI_MODELS });
   }
 
   for (const section of sections) {
@@ -184,10 +82,7 @@ function buildModelsList(filter: Filter): MenuEntry[] {
 
 function buildProvidersList(): MenuEntry[] {
   return PROVIDERS.map(p => {
-    const hasKey =
-      p.id === 'deepai'
-        ? Boolean(process.env['DEEPAI_CODE_API_KEY'] || process.env['DEEPAI_API_KEY'])
-        : Boolean(process.env[p.envKey]);
+    const hasKey = Boolean(process.env[p.envKey]);
     const count = PROVIDER_CATALOGS[p.id as ProviderId].length;
     return {
       id: p.id,

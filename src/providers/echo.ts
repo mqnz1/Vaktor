@@ -369,7 +369,7 @@ async function viaAnthropicMessages(
   maxTokens: number,
   apiKey: string,
   temperature: number,
-  modelInfo: ModelInfo,
+  _modelInfo: ModelInfo,
   signal?: AbortSignal,
 ): Promise<RouterResponse> {
   const buildBody = (includeTemperature: boolean): Record<string, unknown> => ({
@@ -416,10 +416,8 @@ async function viaAnthropicMessages(
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }
@@ -431,7 +429,7 @@ async function viaGemini(
   maxTokens: number,
   apiKey: string,
   temperature: number,
-  modelInfo: ModelInfo,
+  _modelInfo: ModelInfo,
   signal?: AbortSignal,
 ): Promise<RouterResponse> {
   const body: Record<string, unknown> = {
@@ -466,10 +464,8 @@ async function viaGemini(
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }
@@ -481,7 +477,7 @@ async function viaChatCompletions(
   apiKey: string,
   opts: ThinkingOptions | undefined,
   temperature: number,
-  modelInfo: ModelInfo,
+  _modelInfo: ModelInfo,
   signal?: AbortSignal,
 ): Promise<RouterResponse> {
   const isReasoning = REASONING_RE.test(model);
@@ -516,10 +512,8 @@ async function viaChatCompletions(
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }
@@ -531,7 +525,7 @@ async function viaResponses(
   apiKey: string,
   opts: ThinkingOptions | undefined,
   temperature: number,
-  modelInfo: ModelInfo,
+  _modelInfo: ModelInfo,
   signal?: AbortSignal,
 ): Promise<RouterResponse> {
   const isReasoning = REASONING_RE.test(model);
@@ -561,10 +555,8 @@ async function viaResponses(
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }

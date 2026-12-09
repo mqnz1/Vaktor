@@ -3,7 +3,6 @@ import { Show } from 'solid-js';
 export interface StatusBarProps {
   notice: string | null;
   width: number;
-  creditsSpentUsd: number;
   percentUsed: number;
   model: string;
 }
@@ -15,7 +14,7 @@ const HINT = 'Ctrl+U commands';
 
 export function StatusBar(props: StatusBarProps) {
   const stats = () =>
-    `$${props.creditsSpentUsd.toFixed(4)} (${props.percentUsed.toFixed(1)}%) ${props.model}`;
+    `${props.percentUsed.toFixed(1)}% ${props.model}`;
 
   return (
     <box flexDirection="column" width="100%" height={props.notice ? 2 : 1}>

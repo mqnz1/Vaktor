@@ -661,9 +661,10 @@ export function App(props: AppProps) {
         return;
       case '/credits': {
         const s = props.controller.getState();
-        showToast(
-          `Créditos: $${s.credits.remainingUsd.toFixed(4)} restantes de $${s.credits.budgetUsd.toFixed(2)} (${s.credits.percentUsed.toFixed(1)}% usado)`,
-        );
+        const msg = s.credits.echoResetCountdown !== undefined && s.credits.echoResetCountdown > 0
+          ? `Créditos: ${s.credits.percentUsed.toFixed(1)}% usado · Echo Free: reset em ${s.credits.echoResetCountdown}s`
+          : `Créditos: ${s.credits.percentUsed.toFixed(1)}% usado`;
+        showToast(msg);
         return;
       }
       case '/mode': {
@@ -1273,7 +1274,6 @@ export function App(props: AppProps) {
       <StatusBar
         notice={notice()}
         width={dims().width}
-        creditsSpentUsd={routerState().credits.totalCostUsd}
         percentUsed={routerState().credits.percentUsed}
         model={parseModelRef(routerState().activeModel).id}
       />

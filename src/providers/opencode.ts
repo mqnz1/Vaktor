@@ -201,7 +201,7 @@ async function readError(res: Response, label: string): Promise<Error> {
 }
 
 /* ── Formato 1: chat/completions (Bearer) ── */
-async function viaChat(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
+async function viaChat(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, _info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
   const res = await fetch(`${ZEN_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
@@ -232,14 +232,14 @@ async function viaChat(parts: CallParts, model: string, maxTokens: number, apiKe
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd: (inputTokens / 1000) * info.costPer1kTokensInput + (outputTokens / 1000) * info.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }
 
 /* ── Formato 2: responses (Bearer) ── */
-async function viaResponses(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
+async function viaResponses(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, _info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
   const res = await fetch(`${ZEN_BASE_URL}/responses`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
@@ -284,14 +284,14 @@ async function viaResponses(parts: CallParts, model: string, maxTokens: number, 
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd: (inputTokens / 1000) * info.costPer1kTokensInput + (outputTokens / 1000) * info.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoningParts.length > 0 ? { reasoning: reasoningParts.join('\n') } : {}),
   };
 }
 
 /* ── Formato 3: messages (x-api-key, estilo Anthropic) ── */
-async function viaAnthropic(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
+async function viaAnthropic(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, _info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
   const res = await fetch(`${ZEN_BASE_URL}/messages`, {
     method: 'POST',
     headers: {
@@ -329,14 +329,14 @@ async function viaAnthropic(parts: CallParts, model: string, maxTokens: number, 
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd: (inputTokens / 1000) * info.costPer1kTokensInput + (outputTokens / 1000) * info.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(thinkingParts.length > 0 ? { reasoning: thinkingParts.join('\n') } : {}),
   };
 }
 
 /* ── Formato 4: models/{id}:generateContent (x-goog-api-key, estilo Google) ── */
-async function viaGoogle(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
+async function viaGoogle(parts: CallParts, model: string, maxTokens: number, apiKey: string, temperature: number, _info: ModelInfo, signal?: AbortSignal): Promise<RouterResponse> {
   const res = await fetch(`${ZEN_BASE_URL}/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
@@ -374,8 +374,8 @@ async function viaGoogle(parts: CallParts, model: string, maxTokens: number, api
     model,
     inputTokens,
     outputTokens,
-    estimatedCostUsd: (inputTokens / 1000) * info.costPer1kTokensInput + (outputTokens / 1000) * info.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
   };
 }
 

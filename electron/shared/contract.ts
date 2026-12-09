@@ -81,8 +81,6 @@ export interface UiMessage {
 }
 
 export interface CreditView {
-  remainingUsd: number;
-  budgetUsd: number;
   percentUsed: number;
 }
 
@@ -105,7 +103,6 @@ export interface AppInfo {
   model: string;
   mode: 'chat' | 'code';
   agentEnabled: boolean;
-  creditBudgetUsd: number;
   cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
   context?: {
@@ -477,7 +474,6 @@ export interface VaktorApi {
   appendAssistantMessage(text: string, model?: string): Promise<UiMessage>;
   listModels(): Promise<ModelOption[]>;
   selectModel(id: string): Promise<AppInfo>;
-  setCreditBudget(budgetUsd: number): Promise<AppInfo>;
   respondApproval(id: string, approved: boolean): void;
   listHistory(): Promise<HistoryConversation[]>;
   openHistory(id: string): Promise<UiMessage[]>;

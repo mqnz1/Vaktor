@@ -23,9 +23,11 @@ export function CreditsPanel({ stats }: CreditsPanelProps): React.ReactElement {
           <Text dimColor>{'░'.repeat(empty)}</Text>
           <Text> {stats.percentUsed.toFixed(1)}% used</Text>
         </Box>
-        <Text dimColor>
-          ${stats.totalCostUsd.toFixed(5)} of ${stats.budgetUsd.toFixed(2)} · remaining: ${stats.remainingUsd.toFixed(5)}
-        </Text>
+        {stats.echoResetCountdown !== undefined && stats.echoResetCountdown > 0 && (
+          <Text dimColor>
+            Echo Free: reset em {stats.echoResetCountdown}s
+          </Text>
+        )}
       </Box>
 
       <Box flexDirection="column">
@@ -37,7 +39,7 @@ export function CreditsPanel({ stats }: CreditsPanelProps): React.ReactElement {
       <Box marginTop={1} flexDirection="column">
         <Text bold>Cache</Text>
         <Text dimColor>
-          {stats.cacheHits} hits · saved ${stats.savedByCache.toFixed(5)}
+          {stats.cacheHits} hits
         </Text>
       </Box>
 
@@ -50,7 +52,7 @@ export function CreditsPanel({ stats }: CreditsPanelProps): React.ReactElement {
                 {new Date(u.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </Text>
               <Text dimColor={u.fromCache}>{parseModelRef(u.model).id}</Text>
-              <Text dimColor>${u.estimatedCostUsd.toFixed(5)}{u.fromCache ? ' [cache]' : ''}</Text>
+              <Text dimColor>{u.fromCache ? '[cache]' : ''}</Text>
             </Box>
           ))}
         </Box>

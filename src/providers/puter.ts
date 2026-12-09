@@ -600,17 +600,13 @@ export async function sendToPuter(
     estimateTokens(text),
   );
 
-  const model = getModelById(modelId);
-  const costInput = model ? (inputTokens / 1000) * model.costPer1kTokensInput : 0;
-  const costOutput = model ? (outputTokens / 1000) * model.costPer1kTokensOutput : 0;
-
   return {
     text,
     model: modelId,
     inputTokens,
     outputTokens,
     fromCache: false,
-    estimatedCostUsd: costInput + costOutput,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }

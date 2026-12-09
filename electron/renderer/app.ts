@@ -2468,7 +2468,6 @@ function applyInfo(next: AppInfo | null): void {
   workdirButton.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
   settingsWorkdir.textContent = next.workdir;
   settingsWorkdir.setAttribute('aria-label', `Diretório de trabalho: ${next.workdir}`);
-  renderCreditBudget(next.creditBudgetUsd);
   settingsDataDir.textContent = next.dataDir;
   apiDataDir.textContent = next.dataDir;
   providersPathEl.textContent = `${next.dataDir.replace(/[\\/]+$/, '')}\\providers.json`;
@@ -2813,31 +2812,6 @@ function parseCreditBudget(raw: string): number | null {
   }
   const value = Number(normalized);
   return Number.isFinite(value) ? value : null;
-}
-
-function renderCreditBudget(value: number): void {
-  if (document.activeElement !== settingsBudget) {
-    settingsBudget.value = formatCreditBudget(value);
-  }
-}
-
-async function saveCreditBudget(): Promise<void> {
-  const parsed = parseCreditBudget(settingsBudget.value);
-  if (parsed === null || parsed < 0 || parsed > 10000) {
-    toast('Orçamento inválido. Use um valor entre US$ 0,00 e US$ 10.000,00.');
-    renderCreditBudget(info?.creditBudgetUsd ?? 1);
-    return;
-  }
-  settingsBudget.value = formatCreditBudget(parsed);
-  try {
-    const next = await api.setCreditBudget(parsed);
-    applyInfo(next);
-    renderCreditBudget(next.creditBudgetUsd);
-    toast(`Orçamento atualizado para US$ ${formatCreditBudget(next.creditBudgetUsd)}.`);
-  } catch (error) {
-    toast(error instanceof Error ? error.message : String(error));
-    renderCreditBudget(info?.creditBudgetUsd ?? 1);
-  }
 }
 
 function openSettings(): void {

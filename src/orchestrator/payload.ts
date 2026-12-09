@@ -28,7 +28,7 @@ function providerOf(modelId: string): ProviderId {
   for (const [provider, catalog] of Object.entries(PROVIDER_CATALOGS)) {
     if (catalog.some(model => model.id === ref.id)) return provider as ProviderId;
   }
-  return 'opencode';
+  return 'echo';
 }
 
 function providerFromWire(value: unknown): ProviderId | undefined {

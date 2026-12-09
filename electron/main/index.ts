@@ -159,14 +159,6 @@ function configHasKey(): boolean {
   return false;
 }
 
-function configuredBudgetUsd(): number {
-  const raw = settings.getSetting('CREDIT_BUDGET_USD');
-  const value = raw === undefined ? NaN : Number(raw.replace(',', '.'));
-  return Number.isFinite(value) && value >= 0 && value <= 10000
-    ? Math.round(value * 100) / 100
-    : 1;
-}
-
 function send(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
@@ -185,7 +177,6 @@ function currentInfo(): AppInfo | null {
     platform: process.platform,
     dataDir,
     ...snapshot,
-    creditBudgetUsd: configuredBudgetUsd(),
     voiceModel: settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() || '',
     permissions: settings.getPermissions(),
     admin: adminStatus,
@@ -1763,24 +1754,6 @@ function registerIpc(): void {
     if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
     engine.selectModel(id.trim());
     return currentInfo();
-  });
-
-  ipcMain.handle(IPC.creditBudgetSet, (_event, raw: unknown) => {
-    if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
-    const text = typeof raw === 'number'
-      ? String(raw)
-      : typeof raw === 'string'
-        ? raw.trim().replace(',', '.')
-        : '';
-    const value = Number(text);
-    if (!Number.isFinite(value) || value < 0 || value > 10000) {
-      throw new Error('orçamento inválido; use um valor entre 0 e 10000 USD');
-    }
-    const budgetUsd = Math.round(value * 100) / 100;
-    settings.setSetting('CREDIT_BUDGET_USD', budgetUsd.toFixed(2));
-    process.env.CREDIT_BUDGET_USD = budgetUsd.toFixed(2);
-    engine.setCreditBudget(budgetUsd);
-    return sendInfo();
   });
 
   ipcMain.on(IPC.approvalRespond, (_event, id: unknown, approved: unknown) => {

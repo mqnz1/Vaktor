@@ -134,7 +134,7 @@ export function Header({ state, cols }: HeaderProps): React.ReactElement {
   const inner = Math.max(24, width - 2);
   const showCredits = inner >= 50;
   const showBar = inner >= 92;
-  const creditsText = `$${state.credits.remainingUsd.toFixed(4)}`;
+  const creditsText = `${state.credits.percentUsed.toFixed(0)}%`;
   const creditsWidth = showCredits ? creditsText.length + (showBar ? 23 : 1) : 0;
   const logoWidth = 11;
   const textWidth = Math.max(8, inner - logoWidth - 1 - creditsWidth - (showCredits ? 3 : 1));

@@ -377,10 +377,8 @@ export async function sendOpenAiCompatible(
       model: model.id,
       inputTokens,
       outputTokens,
-      estimatedCostUsd:
-        (inputTokens / 1000) * model.costPer1kTokensInput +
-        (outputTokens / 1000) * model.costPer1kTokensOutput,
       fromCache: false,
+      estimatedCostUsd: 0,
       ...(reasoning ? { reasoning } : {}),
       ...(reasoningTokens ? { reasoningTokens } : {}),
     };

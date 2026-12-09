@@ -13,7 +13,7 @@ import { MouseButtons, type TestRendererSetup } from '@opentui/core/testing';
 import type { AppMode, ChatMessage, RouterState } from '../types/index.js';
 import type { AgentEvent } from '../agent/types.js';
 import { listAllModels, type TuiController, type TuiModelEntry, type TuiSendResult } from './controller.js';
-import { PUTER_MODELS } from '../providers/puter.js';
+import { ECHO_MODELS } from '../providers/echo.js';
 import { ownerOf, parseModelRef } from '../providers/registry.js';
 import { App } from './app.js';
 
@@ -30,9 +30,6 @@ function fakeState(overrides?: Partial<RouterState>): RouterState {
     isFallbackActive: false,
     appMode: 'chat',
     credits: {
-      totalCostUsd: 0,
-      budgetUsd: 5,
-      remainingUsd: 5,
       percentUsed: 0,
       totalInputTokens: 0,
       totalOutputTokens: 0,
@@ -67,7 +64,7 @@ class FakeController implements TuiController {
   listModels(): TuiModelEntry[] {
     return [
       { id: 'fake-1', name: 'Fake Um', provider: 'echo', providerLabel: 'Echo', costPer1kTokensInput: 0 },
-      { id: 'fake-2', name: 'Fake Dois', provider: 'nvidia', providerLabel: 'NVIDIA', costPer1kTokensInput: 0 },
+      { id: 'fake-2', name: 'Fake Dois', provider: 'echo', providerLabel: 'Echo', costPer1kTokensInput: 0 },
     ];
   }
 
@@ -274,11 +271,11 @@ try {
   check('wordmark aktor visível', frame0.includes('aktor'));
   check('versão pequena no header', frame0.includes('v3.3.32'));
   check('sombra quadrada removida do V', !frame0.includes('▄▄▄▄'));
-  const puterModels = listAllModels().filter(model => model.provider === 'puter');
-  check('catálogo Puter completo no menu', puterModels.length === PUTER_MODELS.length);
+  const echoModels = listAllModels().filter(model => model.provider === 'echo');
+  check('catálogo Echo completo no menu', echoModels.length === ECHO_MODELS.length);
   check(
     'ID qualificado fixa o provedor',
-    ownerOf('puter::gpt-5') === 'puter' && parseModelRef('puter::gpt-5').id === 'gpt-5',
+    ownerOf('echo::claude-haiku-4-5-20251001') === 'echo' && parseModelRef('echo::claude-haiku-4-5-20251001').id === 'claude-haiku-4-5-20251001',
   );
 
   // Chat: digitar e enviar

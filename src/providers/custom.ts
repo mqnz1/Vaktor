@@ -727,10 +727,8 @@ async function sendToAnthropic(
       model: modelId,
       inputTokens: finalInput,
       outputTokens: finalOutput,
-      estimatedCostUsd:
-        (finalInput / 1000) * DEFAULT_INPUT_COST +
-        (finalOutput / 1000) * DEFAULT_OUTPUT_COST,
       fromCache: false,
+      estimatedCostUsd: 0,
     };
   } catch (error) {
     throw new Error(

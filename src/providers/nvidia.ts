@@ -149,10 +149,8 @@ export async function sendToNvidia(
     model: modelId,
     inputTokens,
     outputTokens,
-    estimatedCostUsd:
-      (inputTokens / 1000) * modelInfo.costPer1kTokensInput +
-      (outputTokens / 1000) * modelInfo.costPer1kTokensOutput,
     fromCache: false,
+    estimatedCostUsd: 0,
     ...(reasoning ? { reasoning } : {}),
   };
 }

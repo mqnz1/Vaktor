@@ -87,8 +87,6 @@ export interface EngineSnapshot {
   agentEnabled: boolean;
   cognition: 'auto' | 'deep' | 'off';
   credits: {
-    remainingUsd: number;
-    budgetUsd: number;
     percentUsed: number;
   };
   context?: {
@@ -172,7 +170,6 @@ export class VaktorEngine {
       });
       session.update({
         defaultModel: config.router.defaultModel,
-        budgetUsd: config.router.budgetUsd,
         agentEnabled: config.router.agent.enabled,
         thinkingEnabled: config.router.thinking.enabled,
       });
@@ -208,8 +205,6 @@ export class VaktorEngine {
       agentEnabled: current?.agentEnabled ?? false,
       cognition: this.cognitionMode,
       credits: {
-        remainingUsd: current?.credits?.remainingUsd ?? 0,
-        budgetUsd: current?.credits?.budgetUsd ?? 0,
         percentUsed: current?.credits?.percentUsed ?? 0,
       },
       ...(current?.context ? { context: current.context } : {}),
@@ -230,14 +225,6 @@ export class VaktorEngine {
 
   getPermissions(): ToolPermissions {
     return this.permissions;
-  }
-
-  setCreditBudget(budgetUsd: number): void {
-    if (!this.controller?.setCreditBudget) {
-      throw new Error('Núcleo do Vaktor não inicializado');
-    }
-    this.controller.setCreditBudget(budgetUsd);
-    this.emitSnapshot();
   }
 
   setCognitionMode(mode: CognitiveMode): void {
@@ -949,9 +936,7 @@ export class VaktorEngine {
     if (command === '/credits' || command === '/credito' || command === '/créditos') {
       const credits = controller.getState().credits;
       return {
-        text:
-          `Créditos: US$ ${credits.remainingUsd.toFixed(4)} restantes ` +
-          `de US$ ${credits.budgetUsd.toFixed(2)} (${credits.percentUsed.toFixed(1)}% usado).`,
+        text: `Créditos: ${credits.percentUsed.toFixed(1)}% usado.`,
       };
     }
 

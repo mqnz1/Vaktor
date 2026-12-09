@@ -104,26 +104,23 @@ export interface CreditUsage {
   model: string;
   inputTokens: number;
   outputTokens: number;
-  estimatedCostUsd: number;
   timestamp: number;
   fromCache: boolean;
+  estimatedCostUsd: number;
 }
 
 export interface CreditStats {
-  totalCostUsd: number;
-  budgetUsd: number;
-  remainingUsd: number;
   percentUsed: number;
   totalInputTokens: number;
   totalOutputTokens: number;
   cacheHits: number;
-  savedByCache: number;   // USD economizado via cache
+  savedByCache: number;
+  echoResetCountdown?: number;
   usageHistory: CreditUsage[];
 }
 
 export interface RouterConfig {
   defaultModel: ModelSelection;
-  budgetUsd: number;
   maxTokensPerRequest: number;
   enableCache: boolean;
   maxContextMessages: number;

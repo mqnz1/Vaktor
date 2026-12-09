@@ -92,52 +92,50 @@ export function roleIcon(role: OrchestratorRole): string {
 
 export type OrchestratorAssignments = Record<OrchestratorRole, string>;
 
-// Padrões: somente provedores com chamada 200 ou cota free confirmada
-// na auditoria. OpenCode (429), Gemini (2.5 EOL/3.8 503), OpenRouter
-// (saldo 0), Echo/Requesty/AgentRouter/APInex/VyceAI/Qoder ficam fora.
+// Padrões: somente Echo Free com modelos Anthropic
 export const DEFAULT_ASSIGNMENTS: OrchestratorAssignments = {
-  planner: qualifyModelId('nvidia', 'nvidia/nemotron-3-ultra-550b-a55b'),
-  scout: qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-  builder_backend: qualifyModelId('zro', 'deepseek-v4.1-flash'),
-  builder_frontend: qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-  fixer: qualifyModelId('qronos', 'glm-5.3-flash'),
+  planner: qualifyModelId('echo', 'claude-opus-4-8'),
+  scout: qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+  builder_backend: qualifyModelId('echo', 'claude-opus-4-8'),
+  builder_frontend: qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+  fixer: qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
 };
 
 export const ROLE_FALLBACK_CHAINS: Record<OrchestratorRole, readonly string[]> = {
   planner: [
-    qualifyModelId('nvidia', 'nvidia/nemotron-3-ultra-550b-a55b'),
-    qualifyModelId('zro', 'deepseek-v4.1-flash'),
-    qualifyModelId('unorouter', 'gemini-3.5-flash-lite:free'),
-    qualifyModelId('qronos', 'glm-5.3-flash'),
-    qualifyModelId('kilo', 'kilo-auto/free'),
+    qualifyModelId('echo', 'claude-opus-4-8'),
+    qualifyModelId('echo', 'claude-opus-5-5'),
+    qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+    qualifyModelId('echo', 'claude-sonnet-5-5'),
+    qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
   ],
   scout: [
-    qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-    qualifyModelId('unorouter', 'gemini-3.5-flash-lite:free'),
-    qualifyModelId('zro', 'deepseek-v4.1-flash'),
-    qualifyModelId('kilo', 'kilo-auto/free'),
-    qualifyModelId('qronos', 'glm-5.3-flash'),
+    qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+    qualifyModelId('echo', 'claude-sonnet-5-5'),
+    qualifyModelId('echo', 'claude-opus-4-8'),
+    qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
+    qualifyModelId('echo', 'gpt-4o'),
   ],
   builder_backend: [
-    qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-    qualifyModelId('zro', 'deepseek-v4.1-flash'),
-    qualifyModelId('unorouter', 'k-exaone-2.5:free'),
-    qualifyModelId('kilo', 'kilo-auto/free'),
-    qualifyModelId('qronos', 'glm-5.3-flash'),
+    qualifyModelId('echo', 'claude-opus-4-8'),
+    qualifyModelId('echo', 'claude-opus-5-5'),
+    qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+    qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
+    qualifyModelId('echo', 'gpt-4o'),
   ],
   builder_frontend: [
-    qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-    qualifyModelId('unorouter', 'gemini-3.5-flash-lite:free'),
-    qualifyModelId('zro', 'deepseek-v4.1-flash'),
-    qualifyModelId('qronos', 'glm-5.3-flash'),
-    qualifyModelId('kilo', 'kilo-auto/free'),
+    qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+    qualifyModelId('echo', 'claude-sonnet-5-5'),
+    qualifyModelId('echo', 'claude-opus-4-8'),
+    qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
+    qualifyModelId('echo', 'gpt-4o-mini'),
   ],
   fixer: [
-    qualifyModelId('qronos', 'glm-5.3-flash'),
-    qualifyModelId('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b'),
-    qualifyModelId('zro', 'deepseek-v4.1-flash'),
-    qualifyModelId('unorouter', 'k-exaone-2.5:free'),
-    qualifyModelId('kilo', 'kilo-auto/free'),
+    qualifyModelId('echo', 'claude-haiku-4-5-20251001'),
+    qualifyModelId('echo', 'claude-sonnet-4-5-20250929'),
+    qualifyModelId('echo', 'claude-opus-4-8'),
+    qualifyModelId('echo', 'claude-sonnet-5-5'),
+    qualifyModelId('echo', 'gpt-4o-mini'),
   ],
 };
 

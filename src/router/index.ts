@@ -98,32 +98,21 @@ import type {
   ThinkingPlan,
 } from '../thinking/index.js';
 
-// Cadeia fixa de reserva. Os modelos grátis do catálogo entram na frente
-// (ver getFallbackChain); esta lista só usa provedores confirmados na auditoria.
+// Cadeia fixa de reserva. Echo é o único provedor agora.
 const FALLBACK_CHAIN = [
-  'nvidia/nemotron-3.5-lightning-30b-a3b',
-  'zro::deepseek-v4.1-flash',
-  'glm-5.3-flash',
-  'kilo-auto/free',
-  'k-exaone-2.5:free',
+  'echo::claude-opus-4-8',
+  'echo::claude-sonnet-4-5-20250929',
+  'echo::claude-haiku-4-5-20251001',
 ];
 
-// Provedores grátis confirmados na auditoria; OpenCode/APInex/Requesty/FTA/
-// Harbor/Qoder/DeepAI ficaram sem cota ou com erro de acesso.
+// Apenas Echo é suportado.
 const PREFERRED_FREE_PROVIDERS = new Set<ProviderId>([
-  'qronos',
-  'unorouter',
-  'kilo',
+  'echo',
 ]);
 
-// Provedores que já trazem mensagem própria de credencial ausente ou que
-// podem obter chave internamente (Echo/cookie). Não reescrevemos o erro.
+// Provedores que já trazem mensagem própria de credencial ausente.
 const MISSING_KEY_HINT_EXCLUDE = new Set<ProviderId>([
-  'proxygatellm',
-  'gemini',
   'echo',
-  'deepai',
-  'vyceai',
 ]);
 
 function providerHasCredential(provider: ProviderId): boolean {
@@ -146,16 +135,13 @@ function providerHasCredential(provider: ProviderId): boolean {
   );
 }
 
-// Modelos baratos para prompts triviais. `gpt-4o-mini` pertence ao Echo e
-// hoje o upstream OpenAI do Echo está com credencial inválida; Haiku 4.5 é
-// o modelo econômico que responde pela rota nativa da Anthropic.
-const TRIVIAL_MODEL = 'kilo::kilo-auto/free';
+// Modelos baratos para prompts triviais - agora apenas Echo.
+const TRIVIAL_MODEL = 'echo::claude-haiku-4-5-20251001';
 
-// Modelos econômicos para compactar o histórico do chat. O primeiro com
-// credencial disponível é usado; se todos falharem, cai no resumo local.
+// Modelos econômicos para compactar o histórico do chat.
 const CHAT_COMPACTION_MODELS = [
-  'opencode::deepseek-v4.1-flash',
-  'gemini::gemini-2.5-flash',
+  'echo::claude-haiku-4-5-20251001',
+  'echo::gpt-3.5-turbo',
 ];
 const CHAT_COMPACTION_MAX_TOKENS = 1200;
 const CHAT_COMPACTION_SOURCE_CHARS = 16_000;
@@ -192,12 +178,11 @@ export class AIRouter {
   private onStateChange?: (state: RouterState) => void;
   private onNotification?: (message: string, type: 'info' | 'warning') => void;
   private warnings: string[];
-  private comboSpentUsd = 0;
   private lastContextTokens = 0;
 
   constructor(config: RouterConfig) {
     this.config = config;
-    this.creditManager = new CreditManager(config);
+    this.creditManager = new CreditManager();
     this.thinkingCfg = { ...config.thinking };
     this.warnings = [...(config.warnings ?? [])];
 
@@ -423,28 +408,12 @@ export class AIRouter {
     return this.creditManager.isOverBudget();
   }
 
-  setBudget(budgetUsd: number): void {
-    if (!Number.isFinite(budgetUsd) || budgetUsd < 0) {
-      throw new Error('Orçamento de créditos inválido.');
-    }
-    const next = Math.round(budgetUsd * 100) / 100;
-    this.config = { ...this.config, budgetUsd: next };
-    this.creditManager.updateBudget(next);
-    this.updateCreditsInState();
-  }
-
   // Estimativa conservadora usada antes do Best-of-N e pelo Combo.
   estimateCost(messages: ChatMessage[]): number {
     return this.estimateCostFor(this.state.activeModel, messages);
   }
 
-  private estimateCostFor(model: string, messages: ChatMessage[]): number {
-    const chars = messages.reduce((sum, message) => sum + message.content.length, 0);
-    const inputTokens = Math.ceil(chars / 4);
-    const outputTokens = this.config.maxTokensPerRequest;
-    const costs = this.getModelCosts(model);
-    return (inputTokens / 1000) * costs.input + (outputTokens / 1000) * costs.output;
-  }
+
 
   setModel(modelId: ModelSelection): void {
     if (modelId === 'auto') {
@@ -987,7 +956,6 @@ export class AIRouter {
             ...pass2,
             inputTokens: pass1.inputTokens + pass2.inputTokens,
             outputTokens: pass1.outputTokens + pass2.outputTokens,
-            estimatedCostUsd: pass1.estimatedCostUsd + pass2.estimatedCostUsd,
           },
           passes: 2,
           planText: planBody,
@@ -1049,8 +1017,8 @@ export class AIRouter {
       model: result.response.model,
       inputTokens: result.response.inputTokens,
       outputTokens: result.response.outputTokens,
-      fromCache: result.response.fromCache,
       estimatedCostUsd: result.response.estimatedCostUsd,
+      fromCache: result.response.fromCache,
       ...(out.reasoning ? { reasoning: out.reasoning } : {}),
       ...(parts.length > 0 ? { reasoningParts: parts } : {}),
       ...(result.response.reasoningTokens !== undefined
@@ -1398,10 +1366,17 @@ export class AIRouter {
     // Verifica orçamento antes de enviar. Modelos grátis continuam liberados
     // porque não consomem créditos. O modelo nunca é trocado automaticamente.
     if (this.creditManager.isOverBudget() && !this.isFreeModelId(modelToUse)) {
+      const provider = this.getProviderId(modelToUse);
+      if (provider === 'echo') {
+        this.creditManager.setEchoResetCountdown(30);
+        throw new Error(
+          `Créditos de Echo Free esgotados (100%).\n` +
+          'Aguardando 30 segundos para redefinição automática. Use /credits para ver o status.'
+        );
+      }
       throw new Error(
-        `Orçamento de créditos esgotado para ${this.getModelName(modelToUse)}.\n` +
-        'Aumente CREDIT_BUDGET_USD no .env, escolha um modelo grátis com /models free ' +
-        'ou use /credits para ver o consumo. O Vaktor não troca de modelo automaticamente.'
+        `Limite de API atingido para ${this.getModelName(modelToUse)}.\n` +
+        'Escolha um modelo grátis com /models free ou aguarde o reset do provedor. O Vaktor não troca de modelo automaticamente.'
       );
     }
 
@@ -1475,46 +1450,29 @@ export class AIRouter {
 
   // === COMBO: execução ===
 
-  private comboRemainingUsd(config: ComboConfig): number {
-    const credits = this.creditManager.getStats().remainingUsd;
-    if (config.budgetUsd > 0) {
-      return Math.max(0, Math.min(credits, config.budgetUsd - this.comboSpentUsd));
-    }
-    return credits;
-  }
-
   /**
-   * Monta a fila ponderada, respeitando o orçamento, e tenta cada modelo.
-   * Nada é debitado sem antes caber no limite: o combo nunca ultrapassa o
-   * teto global nem o teto próprio configurado.
+   * Monta a fila ponderada e tenta cada modelo.
    */
   private async completeCombo(args: ComboAttemptArgs): Promise<RouterResponse> {
     const config = this.getComboConfig();
     const candidates = buildComboCandidates(config, {
-      estimateCost: model => this.estimateCostFor(model, args.messages),
-      remainingUsd: this.comboRemainingUsd(config),
+      estimateCost: () => 0,
+      remainingUsd: 100,
     });
 
     if (candidates.length === 0) {
       throw new Error(
-        'Combo: nenhum modelo cabe no orçamento restante. ' +
-        'Aumente CREDIT_BUDGET_USD/COMBO_BUDGET_USD ou use modelos grátis com /models free.'
+        'Combo: nenhum modelo disponível. ' +
+        'Escolha um modelo grátis com /models free.'
       );
     }
 
     const failures: string[] = [];
 
     for (const candidate of candidates) {
-      const estimate = this.estimateCostFor(candidate.model, args.messages);
-      const remaining = this.comboRemainingUsd(config);
-      if (estimate > 0 && !(estimate < remaining)) {
-        failures.push(`${this.getModelName(candidate.model)}: orçamento insuficiente`);
-        continue;
-      }
-
       for (let attempt = 0; attempt <= config.wakeRetries; attempt++) {
         try {
-          return await this.executeComboCandidate(candidate.model, args, config);
+          return await this.executeComboCandidate(candidate.model, args);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const canWake = attempt < config.wakeRetries && isWakeableError(message);
@@ -1539,13 +1497,6 @@ export class AIRouter {
       }
     }
 
-    if (this.creditManager.isOverBudget()) {
-      throw new Error(
-        'Orçamento de créditos esgotado; o Combo não ultrapassa o limite. ' +
-        'Aumente CREDIT_BUDGET_USD ou use modelos grátis com /models free.'
-      );
-    }
-
     throw new Error(
       'Combo falhou em todos os modelos disponíveis.\n' +
       failures.slice(0, 6).join('\n')
@@ -1555,7 +1506,6 @@ export class AIRouter {
   private async executeComboCandidate(
     model: string,
     args: ComboAttemptArgs,
-    config: ComboConfig,
   ): Promise<RouterResponse> {
     const plan = prepareThinking(
       args.lastUserMsg,
@@ -1603,7 +1553,6 @@ export class AIRouter {
       estimatedCostUsd: final.estimatedCostUsd,
       fromCache: false,
     });
-    this.comboSpentUsd += Math.max(0, final.estimatedCostUsd);
 
     if (!args.bypassCache && this.config.enableCache) {
       setCache(planMessages, model, final, variant);
@@ -1612,19 +1561,20 @@ export class AIRouter {
     this.state = { ...this.state, activeModel: model, isFallbackActive: false };
     this.updateCreditsInState();
 
-    if (config.budgetUsd > 0 && this.comboSpentUsd >= config.budgetUsd) {
-      this.onNotification?.(
-        'Combo: teto próprio atingido; as próximas chamadas usam só o que ainda cabe.',
-        'info',
-      );
-    }
-
     return final;
   }
 
   private updateCreditsInState(): void {
     this.state = { ...this.state, credits: this.creditManager.getStats() };
     this.onStateChange?.(this.getState());
+  }
+
+  private estimateCostFor(model: string, messages: ChatMessage[]): number {
+    const chars = messages.reduce((sum, message) => sum + message.content.length, 0);
+    const inputTokens = Math.ceil(chars / 4);
+    const outputTokens = this.config.maxTokensPerRequest;
+    const costs = this.getModelCosts(model);
+    return (inputTokens / 1000) * costs.input + (outputTokens / 1000) * costs.output;
   }
 
   private getModelCosts(model: string): { input: number; output: number } {

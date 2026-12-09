@@ -144,10 +144,6 @@ export class RouterController implements TuiController {
     this.router.setWorkdir(path);
   }
 
-  setCreditBudget(budgetUsd: number): void {
-    this.router.setBudget(budgetUsd);
-  }
-
   async send(
     history: ChatMessage[],
     opts?: TuiSendOpts,

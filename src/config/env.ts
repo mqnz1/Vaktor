@@ -28,7 +28,10 @@ function loadEnvFile(): void {
 
   const raw = readFileSync(filePath, 'utf-8');
   const fileEnv = new Map<string, string>();
-  const override = process.env.VAKTOR_ENV_OVERRIDE === '1';
+  // Arquivo explícito (VAKTOR_ENV_FILE, usado pelo Electron) é a fonte
+  // autoritativa: vence o process.env para que edições tenham efeito
+  // já no próximo loadConfig/reload, sem valor antigo preso em memória.
+  const override = process.env.VAKTOR_ENV_OVERRIDE === '1' || Boolean(explicit);
 
   // Duplicatas no arquivo: a última ocorrência vence. Variáveis já
   // definidas no ambiente do processo continuam tendo prioridade.
@@ -64,7 +67,7 @@ function getEnvBool(key: string, fallback: boolean): boolean {
 function getEnvNumber(key: string, fallback: number): number {
   const val = getEnv(key);
   if (val === null) return fallback;
-  const num = parseFloat(val);
+  const num = parseFloat(val.trim().replace(',', '.'));
   return isNaN(num) ? fallback : num;
 }
 
@@ -162,7 +165,7 @@ function buildComboConfig(warnings: string[]): ComboConfig {
     enabled: getEnvBool('COMBO_ENABLED', false),
     members: parseComboMembers(getEnv('COMBO_MODELS'), warnings),
     fallback: parseComboModelList(getEnv('COMBO_FALLBACK')),
-    budgetUsd: getEnvNumber('COMBO_BUDGET_USD', 0),
+    budgetUsd: 0,
     maxCostPerRequestUsd: getEnvNumber('COMBO_MAX_COST_PER_REQUEST_USD', 0),
     wakeRetries: Math.floor(getEnvNumberClamped('COMBO_WAKE_RETRIES', 1, 0, 5, warnings)),
     wakeDelayMs: Math.floor(getEnvNumberClamped('COMBO_WAKE_DELAY_MS', 700, 0, 10000, warnings)),
@@ -235,37 +238,11 @@ export function loadConfig(): AppConfig {
   const anthropicKey = getEnv('ANTHROPIC_API_KEY');
   const openaiKey = getEnv('OPENAI_API_KEY');
 
-  // Chaves de provedores também habilitam o boot (Echo, Groq, Gemini, ...)
+  // Chave do Echo — provedor padrão
   const anyProviderKey =
-    getEnv('GEMINI_API_KEY') ||
     getEnv('ECHO_API_KEY') ||
     getEnv('ECHO_API_KEYS') ||
-    getEnv('ECHO_API_KEY_POOL') ||
-    getEnv('GROQ_API_KEY') ||
-    getEnv('OPENROUTER_API_KEY') ||
-    getEnv('NUMES_API_KEY') ||
-    getEnv('NIGHTROUTER_API_KEY') ||
-    getEnv('NIGHTROUTER_API_KEYS') ||
-    getEnv('NIGHTROUTER_API_KEY_POOL') ||
-    getEnv('AGENTROUTER_API_KEY') ||
-    getEnv('REQUESTY_API_KEY') ||
-    getEnv('KILO_API_KEY') ||
-    getEnv('FTAI_API_KEY') ||
-    getEnv('NVIDIA_API_KEY') ||
-    getEnv('OPENCODE_API_KEY') ||
-    getEnv('HARBOR_API_KEY') ||
-    getEnv('ITERACOMPUTE_API_KEY') ||
-    getEnv('QODER_API_KEY') ||
-    getEnv('QRONOS_API_KEY') ||
-    getEnv('ZRO_API_KEY') ||
-    getEnv('UNOROUTER_API_KEY') ||
-    getEnv('APINEX_API_KEY') ||
-    getEnv('DEEPAI_CODE_API_KEY') ||
-    getEnv('DEEPAI_API_KEY') ||
-    getEnv('VYCEAI_API_KEY') ||
-    getEnv('VYCEAI_API_KEYS') ||
-    getEnv('VYCEAI_API_KEY_POOL') ||
-    getEnv('LLMSRELAY_API_KEY');
+    getEnv('ECHO_API_KEY_POOL');
 
   const warnings: string[] = [];
 
@@ -288,8 +265,7 @@ export function loadConfig(): AppConfig {
   }
 
   const routerConfig: RouterConfig = {
-    defaultModel: getEnv('DEFAULT_MODEL') ?? geminiModel ?? 'auto',
-    budgetUsd: getEnvNumber('CREDIT_BUDGET_USD', 1.0),
+    defaultModel: getEnv('DEFAULT_MODEL') ?? 'echo::claude-haiku-4-5-20251001',
     maxTokensPerRequest: getEnvNumber('MAX_TOKENS_PER_REQUEST', 4096),
     enableCache: getEnvBool('ENABLE_RESPONSE_CACHE', true),
     maxContextMessages: getEnvNumber('MAX_CONTEXT_MESSAGES', 20),
