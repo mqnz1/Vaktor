@@ -309,6 +309,7 @@ async function main(): Promise<void> {
         event.message.includes('Limite de'));
       check('4.1 para no limite', result.iterations === 2);
       check('4.2 erro de maxIterations', errorEvent);
+      check('4.2b limite traz resumo útil', result.text.includes('Resumo até aqui:') && result.text.includes('Pendente:'));
     }
 
     // 4.1 limite máximo real de iterações é 25
@@ -320,10 +321,10 @@ async function main(): Promise<void> {
       };
       const result = await runAgent('loop', [], complete, baseOptions(root, () => undefined, {
         maxIterations: 100,
-        maxToolCalls: 30,
+        maxToolCalls: 100,
         cognition: 'off',
       }));
-      check('4.3 limita em 25 iterações', result.iterations === 25 && (result.error ?? '').includes('25 etapas'));
+      check('4.3 limita em 40 iterações', result.iterations === 40 && (result.error ?? '').includes('40 etapas'));
     }
 
     // 4.2 cancelamento já sinalizado interrompe antes da primeira chamada

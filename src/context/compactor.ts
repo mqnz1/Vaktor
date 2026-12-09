@@ -107,8 +107,8 @@ function compactToolOutput(content: string): string {
     .join('\n')
     .slice(0, 1800);
   return critical
-    ? `## TOOL RESULT\n[saída antiga compactada; trechos críticos preservados]\n${critical}`
-    : '## TOOL RESULT\n[saída antiga compactada para economizar contexto]';
+    ? `## TOOL RESULT\n[saída antiga compactada; trechos críticos preservados. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]\n${critical}`
+    : '## TOOL RESULT\n[saída antiga compactada para economizar contexto. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]';
 }
 
 export function pruneOldToolOutputs(
@@ -120,9 +120,22 @@ export function pruneOldToolOutputs(
     .filter(item => item.message.role !== 'system');
   const keepFromConversationIndex = Math.max(0, conversationIndexes.length - Math.max(1, keepRecentMessages));
   const cutoffIndex = conversationIndexes[keepFromConversationIndex]?.index ?? messages.length;
+  const conversationPositionByIndex = new Map<number, number>();
+  conversationIndexes.forEach((item, position) => conversationPositionByIndex.set(item.index, position));
+  const protectedToolIndexes = new Set(
+    messages
+      .map((message, index) => ({ message, index }))
+      .filter(item => isToolResultMessage(item.message))
+      .slice(-4)
+      .filter(item => {
+        const position = conversationPositionByIndex.get(item.index) ?? 0;
+        return conversationIndexes.length - position <= 12;
+      })
+      .map(item => item.index),
+  );
   let pruned = 0;
   const next = messages.map((message, index) => {
-    if (index >= cutoffIndex || !isToolResultMessage(message)) return message;
+    if (index >= cutoffIndex || protectedToolIndexes.has(index) || !isToolResultMessage(message)) return message;
     if (message.content.length <= 1200) return message;
     const replacement = compactToolOutput(message.content);
     if (replacement.length >= message.content.length) return message;

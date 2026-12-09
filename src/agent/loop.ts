@@ -92,16 +92,26 @@ function compactToolResult(content: string): string {
     .join('\n')
     .slice(0, 1800);
   return critical
-    ? `## TOOL RESULT\n[resultado antigo compactado; trechos críticos preservados]\n${critical}`
-    : '## TOOL RESULT\n[resultado antigo omitido para economizar contexto]';
+    ? `## TOOL RESULT\n[resultado antigo compactado; trechos críticos preservados. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]\n${critical}`
+    : '## TOOL RESULT\n[resultado antigo omitido para economizar contexto. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]';
 }
 
 function trimToolHistoryInternal(messages: ChatMessage[]): boolean {
   let total = messages.reduce((sum, message) => sum + message.content.length, 0);
   if (total <= MAX_TOOL_HISTORY_CHARS) return false;
 
+  const toolIndexes = messages
+    .map((message, index) => ({ message, index }))
+    .filter(item => item.message.role === 'user' && item.message.content.startsWith('## TOOL RESULT'))
+    .map(item => item.index);
+  const protectedToolIndexes = new Set(
+    toolIndexes.slice(-4).filter(index => index >= Math.max(0, messages.length - 16)),
+  );
+  const recentCutoff = Math.max(0, messages.length - 8);
+
   let changed = false;
   for (let index = 0; index < messages.length && total > MAX_TOOL_HISTORY_CHARS; index++) {
+    if (index >= recentCutoff || protectedToolIndexes.has(index)) continue;
     const message = messages[index];
     if (!message || message.role !== 'user') continue;
     if (!message.content.startsWith('## TOOL RESULT')) continue;
@@ -190,7 +200,7 @@ export async function runAgent(
   options: AgentOptions,
 ): Promise<AgentResult> {
   const workdir = options.workdir;
-  const maxIterations = Math.max(1, Math.min(25, Math.floor(options.maxIterations)));
+  const maxIterations = Math.max(1, Math.min(40, Math.floor(options.maxIterations)));
   const maxToolCalls = Math.max(1, Math.min(100, Math.floor(options.maxToolCalls)));
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
@@ -998,5 +1008,16 @@ export async function runAgent(
     }
   }
 
-  return finish(lastText, `Limite de ${iterations} etapas atingido; execução interrompida.`);
+  const limitFiles = collectModifiedFiles(traces);
+  const failedTraces = traces.filter(trace => !trace.ok).length;
+  const limitSummary = [
+    lastText.trim(),
+    '',
+    'Resumo até aqui:',
+    `- Objetivo: ${input.replace(/\s+/g, ' ').trim().slice(0, 300)}`,
+    `- Arquivos criados/alterados: ${limitFiles.length > 0 ? limitFiles.join(', ') : '(nenhum)'}`,
+    `- Ferramentas executadas: ${traces.length}${failedTraces > 0 ? ` (${failedTraces} com falha)` : ''}`,
+    '- Pendente: continuar a tarefa a partir do estado atual do workspace; releia os arquivos alterados antes de seguir.',
+  ].filter(line => line.trim().length > 0).join('\n');
+  return finish(limitSummary, `Limite de ${iterations} etapas atingido; execução interrompida para continuar depois.`);
 }

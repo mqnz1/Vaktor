@@ -166,6 +166,26 @@ try {
     && compacted.messages[compacted.messages.length - 1]?.content === 'continue a tarefa em src/a.ts'
     && compacted.after.tokens < compacted.before.tokens);
 
+  const recentToolMessages: ChatMessage[] = [
+    { role: 'system', content: 'regras', timestamp: 1 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\n${'a'.repeat(5000)}`, timestamp: 2 },
+    { role: 'assistant', content: 'turno 1', timestamp: 3 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\n${'b'.repeat(5000)}`, timestamp: 4 },
+    { role: 'assistant', content: 'turno 2', timestamp: 5 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\n${'c'.repeat(5000)}`, timestamp: 6 },
+    { role: 'assistant', content: 'turno 3', timestamp: 7 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\n${'d'.repeat(5000)}`, timestamp: 8 },
+    { role: 'assistant', content: 'turno 4', timestamp: 9 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\n${'y'.repeat(5000)}\nerror: recente`, timestamp: 10 },
+    { role: 'assistant', content: 'quase lá', timestamp: 11 },
+    { role: 'user', content: 'continue', timestamp: 12 },
+  ];
+  const recentPruned = pruneOldToolOutputs(recentToolMessages, 2);
+  check('prune preserva tool result recente',
+    recentPruned.messages.some(message => message.content.includes('y'.repeat(100)))
+    && recentPruned.messages.some(message => message.content.includes('saída antiga compactada'))
+    && recentPruned.pruned >= 1);
+
   check('detecta erro de limite de contexto',
     isContextLengthExceeded(Object.assign(new Error('context length exceeded'), { status: 400 }))
     && isContextLengthExceeded(Object.assign(new Error('payload too large'), { status: 413 }))

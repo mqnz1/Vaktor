@@ -409,7 +409,7 @@ export class AIRouter {
   }
 
   setAgentMaxIterations(value: number): void {
-    const maxIterations = Math.max(1, Math.min(25, Math.floor(value)));
+    const maxIterations = Math.max(1, Math.min(40, Math.floor(value)));
     this.config = { ...this.config, agent: { ...this.config.agent, maxIterations } };
     this.onStateChange?.(this.getState());
   }
@@ -513,7 +513,7 @@ export class AIRouter {
   ): Promise<ChatMessage[]> {
     const windowTokens = this.modelContextWindow(model);
     const thresholdRatio = aggressive ? 0.6 : 0.8;
-    const keepRecentTurns = aggressive ? 3 : 6;
+    const keepRecentTurns = aggressive ? 3 : 8;
     const before = assessContextUsage({
       messages,
       windowTokens,
