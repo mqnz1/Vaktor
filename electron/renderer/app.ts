@@ -549,6 +549,7 @@ function renderMarkdownBlocks(source: string): string[] {
   };
 
   const out: string[] = [];
+  let nextOrderedStart: number | null = null;
   const blocks = text.split(/\n{2,}/);
   for (const block of blocks) {
     const parts = block.split(/(\u0000CODE\d+\u0000)/g);
@@ -561,6 +562,18 @@ function renderMarkdownBlocks(source: string): string[] {
       }
       const trimmed = part.replace(/\u0000/g, '').trim();
       if (!trimmed) continue;
+      if (/^\d+\.\s+/m.test(trimmed)) {
+        const itemLines = trimmed.split('\n').filter(line => /^\d+\.\s+/.test(line));
+        const firstNumber = Number(itemLines[0]?.match(/^(\d+)\./)?.[1] ?? 1);
+        const start: number = nextOrderedStart ?? firstNumber;
+        const items = itemLines
+          .map(line => `<li>${renderInline(line.replace(/^\d+\.\s+/, ''))}</li>`)
+          .join('');
+        out.push(start === 1 ? `<ol>${items}</ol>` : `<ol start="${start}">${items}</ol>`);
+        nextOrderedStart = start + itemLines.length;
+        continue;
+      }
+      nextOrderedStart = null;
       const rendered = renderTextBlock(trimmed);
       if (rendered) out.push(rendered);
     }
@@ -1843,6 +1856,7 @@ function handleAgent(event: ChatAgentEvent): void {
 }
 function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
+  if (result.runId && streaming.runId && result.runId !== streaming.runId) return;
   const current = streaming;
   current.runId = '';
   const noText = result.agent
@@ -1881,6 +1895,7 @@ function finishStreaming(result: ChatDone): void {
 }
 function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
+  if (event.runId && streaming.runId && event.runId !== streaming.runId) return;
   const current = streaming;
   current.article.classList.remove('streaming', 'is-thinking');
   current.article.classList.add('error');

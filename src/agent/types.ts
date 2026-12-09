@@ -113,6 +113,7 @@ export interface BestOfNOptions {
   criticModel?: string;
   maxCostUsd: number;
   verifyCandidate?: (text: string) => Promise<boolean>;
+  signal?: AbortSignal;
 }
 
 export interface DatasetOptions {

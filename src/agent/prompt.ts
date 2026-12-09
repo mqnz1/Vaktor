@@ -282,6 +282,8 @@ function protocolBlock(
     '- Neste app o formato válido é este bloco de texto; não há tool call nativo do provedor.',
     '- Para edit_file, use path, old_string e new_string; old_text/new_text também é aceito.',
     '- Para run_command, use apenas um label permitido pela allowlist; nunca envie comando livre.',
+    '- Antes de afirmar que um arquivo não existe (ou existe), verifique o workspace real com listagem/leitura; não invente caminhos.',
+    '- Mantenha o foco estrito no pedido atual: não abra tarefas paralelas não solicitadas nem conclua trabalho fora do escopo.',
     '- Nunca peça ao usuário para executar comandos "acima" se não houver bloco visível na mensagem nem arquivo salvo no projeto.',
     '',
     '## VERIFICAÇÃO',

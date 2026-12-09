@@ -129,6 +129,7 @@ export class VaktorEngine {
   private history: ChatMessage[] = [];
   private abort: AbortController | null = null;
   private busy = false;
+  private activeRunId: string | null = null;
   private cognitionMode: 'auto' | 'deep' | 'off' = 'auto';
   private permissions: ToolPermissions = DEFAULT_TOOL_PERMISSIONS;
 
@@ -322,6 +323,9 @@ export class VaktorEngine {
 
   cancel(): void {
     this.abort?.abort();
+    this.abort = null;
+    this.activeRunId = null;
+    this.busy = false;
   }
 
   send(text: string, images?: readonly ChatImage[]): { runId: string } {
@@ -343,6 +347,7 @@ export class VaktorEngine {
       ...(attachments.length > 0 ? { images: [...attachments] } : {}),
     });
     this.busy = true;
+    this.activeRunId = runId;
     this.abort = new AbortController();
     const signal = this.abort.signal;
 
@@ -443,8 +448,11 @@ export class VaktorEngine {
         aborted,
       });
     } finally {
-      this.busy = false;
-      this.abort = null;
+      if (this.activeRunId === runId) {
+        this.busy = false;
+        this.abort = null;
+        this.activeRunId = null;
+      }
       this.emitSnapshot();
     }
   }
@@ -516,8 +524,10 @@ export class VaktorEngine {
         onEvent: event => this.emit({ type: 'orchestration', event }),
       });
     } finally {
-      if (this.abort === abort) this.abort = null;
-      this.busy = false;
+      if (this.abort === abort) {
+        this.abort = null;
+        this.busy = false;
+      }
       this.emitSnapshot();
     }
   }

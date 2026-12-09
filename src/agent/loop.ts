@@ -74,7 +74,7 @@ function cloneAllowed(commands: readonly AllowedCommand[]): AllowedCommand[] {
 function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
   return history
     .filter(message => message.role !== 'system')
-    .slice(-20)
+    .slice(-40)
     .map(message => ({
       role: message.role === 'tool' ? 'user' : message.role,
       content: message.content,
@@ -212,7 +212,7 @@ export async function runAgent(
         : undefined;
 
   const contextFiles = !chatMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
-  const contextBudget = Math.max(1000, options.context?.maxChars ?? 4000);
+  const contextBudget = Math.max(1000, options.context?.maxChars ?? 8000);
   const selectedMap = !chatMode && options.context?.inject
     ? (selectContext(input, contextFiles, contextBudget) || renderRepoMap(contextFiles, contextBudget))
     : '';
@@ -302,8 +302,14 @@ export async function runAgent(
     ...(options.signal ? { signal: options.signal } : {}),
   };
 
+  const sessionStateIndex = chatMode ? -1 : 1;
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt, timestamp: Date.now() },
+    ...(chatMode ? [] : [{
+      role: 'system',
+      content: `[sistema] Workspace ativo: ${workdir}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
+      timestamp: Date.now(),
+    } satisfies ChatMessage]),
     ...normalizeHistory(history),
     ...(mcpContext ? [{ role: 'system', content: mcpContext, timestamp: Date.now() } satisfies ChatMessage] : []),
     {
@@ -412,6 +418,18 @@ export async function runAgent(
   };
   const assertNotAborted = (): void => {
     if (options.signal?.aborted) throw abortError();
+  };
+
+  const refreshSessionState = (): void => {
+    if (sessionStateIndex < 0) return;
+    const files = collectModifiedFiles(traces);
+    messages[sessionStateIndex] = {
+      role: 'system',
+      content:
+        `[sistema] Workspace ativo: ${workdir}\n` +
+        `Arquivos criados/alterados nesta execução: ${files.length > 0 ? files.join(', ') : '(nenhum ainda)'}`,
+      timestamp: Date.now(),
+    };
   };
 
   const compactHistory = (): void => {
@@ -566,6 +584,9 @@ export async function runAgent(
         }
       : undefined;
 
+    refreshSessionState();
+    emit({ type: 'status', text: iteration === 1 ? 'preparando o contexto' : 'consultando o modelo' });
+
     let response;
     try {
       response = await complete(messages, {
@@ -604,6 +625,7 @@ export async function runAgent(
     }
 
     if (parsed.calls.length === 0) {
+      emit({ type: 'status', text: 'consolidando a resposta' });
       let finalText = (parsed.rest || assistantText).trim();
       if (!finalText) finalText = 'Não consegui produzir uma resposta final.';
 
@@ -619,7 +641,10 @@ export async function runAgent(
           : 0;
         if (estimated <= options.bestOfN.maxCostUsd) {
           try {
-            const best = await runBestOfN(beforeAssistant, complete, options.bestOfN);
+            const best = await runBestOfN(beforeAssistant, complete, {
+              ...options.bestOfN,
+              ...(options.signal ? { signal: options.signal } : {}),
+            });
             finalText = best.text;
             inputTokens += best.usage.inputTokens;
             outputTokens += best.usage.outputTokens;

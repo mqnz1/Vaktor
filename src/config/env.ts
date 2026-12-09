@@ -215,7 +215,7 @@ function buildAgentConfig(warnings: string[]): AgentConfig {
     verifyEnabled: getEnvBool('VERIFY_ENABLED', true),
     verifyMaxAttempts: Math.floor(getEnvNumberClamped('VERIFY_MAX_ATTEMPTS', 3, 1, 5, warnings)),
     contextInject: getEnvBool('CONTEXT_INJECT', true),
-    contextMaxChars: Math.floor(getEnvNumberClamped('CONTEXT_MAX_CHARS', 4000, 1000, 12000, warnings)),
+    contextMaxChars: Math.floor(getEnvNumberClamped('CONTEXT_MAX_CHARS', 8000, 1000, 12000, warnings)),
     memoryFile: getMemoryFileName(warnings),
     securityEnabled: getEnvBool('SECURITY_ENABLED', false),
     securityFile: getSecurityFileName(warnings),

@@ -69,7 +69,11 @@ export async function runBestOfN(
 ): Promise<BestOfNResult> {
   const n = Math.max(1, Math.min(5, Math.floor(options.n)));
   if (n <= 1) {
-    const response = await complete(messages, { bypassCache: true, thinking: false });
+    const response = await complete(messages, {
+      bypassCache: true,
+      thinking: false,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
     return {
       text: response.text,
       usage: {
@@ -88,6 +92,7 @@ export async function runBestOfN(
     bypassCache: true,
     thinking: false,
     temperature: TEMPERATURES[index % TEMPERATURES.length] ?? 0.5,
+    ...(options.signal ? { signal: options.signal } : {}),
   }));
 
   const settled = await Promise.allSettled(requests);
@@ -130,6 +135,7 @@ export async function runBestOfN(
         thinking: false,
         temperature: 0,
         ...(options.criticModel ? { model: options.criticModel } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
       });
       inputTokens += response.inputTokens;
       outputTokens += response.outputTokens;

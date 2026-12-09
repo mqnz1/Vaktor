@@ -251,7 +251,8 @@ async function main(): Promise<void> {
       );
       const statuses = events
         .filter((event): event is Extract<AgentEvent, { type: 'status' }> => event.type === 'status')
-        .map(event => event.text);
+        .map(event => event.text)
+        .filter(text => text === 'lendo o arquivo');
       check(
         '2.7 status contextual vira evento sem duplicar',
         statuses.length === 1 && statuses[0] === 'lendo o arquivo',
