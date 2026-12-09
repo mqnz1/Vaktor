@@ -552,6 +552,7 @@ export async function runAgent(
 
   const compactHistory = (): void => {
     const changed = trimToolHistoryInternal(messages);
+    if (changed) seenCalls.clear();
     if (!changed || !cognitiveEnabled) return;
     emit({
       type: 'cognition',
@@ -703,7 +704,7 @@ export async function runAgent(
       : undefined;
 
     refreshSessionState();
-    emit({ type: 'status', text: iteration === 1 ? 'preparando o contexto' : 'consultando o modelo' });
+    emit({ type: 'status', text: 'Pensando' });
 
     let response;
     try {
@@ -1068,7 +1069,12 @@ export async function runAgent(
       result: Awaited<ReturnType<typeof executeTool>>,
     ): void => {
       traces.push({ name: call.name, args: call.args, ok: result.ok });
-      if (result.ok && MODIFYING_TOOLS.has(call.name)) invalidateRepoMap();
+      if (result.ok && MODIFYING_TOOLS.has(call.name)) {
+        invalidateRepoMap();
+        seenCalls.clear();
+      } else if (call.name === 'run_command' || call.name === 'cmd_exec' || call.name === 'terminal_exec') {
+        seenCalls.clear();
+      }
       if (cognitiveEnabled && workingMemory) {
         recordMemory(workingMemory, { name: call.name, args: call.args, ok: result.ok }, result.output);
       }

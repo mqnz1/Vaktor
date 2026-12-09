@@ -1894,14 +1894,20 @@ function registerIpc(): void {
     }
     settings.setActiveConversation(currentConversationId);
     const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+    const execPath = (app.isPackaged && process.env['PORTABLE_EXECUTABLE_FILE'])
+      ? process.env['PORTABLE_EXECUTABLE_FILE']
+      : process.execPath;
     const args = app.isPackaged ? [] : [app.getAppPath()];
     app.releaseSingleInstanceLock();
-    const result = restartAsAdmin(process.execPath, args, workdir);
-    if (!result.ok) return result;
+    const result = await restartAsAdmin(execPath, args, workdir);
+    if (!result.ok) {
+      app.requestSingleInstanceLock();
+      return result;
+    }
     setTimeout(() => {
       quitting = true;
       app.exit(0);
-    }, 400);
+    }, 150);
     return { ok: true };
   });
 

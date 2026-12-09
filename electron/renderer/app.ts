@@ -80,6 +80,7 @@ interface Streaming {
   sourcesEl: HTMLElement;
   sourceListEl: HTMLElement;
   sourceCountEl: HTMLElement;
+  turnFilesEl: HTMLElement;
   actionsEl: HTMLElement;
   turnCreatedFiles?: string[];
   turnEditedFiles?: string[];
@@ -719,7 +720,7 @@ function contextualStatus(target: Streaming): string {
   if (target.liveStatus) return target.liveStatus;
   const fromReasoning = deriveStatusFromReasoning(target.reasoning);
   if (fromReasoning) return fromReasoning;
-  return target.article.dataset.mode === 'code' ? 'Pensando...' : '';
+  return target.article.dataset.mode === 'code' ? 'Pensando' : '';
 }
 
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
@@ -1404,20 +1405,29 @@ function renderActions(target: Streaming): void {
   }
   const createdFiles = target.turnCreatedFiles ?? [];
   const editedFiles = target.turnEditedFiles ?? [];
-  if (createdFiles.length > 0 || editedFiles.length > 0) {
-    const summary = document.createElement('span');
-    summary.className = 'turn-files';
-    const parts: string[] = [];
-    if (createdFiles.length > 0) parts.push(`criado: ${createdFiles.join(', ')}`);
-    if (editedFiles.length > 0) parts.push(`editado: ${editedFiles.join(', ')}`);
-    summary.textContent = parts.join('; ');
-    target.actionsEl.append(summary);
+  const hasFiles = createdFiles.length > 0 || editedFiles.length > 0;
+  const hasUndo = Boolean(target.turnCanUndo && target.turnRunId);
+  target.turnFilesEl.replaceChildren();
+  if (!hasFiles && !hasUndo) {
+    target.turnFilesEl.hidden = true;
+    return;
   }
+  target.turnFilesEl.hidden = false;
+  const summary = document.createElement('span');
+  summary.className = 'turn-files-summary';
+  const parts: string[] = [];
+  if (createdFiles.length > 0) parts.push(`criado: ${createdFiles.join(', ')}`);
+  if (editedFiles.length > 0) parts.push(`editado: ${editedFiles.join(', ')}`);
+  const summaryText = parts.join('; ');
+  summary.textContent = summaryText;
+  if (summaryText) summary.title = summaryText;
+  target.turnFilesEl.append(summary);
+
   if (target.turnCanUndo && target.turnRunId) {
     const runId = target.turnRunId;
     const undo = document.createElement('button');
     undo.type = 'button';
-    undo.className = 'sources-toggle';
+    undo.className = 'turn-undo-btn';
     undo.textContent = 'Desfazer alterações';
     undo.addEventListener('click', () => {
       void (async () => {
@@ -1432,7 +1442,7 @@ function renderActions(target: Streaming): void {
         }
       })();
     });
-    target.actionsEl.append(undo);
+    target.turnFilesEl.append(undo);
   }
 }
 
@@ -1532,7 +1542,7 @@ function createStreaming(message: UiMessage): Streaming {
   statusEl.className = 'status-wave status-line';
   const statusText = document.createElement('span');
   statusText.className = 'status-text';
-  statusText.textContent = article.dataset.mode === 'code' ? 'Pensando...' : '';
+  statusText.textContent = article.dataset.mode === 'code' ? 'Pensando' : '';
   statusText.hidden = article.dataset.mode !== 'code';
   statusEl.append(statusText);
   for (let index = 0; index < 3; index += 1) {
@@ -1583,10 +1593,14 @@ function createStreaming(message: UiMessage): Streaming {
   sourcesClip.append(sourcesRow, sourceList);
   sourcesEl.append(sourcesClip);
 
+  const turnFilesEl = document.createElement('div');
+  turnFilesEl.className = 'turn-files-bar';
+  turnFilesEl.hidden = true;
+
   const actionsEl = document.createElement('div');
   actionsEl.className = 'msg-actions';
 
-  article.append(statusEl, head, body, toolActivity, reasoning, sourcesEl, actionsEl);
+  article.append(statusEl, head, body, toolActivity, reasoning, sourcesEl, turnFilesEl, actionsEl);
   messagesEl.append(article);
 
   return {
@@ -1607,6 +1621,7 @@ function createStreaming(message: UiMessage): Streaming {
     sourcesEl,
     sourceListEl: sourceList,
     sourceCountEl: count,
+    turnFilesEl,
     actionsEl,
     sources: [],
     revealedWords: 0,

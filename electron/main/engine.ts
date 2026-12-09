@@ -245,8 +245,10 @@ export class VaktorEngine {
   }
 
   setWorkdir(workdir: string): void {
-    this.workdir = workdir;
-    this.controller?.setWorkdir(workdir);
+    const resolved = resolve(workdir);
+    this.workdir = resolved;
+    process.env.VAKTOR_ROOT = resolved;
+    this.controller?.setWorkdir(resolved);
   }
 
   listModels(): ModelOption[] {
@@ -370,6 +372,9 @@ export class VaktorEngine {
     if (!controller) return;
 
     try {
+      if (this.workdir && controller.getState().workdir !== this.workdir) {
+        controller.setWorkdir(this.workdir);
+      }
       const state = controller.getState();
       const options: CompleteOptions = {
         ...(hooks.signal ? { signal: hooks.signal } : {}),
@@ -385,7 +390,10 @@ export class VaktorEngine {
       };
 
       const result = state.appMode === 'code'
-        ? await controller.complete(this.history, options)
+        ? await controller.complete(this.history, {
+            ...options,
+            agentMode: true,
+          })
         : await controller.send(this.history, {
             ...options,
             permissions: this.permissions,

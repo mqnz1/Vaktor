@@ -3827,6 +3827,63 @@ select.settings-value {
   color: #e5e5e2;
 }
 
+.turn-files-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 7px 10px;
+  border: 1px solid #26262b;
+  border-radius: 8px;
+  background: #121215;
+}
+
+.turn-files-bar[hidden] {
+  display: none;
+}
+
+.turn-files-summary {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a1a1aa;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.turn-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #2e2e34;
+  border-radius: 6px;
+  background: #18181c;
+  color: #d4d4d8;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.turn-undo-btn:hover:not(:disabled) {
+  border-color: #46464f;
+  background: #222228;
+  color: #f4f4f5;
+}
+
+.turn-undo-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .source-count {
   color: #d8d8d5;
   font-size: 10px;

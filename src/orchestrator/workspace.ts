@@ -201,10 +201,10 @@ const DEFAULT_SETTINGS_JSON = `${JSON.stringify({
     workerVerify: false,
     finalVerify: true,
     compactionModel: 'opencode::deepseek-v4.1-flash',
-    maxIterationsPerWorker: 18,
-    maxToolCallsPerWorker: 40,
-    maxIterationsFinalReview: 24,
-    maxToolCallsFinalReview: 60,
+    maxIterationsPerWorker: 0,
+    maxToolCallsPerWorker: 0,
+    maxIterationsFinalReview: 0,
+    maxToolCallsFinalReview: 0,
   },
   permissions: {
     readOnlyTools: [

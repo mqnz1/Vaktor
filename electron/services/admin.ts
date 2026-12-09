@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,7 +41,27 @@ export async function detectAdminStatus(): Promise<AdminStatus> {
       'net',
       ['session'],
       { windowsHide: true, timeout: 5_000 },
-      error => resolvePromise(!error),
+      error => {
+        if (!error) {
+          resolvePromise(true);
+          return;
+        }
+        execFile(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-Command',
+            '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+          ],
+          { windowsHide: true, timeout: 5_000 },
+          (psError, stdout) => {
+            resolvePromise(!psError && String(stdout ?? '').trim().toLowerCase() === 'true');
+          },
+        );
+      },
     );
   });
 
@@ -180,32 +200,48 @@ export async function runElevatedCommand(
 
 /**
  * Relança o executável do Vaktor com UAC preservando diretório e sessão.
- * O processo atual deve encerrar logo depois para liberar o single instance.
+ * Só retorna `ok: true` depois que o processo elevado for iniciado com sucesso.
  */
-export function restartAsAdmin(execPath: string, args: readonly string[], cwd: string): { ok: boolean; error?: string } {
+export async function restartAsAdmin(
+  execPath: string,
+  args: readonly string[],
+  cwd: string,
+): Promise<{ ok: boolean; error?: string }> {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'reinício elevado disponível apenas no Windows' };
   }
 
-  try {
-    const argList = args.length > 0
-      ? ` -ArgumentList @(${args.map(psQuote).join(', ')})`
-      : '';
-    const script = [
-      'Start-Sleep -Milliseconds 900',
-      `Start-Process -FilePath ${psQuote(execPath)}${argList} -WorkingDirectory ${psQuote(cwd)} -Verb RunAs`,
-    ].join('\n');
+  const quotedArgs = args.map(arg => psQuote(`"${arg.replace(/"/g, '\\"')}"`));
+  const argList = quotedArgs.length > 0
+    ? ` -ArgumentList @(${quotedArgs.join(', ')})`
+    : '';
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$proc = Start-Process -FilePath ${psQuote(execPath)}${argList} -WorkingDirectory ${psQuote(cwd)} -Verb RunAs -PassThru`,
+    'if ($null -eq $proc) { exit 1 }',
+  ].join('\n');
 
-    const child = spawn(
+  return new Promise(resolvePromise => {
+    execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(script)],
-      { detached: true, stdio: 'ignore', windowsHide: true },
+      { windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024 },
+      (error, _stdout, stderr) => {
+        if (!error) {
+          resolvePromise({ ok: true });
+          return;
+        }
+        const detail = `${stderr ?? ''} ${error.message ?? ''}`.trim();
+        const cancelled = /cancelad|canceled|cancelled|1223/i.test(detail);
+        resolvePromise({
+          ok: false,
+          error: cancelled
+            ? 'Elevação UAC cancelada pelo usuário.'
+            : (detail || 'Não foi possível iniciar o Vaktor como Administrador.'),
+        });
+      },
     );
-    child.unref();
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
+  });
 }
 
 /** Utilitário para testes/smoke: grava um marcador e confirma a escrita. */

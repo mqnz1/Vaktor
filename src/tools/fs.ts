@@ -87,7 +87,10 @@ export function resolveInside(workdir: string, input: string): string {
   if (input.includes('\0')) throw new Error('path contém byte nulo');
 
   const base = realpathSync(workdir);
-  const target = resolve(base, input);
+  const normalizedInput = process.platform === 'win32' && /^[\\/](?![\\/])/.test(input)
+    ? input.slice(1)
+    : input;
+  const target = resolve(base, normalizedInput);
 
   let realTarget: string;
   if (existsSync(target)) {

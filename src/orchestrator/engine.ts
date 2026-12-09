@@ -665,10 +665,10 @@ export async function runOrchestration(
     4_000,
     options.contextBudgetTokens ?? settings.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET,
   );
-  const workerIterations = settings.maxIterationsPerWorker ?? 18;
-  const workerToolCalls = settings.maxToolCallsPerWorker ?? 40;
-  const reviewIterations = settings.maxIterationsFinalReview ?? 24;
-  const reviewToolCalls = settings.maxToolCallsFinalReview ?? 60;
+  const workerIterations = settings.maxIterationsPerWorker ?? 0;
+  const workerToolCalls = settings.maxToolCallsPerWorker ?? 0;
+  const reviewIterations = settings.maxIterationsFinalReview ?? 0;
+  const reviewToolCalls = settings.maxToolCallsFinalReview ?? 0;
   const assignments = payloadAssignments(payload);
   const projectLeaderPrompt = readVaktorAgentPrompt(workdir, 'leader');
   const projectWorkerPrompt = readVaktorAgentPrompt(workdir, 'worker');
@@ -765,8 +765,8 @@ export async function runOrchestration(
           allowWrite: agentOptions.allowWrite,
           systemPrompt: agentOptions.systemPrompt,
           allowedTools: agentOptions.allowedTools,
-          maxIterations: agentOptions.maxIterations ?? 18,
-          maxToolCalls: agentOptions.maxToolCalls ?? 40,
+          maxIterations: agentOptions.maxIterations ?? 0,
+          maxToolCalls: agentOptions.maxToolCalls ?? 0,
           ...(options.maxTokensPerCall !== undefined
             ? { maxTokens: options.maxTokensPerCall }
             : {}),
@@ -899,8 +899,8 @@ export async function runOrchestration(
           allowedTools: READ_ONLY_TOOLS,
           allowWrite: false,
           verify: false,
-          maxIterations: 10,
-          maxToolCalls: 24,
+          maxIterations: 0,
+          maxToolCalls: 0,
           taskTitle: 'Planejar',
           stage: 'planner',
         },
