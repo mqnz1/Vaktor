@@ -8,6 +8,7 @@ import type {
   AgentOptions,
   AgentResult,
   ToolTrace,
+  TurnFileSnapshotEntry,
   VerifyResult,
 } from './types.js';
 import type { ToolContext, ToolSpec } from '../tools/types.js';
@@ -16,6 +17,8 @@ import { DEFAULT_ALLOWED_COMMANDS } from '../tools/allowlist.js';
 import { filterToolsByPermissions, normalizeToolPermissions } from '../tools/permissions.js';
 import { classifyAgentError } from './errors.js';
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import {
   formatDuplicateWarning,
   formatProtocolError,
@@ -388,6 +391,31 @@ export async function runAgent(
   let verifyCommand: string | undefined;
   let lastVerifySignature = '';
   const traces: ToolTrace[] = [];
+  const turnSnapshot = new Map<string, TurnFileSnapshotEntry>();
+  let turnSnapshotBytes = 0;
+  const captureTurnSnapshot = (call: { name: string; args: Record<string, unknown> }): void => {
+    if (!MODIFYING_TOOLS.has(call.name)) return;
+    const raw = call.args['path'] ?? call.args['file_path'] ?? call.args['filePath'];
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    const root = resolve(workdir);
+    const target = resolve(root, raw);
+    if (target !== root && !target.startsWith(`${root}${sep}`)) return;
+    const rel = target.slice(root.length + 1).replace(/\\/g, '/');
+    if (!rel || turnSnapshot.has(rel)) return;
+    if (!existsSync(target)) {
+      turnSnapshot.set(rel, { path: rel, existed: false });
+      return;
+    }
+    try {
+      const info = statSync(target);
+      if (!info.isFile() || info.size > 512 * 1024 || turnSnapshotBytes + info.size > 2 * 1024 * 1024) return;
+      const content = readFileSync(target, 'utf8');
+      turnSnapshotBytes += info.size;
+      turnSnapshot.set(rel, { path: rel, existed: true, content });
+    } catch {
+      // Snapshot indisponível para este caminho não bloqueia a escrita.
+    }
+  };
   const seenCalls = new Set<string>();
   let qualityAttempts = 0;
   let qualityTraceCursor = 0;
@@ -421,6 +449,7 @@ export async function runAgent(
       model: lastModel || options.model || '',
       ...(options.provider ? { provider: options.provider } : {}),
       modifiedFiles,
+      ...(turnSnapshot.size > 0 ? { turnSnapshot: [...turnSnapshot.values()] } : {}),
       commands,
       ...(diff ? { diff } : {}),
     };
@@ -1045,6 +1074,7 @@ export async function runAgent(
     }
 
     assertNotAborted();
+    for (const call of activeCalls) captureTurnSnapshot(call);
     const parallelCalls = activeCalls.filter(call => !call.serial);
     const serialCalls = activeCalls.filter(call => call.serial);
 

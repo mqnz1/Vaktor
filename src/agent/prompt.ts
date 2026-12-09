@@ -293,6 +293,8 @@ function protocolBlock(
     '- Para edit_file, use path, old_string e new_string; old_text/new_text também é aceito.',
     '- Para run_command, use apenas um label permitido pela allowlist; nunca envie comando livre.',
     '- Antes de afirmar que um arquivo não existe (ou existe), verifique o workspace real com listagem/leitura; não invente caminhos.',
+    '- Aplique todas as alterações diretamente no disco com write_file/edit_file. É estritamente proibido pedir para o usuário colar manualmente trechos de código em arquivos do projeto.',
+    '- Quando já tiver gravado um arquivo completo em disco, resuma apenas o que mudou, sem repetir centenas de linhas já salvas. Mas qualquer snippet, comando ou trecho que exibir na resposta deve aparecer inteiro, nunca omitido ou truncado.',
     '- Mantenha o foco estrito no pedido atual: não abra tarefas paralelas não solicitadas nem conclua trabalho fora do escopo.',
     '- Nunca diga que não consegue ler arquivos por causa de compactação de resultados de ferramentas, nem peça ao usuário para rodar `type` no CMD ou colar arquivos no chat; releia os arquivos com read_file/search_code/list_files.',
     '- Nunca peça ao usuário para executar comandos "acima" se não houver bloco visível na mensagem nem arquivo salvo no projeto.',

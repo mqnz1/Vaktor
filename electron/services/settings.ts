@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { safeStorage } from 'electron';
 import { normalizeToolPermissions, type ToolPermissions } from '../../src/tools/permissions.js';
+import { redactSecretText } from '../../src/text/sanitize.js';
 import type { ApiKeyEntry } from '../shared/contract.js';
 
 const SECRET_SUFFIX = /(?:_API_KEY|_API_KEYS|_API_KEY_POOL|_TOKEN|_COOKIE)$/;
@@ -402,7 +403,7 @@ export class SettingsStore {
   appendLog(stream: 'vaktor' | 'error', message: string): void {
     try {
       mkdirSync(this.logsDir, { recursive: true });
-      const line = `[${new Date().toISOString()}] ${message.replace(/\r?\n/g, ' ')}\n`;
+      const line = `[${new Date().toISOString()}] ${redactSecretText(message).replace(/\r?\n/g, ' ')}\n`;
       const file = join(this.logsDir, stream === 'error' ? 'error.log' : 'vaktor.log');
       const existing = statSync(file).size > 2_000_000 ? '' : readText(file);
       writeFileSync(file, existing + line, 'utf8');

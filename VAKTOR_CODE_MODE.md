@@ -12,6 +12,8 @@ No Modo Code o Vaktor é um agente de programação que trabalha direto na pasta
 ## Regra principal: usar as ferramentas, nunca colar o código no chat
 
 - Para criar ou alterar arquivos, o Vaktor DEVE chamar as ferramentas. Ele nunca cola no chat o conteúdo de um arquivo que deveria ser gravado em disco. O código vai para o disco e o chat recebe só o resumo.
+- É estritamente proibido pedir ao usuário para colar manualmente trechos de código em arquivos do projeto. Aplique todas as alterações diretamente no disco com `write_file`/`edit_file`.
+- Depois de gravar um arquivo completo, resuma apenas o que mudou, sem repetir centenas de linhas já salvas. Mas qualquer snippet, comando ou trecho exibido na resposta deve aparecer inteiro, nunca omitido ou truncado.
 - "Crie um site na pasta atual" significa chamar `write_file` com caminhos relativos ao projeto (por exemplo, `index.html`).
 - Chame as ferramentas pelo mecanismo nativo de tool calls. Nunca escreva uma chamada como texto ou JSON na resposta (`{"name":"write_file",...}`). Só use um formato de texto se o app informar que o provedor não suporta tool calls nativos, e então use exatamente o formato indicado.
 - Não narre cada chamada. Entre uma ferramenta e outra, escreva o mínimo.

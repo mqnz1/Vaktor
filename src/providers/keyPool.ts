@@ -17,6 +17,7 @@ export const KEY_POOL_PROVIDER_FAILURE_LIMIT = 3;
 export const KEY_COOLDOWN_PAYMENT_MS = 60 * 60 * 1000;
 export const KEY_COOLDOWN_RATE_LIMIT_MS = 10 * 60 * 1000;
 export const KEY_COOLDOWN_AUTH_MS = 60 * 60 * 1000;
+export const KEY_COOLDOWN_TRANSIENT_MS = 15 * 1000;
 
 export type KeyFailureKind = 'key' | 'provider' | 'request';
 
@@ -199,7 +200,7 @@ export function keyFailurePolicy(error: unknown, signal?: AbortSignal): KeyFailu
       return { kind: 'key', reason: '429', cooldownMs: KEY_COOLDOWN_RATE_LIMIT_MS };
     }
     if (status === 408 || status === 425 || status >= 500) {
-      return { kind: 'provider', reason: String(status) };
+      return { kind: 'key', reason: String(status), cooldownMs: KEY_COOLDOWN_TRANSIENT_MS };
     }
   }
 
@@ -216,7 +217,7 @@ export function keyFailurePolicy(error: unknown, signal?: AbortSignal): KeyFailu
     return { kind: 'key', reason: 'invalid', cooldownMs: KEY_COOLDOWN_AUTH_MS };
   }
   if (name === 'TimeoutError' || NETWORK_TEXT.test(text)) {
-    return { kind: 'provider', reason: 'network' };
+    return { kind: 'key', reason: 'network', cooldownMs: KEY_COOLDOWN_TRANSIENT_MS };
   }
   return null;
 }

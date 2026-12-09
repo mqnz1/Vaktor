@@ -67,7 +67,6 @@ import {
 import {
   CHAT_MODE_PROJECT_REPLY,
   isProjectCreationRequest,
-  omitCodeBlocks,
 } from '../agent/intent.js';
 import { refreshDynamicSkills, selectSkills, buildSkillsPrompt, stripSkillsBlock } from '../skills/index.js';
 import { SECURITY_MARKER, buildSecurityBlock, loadSecurityProfile } from '../security/index.js';
@@ -1260,9 +1259,7 @@ export class AIRouter {
         });
         this.updateCreditsInState();
 
-        const agentText = this.state.appMode === 'code' && agentResult.modifiedFiles.length > 0
-          ? omitCodeBlocks(agentResult.text, agentResult.modifiedFiles)
-          : agentResult.text;
+        const agentText = agentResult.text;
         const interrupted = agentResult.error
           ? (agentResult.modifiedFiles.length > 0
               ? `${agentResult.error} As alterações feitas foram mantidas.`
@@ -1286,6 +1283,9 @@ export class AIRouter {
             iterations: agentResult.iterations,
             toolCalls: agentResult.toolCalls,
             modifiedFiles: agentResult.modifiedFiles,
+            ...(agentResult.turnSnapshot && agentResult.turnSnapshot.length > 0
+              ? { turnSnapshot: agentResult.turnSnapshot }
+              : {}),
             commands: agentResult.commands,
             tools: agentResult.tools.map(trace => ({
               name: trace.name,

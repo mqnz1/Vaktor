@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { VerifySummary } from '../agent/types.js';
+import { redactSecretText } from '../text/sanitize.js';
 
 export interface DatasetToolCall {
   name: string;
@@ -38,13 +39,13 @@ export interface DatasetLogInput {
 const MAX_LINE_BYTES = 200 * 1024;
 
 export function redactSecrets(text: string): string {
-  return text
+  return redactSecretText(text
     .replace(/sk-[A-Za-z0-9_-]{6,}/g, '[REDACTED]')
     .replace(/ghp_[A-Za-z0-9]{6,}/g, '[REDACTED]')
     .replace(/github_pat_[A-Za-z0-9_]{6,}/g, '[REDACTED]')
     .replace(/AKIA[A-Z0-9]{16}/g, '[REDACTED]')
     .replace(/(api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',}]+/gi, '$1=[REDACTED]')
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]'));
 }
 
 function redactValue(value: unknown): unknown {

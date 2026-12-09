@@ -140,6 +140,12 @@ export interface ChatRevertResult {
   text: string;
 }
 
+export interface ChatUndoResult {
+  ok: boolean;
+  restored: number;
+  error?: string;
+}
+
 export interface ChatDone {
   runId: string;
   text: string;
@@ -153,6 +159,9 @@ export interface ChatDone {
     iterations: number;
     toolCalls: number;
     modifiedFiles: string[];
+    createdFiles?: string[];
+    editedFiles?: string[];
+    canUndo?: boolean;
     commands: string[];
   };
 }
@@ -381,6 +390,7 @@ export const IPC = {
   windowClose: 'vaktor:window-close',
   chatSend: 'vaktor:chat-send',
   chatCancel: 'vaktor:chat-cancel',
+  chatUndoTurn: 'vaktor:chat-undo-turn',
   chatNew: 'vaktor:chat-new',
   chatHydrate: 'vaktor:chat-hydrate',
   chatRevert: 'vaktor:chat-revert',
@@ -458,6 +468,7 @@ export interface VaktorApi {
   newChat(): Promise<void>;
   hydrate(): Promise<UiMessage[]>;
   revertMessage(messageId: string): Promise<ChatRevertResult>;
+  undoTurn(runId: string): Promise<ChatUndoResult>;
   /** Lê uma imagem gerada dentro do workdir e devolve como data URL. */
   imageRead(path: string): Promise<string | null>;
   runCommand(text: string): Promise<CommandResult>;

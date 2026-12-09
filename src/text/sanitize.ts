@@ -132,3 +132,20 @@ export function sanitizeMarkdownText(source: string): string {
 
   return clean.replace(/\u0000VAKTOR_PROTECTED_\d+\u0000/g, '').replace(/\u0000/g, '');
 }
+
+/**
+ * Sanitizador central de segredos para logs e mensagens de erro:
+ * mascara tokens/chaves conhecidos antes de gravar ou exibir.
+ */
+export function redactSecretText(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***')
+    .replace(/(Authorization|x-api-key|api[-_]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',}\]]+/gi, '$1=***')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{8,}/g, '***')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{8,}/g, '***')
+    .replace(/\bAIza[0-9A-Za-z_-]{8,}/g, '***')
+    .replace(/\becho_[A-Za-z0-9_-]{8,}/g, 'echo_***')
+    .replace(/\bAKIA[A-Z0-9]{16}\b/g, '***');
+}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 import { loadConfig } from '../../src/config/env.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap } from '../../src/context/index.js';
 import { listConversations } from '../../src/database/local.js';
@@ -132,6 +132,10 @@ export class VaktorEngine {
   private activeRunId: string | null = null;
   private cognitionMode: 'auto' | 'deep' | 'off' = 'auto';
   private permissions: ToolPermissions = DEFAULT_TOOL_PERMISSIONS;
+  private turnSnapshots = new Map<string, {
+    workdir: string;
+    entries: Array<{ path: string; existed: boolean; content?: string }>;
+  }>();
 
   constructor(
     private readonly emit: (event: EngineEvent) => void,
@@ -409,6 +413,18 @@ export class VaktorEngine {
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
       });
 
+      if (result.agent?.turnSnapshot && result.agent.turnSnapshot.length > 0) {
+        this.turnSnapshots.set(runId, {
+          workdir: this.getWorkdir(),
+          entries: result.agent.turnSnapshot,
+        });
+        while (this.turnSnapshots.size > 20) {
+          const oldest = this.turnSnapshots.keys().next().value;
+          if (oldest === undefined) break;
+          this.turnSnapshots.delete(oldest);
+        }
+      }
+
       this.emit({
         type: 'done',
         runId,
@@ -427,6 +443,13 @@ export class VaktorEngine {
                   iterations: result.agent.iterations,
                   toolCalls: result.agent.toolCalls,
                   modifiedFiles: result.agent.modifiedFiles,
+                  ...(result.agent.turnSnapshot && result.agent.turnSnapshot.length > 0
+                    ? {
+                        createdFiles: result.agent.turnSnapshot.filter(entry => !entry.existed).map(entry => entry.path),
+                        editedFiles: result.agent.turnSnapshot.filter(entry => entry.existed).map(entry => entry.path),
+                        canUndo: true,
+                      }
+                    : {}),
                   commands: result.agent.commands,
                 },
               }
@@ -455,6 +478,34 @@ export class VaktorEngine {
       }
       this.emitSnapshot();
     }
+  }
+
+  undoTurn(runId: string): { ok: boolean; restored: number; error?: string } {
+    const snapshot = this.turnSnapshots.get(runId);
+    if (!snapshot) return { ok: false, restored: 0, error: 'Snapshot do turno não encontrado.' };
+    const root = resolve(snapshot.workdir);
+    let restored = 0;
+    try {
+      for (const entry of snapshot.entries) {
+        const target = resolve(root, entry.path);
+        if (target !== root && !target.startsWith(`${root}${sep}`)) continue;
+        if (entry.existed) {
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, entry.content ?? '', 'utf8');
+        } else {
+          rmSync(target, { force: true });
+        }
+        restored += 1;
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        restored,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    this.turnSnapshots.delete(runId);
+    return { ok: true, restored };
   }
 
   getOrchestratorAssignments(): OrchestratorAssignments {

@@ -31,9 +31,8 @@ import { parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
   isProjectCreationRequest,
-  omitCodeBlocks,
 } from './intent.js';
-import { sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
+import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
 import { deriveStatusFromReasoning, readStatusTags, stripStatusTags } from '../text/status.js';
 
 let failures = 0;
@@ -171,8 +170,9 @@ async function main(): Promise<void> {
     {
       check('0.1 chat detecta pedido de site', isProjectCreationRequest('crie um site para minha empresa'));
       check('0.2 pergunta conceitual não é pedido', !isProjectCreationRequest('como criar um site?'));
-      check('0.3 sem arquivo gravado mantém bloco visível', omitCodeBlocks('feito\n```ts\nconst x = 1;\n```') === 'feito\n```ts\nconst x = 1;\n```');
-      check('0.3 modo code com arquivo omite e indica caminho', omitCodeBlocks('feito\n```ts\nconst x = 1;\n```', ['src/a.ts']) === 'feito\n_(código omitido do chat; veja src/a.ts)_');
+      const codePromptForOmission = buildCodeSystemPrompt({ workdir: root });
+      check('0.3 prompt do code proíbe colar manualmente', codePromptForOmission.includes('colar manualmente'));
+      check('0.3 prompt do code manda gravar no disco', codePromptForOmission.includes('write_file') && codePromptForOmission.includes('edit_file'));
       check('0.4 resposta do chat não tem código', !CHAT_MODE_PROJECT_REPLY.includes('```'));
 
       let system = '';
@@ -1450,6 +1450,34 @@ async function main(): Promise<void> {
       check(
         '29.3 resumo de compactação preservado',
         calls.some(call => call.some(message => message.content.includes('decisão: usar azul'))),
+      );
+    }
+
+    // 30. sanitizador central e snapshot por turno
+    {
+      const redacted = redactSecretText('falha sk-1234567890 Bearer abcdefghij x-api-key: secret123');
+      check(
+        '30.1 sanitizador central mascara segredos',
+        !redacted.includes('1234567890') && !redacted.includes('abcdefghij') && !redacted.includes('secret123'),
+      );
+      let step = 0;
+      const complete = async (): Promise<RouterResponse> => {
+        step += 1;
+        if (step === 1) return response(toolCall('read_file', { path: 'a.txt' }));
+        if (step === 2) return response(toolCall('edit_file', { path: 'a.txt', old_string: 'linha do arquivo', new_string: 'linha alterada' }));
+        if (step === 3) return response(toolCall('write_file', { path: 'snapshot-novo.txt', content: 'conteudo novo' }));
+        return response('ok');
+      };
+      const result = await runAgent('oi', [], complete, baseOptions(root, () => undefined));
+      const editedEntry = result.turnSnapshot?.find(entry => entry.path === 'a.txt');
+      const createdEntry = result.turnSnapshot?.find(entry => entry.path === 'snapshot-novo.txt');
+      check(
+        '30.2 snapshot guarda conteudo anterior de editado',
+        editedEntry?.existed === true && (editedEntry.content ?? '').includes('linha do arquivo'),
+      );
+      check(
+        '30.3 snapshot marca arquivo criado',
+        createdEntry?.existed === false && createdEntry.content === undefined,
       );
     }
   } finally {

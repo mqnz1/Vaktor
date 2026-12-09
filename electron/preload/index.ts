@@ -10,6 +10,7 @@ import type {
   ChatErrorEvent,
   ChatNoticeEvent,
   ChatRevertResult,
+  ChatUndoResult,
   ChatTokenEvent,
   CmdResult,
   CommandResult,
@@ -48,6 +49,8 @@ const api: VaktorApi = {
   hydrate: () => ipcRenderer.invoke(IPC.chatHydrate) as Promise<UiMessage[]>,
   revertMessage: messageId =>
     ipcRenderer.invoke(IPC.chatRevert, messageId) as Promise<ChatRevertResult>,
+  undoTurn: runId =>
+    ipcRenderer.invoke(IPC.chatUndoTurn, runId) as Promise<ChatUndoResult>,
   imageRead: path => ipcRenderer.invoke(IPC.imageRead, path) as Promise<string | null>,
   runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
   generateOrchestrationPlan: taskPrompt =>

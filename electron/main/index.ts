@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import {
   appendConversationMessage,
   createConversation,
@@ -34,6 +34,7 @@ import {
   syncCustomProviderRegistry,
   type CustomProviderConfig,
 } from '../../src/providers/custom.js';
+import { setProviderSecretCipher } from '../../src/providers/secretCipher.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import { preloadPromptTemplates } from '../../src/agent/prompt.js';
 import { redactSecrets } from '../../src/mcp/security.js';
@@ -82,6 +83,19 @@ function defaultDataDir(): string {
 
 const dataDir = process.env.VAKTOR_USER_DATA?.trim() || defaultDataDir();
 const settings = new SettingsStore(dataDir);
+
+// Chaves do providers.json em repouso via safeStorage quando disponível;
+// fora disso (testes/smoke) o cipher fica desligado e vale o texto puro.
+try {
+  if (safeStorage.isEncryptionAvailable()) {
+    setProviderSecretCipher({
+      encrypt: value => `safe:${safeStorage.encryptString(value).toString('base64')}`,
+      decrypt: value => safeStorage.decryptString(Buffer.from(value.replace(/^safe:/, ''), 'base64')),
+    });
+  }
+} catch {
+  setProviderSecretCipher(null);
+}
 const configPath = settings.settingsPath;
 
 try {
@@ -1626,6 +1640,18 @@ function registerIpc(): void {
   ipcMain.handle(IPC.chatCancel, () => {
     engine?.cancel();
     cmd?.cancel();
+  });
+
+  ipcMain.handle(IPC.chatUndoTurn, (_event, runId: unknown) => {
+    if (typeof runId !== 'string' || !runId.trim()) {
+      return { ok: false, restored: 0, error: 'Turno inválido.' };
+    }
+    if (!engine) return { ok: false, restored: 0, error: 'Núcleo do Vaktor não inicializado.' };
+    if (engine.isBusy) return { ok: false, restored: 0, error: 'Aguarde a resposta atual terminar.' };
+    const outcome = engine.undoTurn(runId.trim());
+    return outcome.ok
+      ? outcome
+      : { ...outcome, error: outcome.error ? redactSecrets(outcome.error) : outcome.error };
   });
 
   ipcMain.handle(IPC.chatNew, () => {

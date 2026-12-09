@@ -106,6 +106,7 @@ import {
   readProviderKeyPool,
   resetKeyCooldowns,
 } from './keyPool.js';
+import { setProviderSecretCipher } from './secretCipher.js';
 import { sendToOpenCode } from './opencode.js';
 import { loadCustomProviders, refreshCustomProviderModels } from './custom.js';
 import { withTimeout } from './http.js';
@@ -1445,6 +1446,8 @@ async function main(): Promise<void> {
     check('pool entende Payment Required dentro de HTML', keyRotationReason(htmlError) === 'payment');
     check('pool entende 504 como rotação', keyRotationReason(new Error('HTTP 504 gateway timeout')) === '504');
     check('pool entende fetch failed como rotação', keyRotationReason(new Error('fetch failed')) === 'network');
+    check('pool rotaciona em falha de rede', keyFailurePolicy(new Error('fetch failed'))?.kind === 'key');
+    check('pool rotaciona em 503', keyFailurePolicy(new Error('HTTP 503 unavailable'))?.kind === 'key');
     check('pool entende invalid como rotação', keyRotationReason(new Error('invalid credential')) === 'invalid');
     check('pool ignora invalid model', keyRotationReason(new Error('400 invalid model')) === null);
     check('pool ignora payload inválido', keyRotationReason(new Error('HTTP 413 payload too large')) === null);
@@ -2795,6 +2798,10 @@ async function main(): Promise<void> {
       return new Response(JSON.stringify({ data: [{ id: 'modelo-a' }, { id: 'modelo-b' }] }), { status: 200 });
     }) as typeof fetch;
     try {
+      setProviderSecretCipher({
+        encrypt: value => `safe:${Buffer.from(value.split('').reverse().join('')).toString('base64')}`,
+        decrypt: value => Buffer.from(value.replace(/^safe:/, ''), 'base64').toString('utf8').split('').reverse().join(''),
+      });
       const loaded = loadCustomProviders();
       check('providers.json atribui IDs sequenciais',
         loaded.length === 2 && loaded[0]?.externalId === 1 && loaded[1]?.externalId === 7);
@@ -2806,7 +2813,13 @@ async function main(): Promise<void> {
         && modelCalls[0]?.auth === 'Bearer key-one'
         && modelCalls[0]?.header === 'sim'
         && saved.providers[0]?.['providerApi'] === 'https://api.exemplo.com/v1');
+      const rawSaved = readFileSync(file, 'utf8');
+      const reloaded = loadCustomProviders();
+      check('providers.json cifra chaves com cipher registrado',
+        !rawSaved.includes('key-one') && !rawSaved.includes('key-three')
+        && reloaded[0]?.apiKey === 'key-one' && reloaded[1]?.apiKey === 'key-three');
     } finally {
+      setProviderSecretCipher(null);
       globalThis.fetch = originalFetch;
       if (originalProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
       else process.env['VAKTOR_PROVIDERS_FILE'] = originalProvidersFile;

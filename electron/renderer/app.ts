@@ -81,6 +81,10 @@ interface Streaming {
   sourceListEl: HTMLElement;
   sourceCountEl: HTMLElement;
   actionsEl: HTMLElement;
+  turnCreatedFiles?: string[];
+  turnEditedFiles?: string[];
+  turnCanUndo?: boolean;
+  turnRunId?: string;
   sources: StreamingSource[];
   revealedWords: number;
   /** HTML-fonte de cada bloco já renderizado (para atualizar só o que mudou). */
@@ -1399,6 +1403,38 @@ function renderActions(target: Streaming): void {
     button.addEventListener('click', () => target.sourcesEl.classList.toggle('open'));
     target.actionsEl.append(button);
   }
+  const createdFiles = target.turnCreatedFiles ?? [];
+  const editedFiles = target.turnEditedFiles ?? [];
+  if (createdFiles.length > 0 || editedFiles.length > 0) {
+    const summary = document.createElement('span');
+    summary.className = 'turn-files';
+    const parts: string[] = [];
+    if (createdFiles.length > 0) parts.push(`criado: ${createdFiles.join(', ')}`);
+    if (editedFiles.length > 0) parts.push(`editado: ${editedFiles.join(', ')}`);
+    summary.textContent = parts.join('; ');
+    target.actionsEl.append(summary);
+  }
+  if (target.turnCanUndo && target.turnRunId) {
+    const runId = target.turnRunId;
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'sources-toggle';
+    undo.textContent = 'Desfazer alterações';
+    undo.addEventListener('click', () => {
+      void (async () => {
+        undo.disabled = true;
+        try {
+          const outcome = await window.vaktor.undoTurn(runId);
+          undo.textContent = outcome.ok
+            ? `Alterações desfeitas (${outcome.restored})`
+            : (outcome.error ?? 'Não foi possível desfazer.');
+        } catch {
+          undo.textContent = 'Não foi possível desfazer.';
+        }
+      })();
+    });
+    target.actionsEl.append(undo);
+  }
 }
 
 function startImageReveal(target: Streaming, outputPath: string): void {
@@ -1884,6 +1920,10 @@ function finishStreaming(result: ChatDone): void {
   if (result.agent?.iterations !== undefined) current.iterations = result.agent.iterations;
   renderToolActivity(current, true);
   renderSources(current);
+  current.turnCreatedFiles = result.agent?.createdFiles ?? [];
+  current.turnEditedFiles = result.agent?.editedFiles ?? [];
+  current.turnCanUndo = result.agent?.canUndo ?? false;
+  current.turnRunId = result.runId;
   renderActions(current);
   playCompletionSound();
   streaming = null;

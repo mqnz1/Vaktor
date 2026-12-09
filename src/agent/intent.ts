@@ -3,8 +3,7 @@
 //
 // No modo chat, pedidos para criar site/app/sistema não devem gerar
 // código: o Vaktor orienta a usar `/mode code`. No modo code, blocos de
-// código são omitidos da resposta final porque o código já foi aplicado
-// aos arquivos do workdir.
+// código da resposta são renderizados normalmente no chat.
 // =============================================================
 
 const PROJECT_NOUN = /\b(site|website|web ?site|web ?app|landing ?page|p[áa]gina|app|aplicativo|aplica[çc][ãa]o|sistema|dashboard|painel|api|backend|front ?end|jogo|game|projeto|portf[óo]lio|loja|e-?commerce|bot|extens[ãa]o|plugin|cli|script|componente)\b/i;
@@ -26,18 +25,4 @@ export function isProjectCreationRequest(text: string): boolean {
   if (clean.length < 6) return false;
   if (QUESTION_START.test(clean)) return false;
   return PROJECT_NOUN.test(clean) && ACTION_VERB.test(clean);
-}
-
-/**
- * Omite blocos de código somente quando a execução gravou arquivos reais.
- * Sem arquivo gravado, exemplos e comandos permanecem visíveis no chat.
- */
-export function omitCodeBlocks(text: string, modifiedFiles: readonly string[] = []): string {
-  const files = modifiedFiles.map(file => file.trim()).filter(Boolean);
-  if (files.length === 0) return text;
-  const where = files.length === 1 ? files[0] : files.join(', ');
-  return text
-    .replace(/```[\s\S]*?```/g, `_(código omitido do chat; veja ${where})_`)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }

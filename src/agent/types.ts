@@ -83,6 +83,12 @@ export type AgentEvent =
   | { type: 'error'; message: string }
   | { type: 'done'; text: string; iterations: number; toolCalls: number };
 
+export interface TurnFileSnapshotEntry {
+  path: string;
+  existed: boolean;
+  content?: string;
+}
+
 export interface AgentResult {
   text: string;
   ok: boolean;
@@ -99,6 +105,7 @@ export interface AgentResult {
   model: string;
   provider?: ProviderId;
   modifiedFiles: string[];
+  turnSnapshot?: TurnFileSnapshotEntry[];
   commands: string[];
   diff?: string;
 }

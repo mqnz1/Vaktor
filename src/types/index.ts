@@ -186,6 +186,7 @@ export interface AgentRunSummary {
   iterations: number;
   toolCalls: number;
   modifiedFiles: string[];
+  turnSnapshot?: Array<{ path: string; existed: boolean; content?: string }>;
   commands: string[];
   tools: Array<{ name: string; args: Record<string, unknown>; ok: boolean }>;
   verify: { ran: boolean; ok: boolean; attempts: number; command?: string };

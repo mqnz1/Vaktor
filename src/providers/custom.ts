@@ -21,6 +21,7 @@ import {
 } from './registry.js';
 import { sendOpenAiCompatible } from './openaiCompat.js';
 import { redactSecrets } from './extract.js';
+import { decryptProviderSecret, encryptProviderSecret } from './secretCipher.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
 export type CustomProviderType = 'openai' | 'anthropic';
@@ -164,7 +165,8 @@ function parseConfig(
   const baseUrlRaw = typeof value['baseUrl'] === 'string' ? value['baseUrl'] : providerApi;
   const chatApi = typeof value['chatApi'] === 'string' ? value['chatApi'].trim() : '';
   const baseUrl = deriveBaseUrl(baseUrlRaw, chatApi);
-  const apiKeys = normalizeApiKeys(value['apiKey'] ?? value['apiKeys'] ?? value['key']);
+  const apiKeys = normalizeApiKeys(value['apiKey'] ?? value['apiKeys'] ?? value['key'])
+    .map(key => decryptProviderSecret(key));
   const apiKey = apiKeys[0] ?? '';
   if (!name || !baseUrl || !apiKey) return null;
 
@@ -294,6 +296,7 @@ function saveCustomProviders(providers: CustomProviderConfig[]): void {
     }
     usedExternalIds.add(externalId);
     const apiKeys = provider.apiKeys.length > 0 ? provider.apiKeys : [provider.apiKey].filter(Boolean);
+    const storedKeys = apiKeys.map(key => encryptProviderSecret(key));
     return {
       id: externalId,
       _vaktorId: provider.id,
@@ -301,7 +304,7 @@ function saveCustomProviders(providers: CustomProviderConfig[]): void {
       providerApi: provider.baseUrl,
       baseUrl: provider.baseUrl,
       ...(provider.chatApi ? { chatApi: provider.chatApi } : {}),
-      apiKey: apiKeys.length > 1 ? apiKeys : provider.apiKey,
+      apiKey: storedKeys.length > 1 ? storedKeys : storedKeys[0] ?? '',
       headers: provider.headers ?? {},
       type: provider.type,
       models: provider.models,
