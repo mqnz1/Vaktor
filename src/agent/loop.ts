@@ -541,6 +541,7 @@ export async function runAgent(
       }
       lines.push(
         'Antes de afirmar o que existe ou não existe no disco, releia o workspace real com read_file/search_code/list_files.',
+        'Mesmo após falhas de ferramenta ou encerramento de um lote de etapas, continue a partir do estado real no disco via read_file/edit_file/write_file, sem delegar leitura, restauração ou edição ao usuário.',
       );
     }
     messages[sessionStateIndex] = {
