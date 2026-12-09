@@ -301,7 +301,7 @@ function protocolBlock(
     '- Depois de alterar código, use run_command com label "typecheck"/"test"/"build" quando existirem.',
     '- Se a verificação falhar, corrija os erros e verifique de novo.',
     '- Não declare sucesso sem ter visto a saída da verificação.',
-    `- Limites: no máximo ${options.maxIterations} iterações e ${options.maxToolCalls} tool calls.`,
+    '- Execução contínua: não há limite fixo de iterações ou tool calls por turno ou por sessão. Execute todas as leituras, edições e comandos necessários até concluir a tarefa de verdade; pare apenas ao concluir, travar repetindo as mesmas chamadas sem progresso ou quando o usuário cancelar. Nunca peça para abrir uma nova sessão ou colar arquivos por falta de etapas.',
     `- ${creditStatus}`,
   ].join('\n');
 }

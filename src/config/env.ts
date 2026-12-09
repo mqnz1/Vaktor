@@ -203,8 +203,8 @@ function buildAgentConfig(warnings: string[]): AgentConfig {
 
   return {
     enabled: getEnvBool('ENABLE_AGENT', true),
-    maxIterations: Math.floor(getEnvNumberClamped('AGENT_MAX_ITERATIONS', 16, 1, 40, warnings)),
-    maxToolCalls: Math.floor(getEnvNumberClamped('AGENT_MAX_TOOL_CALLS', 20, 1, 100, warnings)),
+    maxIterations: Math.floor(getEnvNumberClamped('AGENT_MAX_ITERATIONS', 0, 0, 100000, warnings)),
+    maxToolCalls: Math.floor(getEnvNumberClamped('AGENT_MAX_TOOL_CALLS', 0, 0, 100000, warnings)),
     allowWrite: getEnvBool('TOOLS_ALLOW_WRITE', true),
     autoApprove: getEnvBool('TOOLS_AUTO_APPROVE', false),
     maxFileBytes: Math.floor(getEnvNumberClamped('TOOLS_MAX_FILE_BYTES', 204800, 1024, 5 * 1024 * 1024, warnings)),

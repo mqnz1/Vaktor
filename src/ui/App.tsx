@@ -337,14 +337,14 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
       if (arg === 'off') { router.setAgentEnabled(false); notify('Agent: off', 'info'); return true; }
       if (arg === 'max') {
         const value = Number(parts[2]);
-        if (!Number.isFinite(value)) { notify('Uso: /agent max N (1-20)', 'warning'); return true; }
+        if (!Number.isFinite(value)) { notify('Uso: /agent max N (0 = sem limite)', 'warning'); return true; }
         router.setAgentMaxIterations(value);
-        notify(`Agent max iterations: ${router.getAgentConfig().maxIterations}`, 'info');
+        notify(`Agent max iterations: ${router.getAgentConfig().maxIterations === 0 ? 'sem limite' : router.getAgentConfig().maxIterations}`, 'info');
         return true;
       }
       const cfg = router.getAgentConfig();
       notify(
-        `agent ${routerState.agentEnabled ? 'on' : 'off'} · max ${cfg.maxIterations} · tools ${TOOLS.length} · verify ${cfg.verifyEnabled ? 'on' : 'off'} · write ${cfg.allowWrite ? 'on' : 'off'}`,
+        `agent ${routerState.agentEnabled ? 'on' : 'off'} · max ${cfg.maxIterations === 0 ? 'sem limite' : cfg.maxIterations} · tools ${TOOLS.length} · verify ${cfg.verifyEnabled ? 'on' : 'off'} · write ${cfg.allowWrite ? 'on' : 'off'}`,
         'info',
       );
       return true;

@@ -315,7 +315,7 @@ async function main(): Promise<void> {
       check('4.2b limite traz resumo útil', result.text.includes('Resumo até aqui:') && result.text.includes('Pendente:'));
     }
 
-    // 4.1 limite máximo real de iterações é 25
+    // 4.1 teto finito explícito continua respeitado quando informado
     {
       let calls = 0;
       const complete = async (): Promise<RouterResponse> => {
@@ -327,7 +327,35 @@ async function main(): Promise<void> {
         maxToolCalls: 100,
         cognition: 'off',
       }));
-      check('4.3 limita em 40 iterações', result.iterations === 40 && (result.error ?? '').includes('40 etapas'));
+      check('4.3 respeita teto explícito de 100 iterações', result.iterations === 100 && (result.error ?? '').includes('100 etapas'));
+    }
+
+    // 4.5 sem teto (0): turno longo conclui normalmente
+    {
+      let calls = 0;
+      const complete = async (): Promise<RouterResponse> => {
+        calls++;
+        return calls <= 12
+          ? response(toolCall('list_dir', { path: `missing-${calls}` }))
+          : response('concluído');
+      };
+      const result = await runAgent('loop longo', [], complete, baseOptions(root, () => undefined, {
+        maxIterations: 0,
+        maxToolCalls: 0,
+        cognition: 'off',
+      }));
+      check('4.5 turno longo sem limite conclui', result.text === 'concluído' && result.iterations === 13 && result.error === undefined);
+    }
+
+    // 4.6 mesma chamada repetida sem progresso encerra por travamento
+    {
+      const complete = async (): Promise<RouterResponse> => response(toolCall('read_file', { path: 'a.txt' }));
+      const result = await runAgent('loop travado', [], complete, baseOptions(root, () => undefined, {
+        maxIterations: 0,
+        maxToolCalls: 0,
+        cognition: 'off',
+      }));
+      check('4.6 travamento encerra após repetições', (result.error ?? '').includes('Loop travado') && result.toolCalls === 1);
     }
 
     // 4.2 cancelamento já sinalizado interrompe antes da primeira chamada

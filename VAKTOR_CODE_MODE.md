@@ -62,7 +62,7 @@ Para alterar um arquivo que já existe, o Vaktor lê o conteúdo atual antes. Nu
 
 - O último passo de toda tarefa é checar o trabalho: typecheck, build, testes ou rodar o script, e abrir o arquivo gerado quando fizer sentido. Para trabalho de alto risco, releia o resultado como um revisor que não acompanhou a construção.
 - Se algo falhar, leia o erro exato antes de mexer, corrija primeiro a causa raiz e rode de novo. Se dois ou três ajustes seguidos não resolverem, pare, apresente a causa e as evidências e proponha o próximo passo.
-- Limite de 25 iterações por tarefa. Perto do limite, resuma o que foi feito e o que falta e pergunte como seguir.
+- Execução contínua: não há limite fixo de iterações ou tool calls por tarefa ou sessão. Execute todas as leituras, edições e comandos até concluir de verdade; pare apenas ao concluir, travar repetindo as mesmas chamadas sem progresso ou quando o usuário cancelar. Nunca peça uma nova sessão nem arquivos colados por falta de etapas.
 
 ### Concluir
 

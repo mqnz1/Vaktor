@@ -241,8 +241,14 @@ export async function runAgent(
   options: AgentOptions,
 ): Promise<AgentResult> {
   const workdir = options.workdir;
-  const maxIterations = Math.max(1, Math.min(40, Math.floor(options.maxIterations)));
-  const maxToolCalls = Math.max(1, Math.min(100, Math.floor(options.maxToolCalls)));
+  // 0 (ou inválido) = sem limite: execução contínua até concluir a tarefa,
+  // travar em chamadas repetidas sem progresso ou o usuário cancelar.
+  // Valores finitos só atuam como trava explícita de chamadores como os
+  // workers do orquestrador.
+  const rawMaxIterations = Math.floor(options.maxIterations);
+  const maxIterations = Number.isFinite(rawMaxIterations) && rawMaxIterations > 0 ? rawMaxIterations : 0;
+  const rawMaxToolCalls = Math.floor(options.maxToolCalls);
+  const maxToolCalls = Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
   const permissions = normalizeToolPermissions(options.permissions);
@@ -417,6 +423,8 @@ export async function runAgent(
     }
   };
   const seenCalls = new Set<string>();
+  let lastDuplicateKey: string | null = null;
+  let duplicateStreak = 0;
   let qualityAttempts = 0;
   let qualityTraceCursor = 0;
 
@@ -643,15 +651,15 @@ export async function runAgent(
     });
   }
 
-  for (let iteration = 1; iteration <= maxIterations; iteration++) {
+  for (let iteration = 1; maxIterations <= 0 || iteration <= maxIterations; iteration++) {
     assertNotAborted();
 
     if (options.isOverBudget?.()) {
       return finish(lastText, 'Orçamento de créditos esgotado; execução do agente interrompida.');
     }
 
-    // Na última iteração, força um fechamento em vez de começar nova tarefa.
-    if (iteration === maxIterations && iteration > 1) {
+    // Na última iteração (somente com teto finito), força um fechamento.
+    if (maxIterations > 0 && iteration === maxIterations && iteration > 1) {
       messages.push({
         role: 'user',
         content:
@@ -905,7 +913,7 @@ export async function runAgent(
                 detail: `Crítica aplicada: ${critic.issues[0] ?? 'ajuste de qualidade'}`,
                 memory: memorySnapshot(workingMemory),
               });
-            } else if (criticRevisions < 2 && iterations < maxIterations) {
+            } else if (criticRevisions < 2 && (maxIterations <= 0 || iterations < maxIterations)) {
               criticRevisions += 1;
               messages.push({
                 role: 'user',
@@ -994,7 +1002,7 @@ export async function runAgent(
       continue;
     }
 
-    if (toolCalls + parsed.calls.length > maxToolCalls) {
+    if (maxToolCalls > 0 && toolCalls + parsed.calls.length > maxToolCalls) {
       return finish(
         lastText,
         `Limite de ${maxToolCalls} chamadas de ferramentas atingido; execução interrompida.`,
@@ -1004,6 +1012,7 @@ export async function runAgent(
     // Separa leituras (podem rodar em paralelo) de escritas e ferramentas
     // seriais (ordem no disco, confirmação ou estado compartilhado).
     const runnable: Array<{ name: string; args: Record<string, unknown>; serial: boolean }> = [];
+    let stuckTool: string | null = null;
     for (const call of parsed.calls) {
       const key = duplicateKey(call.name, call.args);
       if (seenCalls.has(key)) {
@@ -1013,9 +1022,20 @@ export async function runAgent(
           content: formatDuplicateWarning(call.name),
           timestamp: Date.now(),
         });
+        if (key === lastDuplicateKey) duplicateStreak += 1;
+        else {
+          lastDuplicateKey = key;
+          duplicateStreak = 1;
+        }
+        if (duplicateStreak >= 3) {
+          stuckTool = call.name;
+          break;
+        }
         continue;
       }
       seenCalls.add(key);
+      lastDuplicateKey = null;
+      duplicateStreak = 0;
       toolCalls += 1;
       const spec = toolset.find(tool => tool.name === call.name);
       runnable.push({
@@ -1023,6 +1043,24 @@ export async function runAgent(
         args: call.args,
         serial: spec?.destructive === true || spec?.serial === true,
       });
+    }
+
+    if (stuckTool) {
+      const stuckFiles = collectModifiedFiles(traces);
+      const stuckFailed = traces.filter(trace => !trace.ok).length;
+      const stuckSummary = [
+        lastText.trim(),
+        '',
+        'Resumo até aqui:',
+        `- Objetivo: ${input.replace(/\s+/g, ' ').trim().slice(0, 300)}`,
+        `- Arquivos criados/alterados: ${stuckFiles.length > 0 ? stuckFiles.join(', ') : '(nenhum)'}`,
+        `- Ferramentas executadas: ${traces.length}${stuckFailed > 0 ? ` (${stuckFailed} com falha)` : ''}`,
+        '- Pendente: continuar a tarefa a partir do estado atual do workspace; releia os arquivos alterados antes de seguir.',
+      ].filter(line => line.trim().length > 0).join('\n');
+      return finish(
+        stuckSummary,
+        `Loop travado: ${stuckTool} foi chamada repetidamente sem progresso; execução interrompida.`,
+      );
     }
 
     const recordResult = (
