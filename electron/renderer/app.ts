@@ -68,6 +68,8 @@ interface Streaming {
   runId: string;
   message: UiMessage;
   requestContext: string;
+  startedAt: number;
+  durationMs?: number;
   article: HTMLElement;
   body: HTMLElement;
   statusEl: HTMLElement;
@@ -75,6 +77,7 @@ interface Streaming {
   toolActivityEl: HTMLElement;
   fileChanges: FileChange[];
   activities: AgentActivity[];
+  traceExpanded?: boolean;
   liveStatus: string;
   iterations?: number;
   modelStatusSeen: boolean;
@@ -727,10 +730,10 @@ function contextualStatus(target: Streaming): string {
   return target.article.dataset.mode === 'code' ? 'Pensando' : '';
 }
 
-function formatContextualProgress(requestContext: string, value: string): string {
-  const phase = compactText(value, 54);
-  const context = compactText(redactSecretText(requestContext), 34);
-  return formatProgressStatus([phase, context].filter(Boolean).join(' · '));
+function formatContextualProgress(_requestContext: string, value: string): string {
+  const internal = /nenhum comando de verificação detectado|validação crítica final|verificação não exigida para esta resposta/i.test(value);
+  const phase = internal ? 'Analisando a tarefa' : compactText(value, 54);
+  return formatProgressStatus(phase || 'Analisando a tarefa');
 }
 
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
@@ -897,7 +900,10 @@ function renderSources(target: Streaming): void {
 
 function compactText(value: unknown, limit = 64): string {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return text.length > limit ? `${text.slice(0, Math.max(1, limit - 3))}...` : text;
+  if (text.length <= limit) return text;
+  const visible = text.slice(0, Math.max(1, limit - 1));
+  const wordEnd = visible.lastIndexOf(' ');
+  return `${(wordEnd > 0 ? visible.slice(0, wordEnd) : visible).trimEnd()}…`;
 }
 
 function baseNameOf(value: unknown): string {
@@ -926,6 +932,10 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
       const query = compactText(args['pattern'] ?? args['query'], 42);
       return query ? `Buscando "${query}"` : 'Buscando no código';
     }
+    case 'inspect_pe':
+      return file ? `Inspecionando PE ${file}` : 'Inspecionando binário PE';
+    case 'disassemble_pe':
+      return file ? `Desassemblando ${file}` : 'Desassemblando binário PE';
     case 'run_command':
     case 'cmd_exec':
       return 'Executando comando';
@@ -958,7 +968,7 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
 function setLiveStatus(target: Streaming, text: string): void {
   const status = formatContextualProgress(target.requestContext, text);
   if (!status) return;
-  target.liveStatus = status;
+  target.liveStatus = text;
   if (visibleStreamText(target).trim().length > 0) return;
   target.statusEl.hidden = false;
   target.statusTextEl.hidden = false;
@@ -1028,86 +1038,88 @@ function fileChangeLabel(change: FileChange['change']): string {
   return 'editado';
 }
 
+function formatTurnDuration(durationMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes} min ${seconds} s`;
+}
+
 function renderToolActivity(target: Streaming, final = false): void {
   const container = target.toolActivityEl;
   container.replaceChildren();
-  if (target.activities.length === 0 && target.fileChanges.length === 0) {
+  const hasDetails = target.activities.length > 0
+    || target.fileChanges.length > 0
+    || (final && target.article.dataset.mode === 'code');
+  if (!hasDetails) {
     container.hidden = true;
     return;
   }
 
   container.hidden = false;
+  const failures = target.activities.filter(activity => activity.status === 'error').length;
+  const trace = document.createElement('details');
+  trace.className = 'agent-trace';
+  trace.open = target.traceExpanded ?? !final;
+  trace.addEventListener('toggle', () => {
+    target.traceExpanded = trace.open;
+  });
 
-  if (target.activities.length > 0) {
-    const failures = target.activities.filter(activity => activity.status === 'error').length;
-    const running = target.activities.some(activity => activity.status === 'running');
-    const trace = document.createElement('details');
-    trace.className = 'agent-trace';
-    trace.open = !final || failures > 0;
+  const traceSummary = document.createElement('summary');
+  traceSummary.className = 'agent-trace-summary';
+  traceSummary.textContent = final
+    ? `Trabalhou por ${formatTurnDuration(target.durationMs ?? 0)}`
+    : `Executando · ${target.activities.length} etapa${target.activities.length === 1 ? '' : 's'}`;
+  if (failures > 0) traceSummary.setAttribute('aria-label', `Trabalhou por ${formatTurnDuration(target.durationMs ?? 0)}; ${failures} falhas`);
+  trace.append(traceSummary);
 
-    const traceSummary = document.createElement('summary');
-    traceSummary.className = 'agent-trace-summary';
-    const stepCount = final && target.iterations !== undefined ? target.iterations : target.activities.length;
-    traceSummary.textContent = `${final ? 'Execução' : running ? 'Executando' : 'Execução'}`
-      + ` (${stepCount} etapas)`
-      + (failures > 0 ? ` - ${failures} falha${failures > 1 ? 's' : ''}` : '');
-    trace.append(traceSummary);
-
-    const traceList = document.createElement('div');
-    traceList.className = 'agent-trace-list';
-    const hiddenCount = Math.max(0, target.activities.length - 12);
-    if (hiddenCount > 0) {
-      const note = document.createElement('div');
-      note.className = 'agent-step-note';
-      note.textContent = `+${hiddenCount} ações anteriores`;
-      traceList.append(note);
-    }
-    for (const activity of target.activities.slice(-12)) {
-      const item = document.createElement('div');
-      item.className = 'agent-step-item';
-      const step = document.createElement('button');
-      step.type = 'button';
-      step.className = `agent-step is-${activity.status}`;
-      step.setAttribute('aria-expanded', String(Boolean(activity.expanded)));
-      const dot = document.createElement('span');
-      dot.className = 'agent-step-dot';
-      dot.setAttribute('aria-hidden', 'true');
-      const chevron = document.createElement('span');
-      chevron.className = 'agent-step-chevron';
-      chevron.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span');
-      label.className = 'agent-step-label';
-      label.textContent = formatProgressStatus(redactSecretText(activity.label));
-      step.append(dot, label, chevron);
-      step.addEventListener('click', () => {
-        activity.expanded = !activity.expanded;
-        renderToolActivity(target, final);
-      });
-      item.append(step);
-      if (activity.expanded) {
-        const log = document.createElement('div');
-        log.className = 'agent-step-log';
-        const args = document.createElement('pre');
-        args.className = 'agent-step-log-content';
-        args.textContent = redactSecretText(JSON.stringify(activity.args, null, 2));
-        log.append(args);
-        if (activity.output) {
-          const output = document.createElement('pre');
-          output.className = 'agent-step-log-content';
-          output.textContent = redactSecretText(activity.output);
-          log.append(output);
-        } else if (activity.status === 'running') {
-          const pending = document.createElement('div');
-          pending.className = 'agent-step-log-pending';
-          pending.textContent = 'Ação em andamento';
-          log.append(pending);
-        }
-        item.append(log);
+  const traceList = document.createElement('div');
+  traceList.className = 'agent-trace-list';
+  for (const activity of target.activities) {
+    const item = document.createElement('div');
+    item.className = 'agent-step-item';
+    const step = document.createElement('button');
+    step.type = 'button';
+    step.className = `agent-step is-${activity.status}`;
+    step.setAttribute('aria-expanded', String(Boolean(activity.expanded)));
+    const dot = document.createElement('span');
+    dot.className = 'agent-step-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const chevron = document.createElement('span');
+    chevron.className = 'agent-step-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'agent-step-label';
+    label.textContent = formatProgressStatus(redactSecretText(activity.label));
+    step.append(dot, label, chevron);
+    step.addEventListener('click', () => {
+      target.traceExpanded = trace.open;
+      activity.expanded = !activity.expanded;
+      renderToolActivity(target, final);
+    });
+    item.append(step);
+    if (activity.expanded) {
+      const log = document.createElement('div');
+      log.className = 'agent-step-log';
+      const args = document.createElement('pre');
+      args.className = 'agent-step-log-content';
+      args.textContent = redactSecretText(JSON.stringify(activity.args, null, 2));
+      log.append(args);
+      if (activity.output) {
+        const output = document.createElement('pre');
+        output.className = 'agent-step-log-content';
+        output.textContent = redactSecretText(activity.output);
+        log.append(output);
+      } else if (activity.status === 'running') {
+        const pending = document.createElement('div');
+        pending.className = 'agent-step-log-pending';
+        pending.textContent = 'Ação em andamento';
+        log.append(pending);
       }
-      traceList.append(item);
+      item.append(log);
     }
-    trace.append(traceList);
-    container.append(trace);
+    traceList.append(item);
   }
 
   if (target.fileChanges.length > 0) {
@@ -1115,9 +1127,8 @@ function renderToolActivity(target: Streaming, final = false): void {
     const totalRemoved = target.fileChanges.reduce((sum, file) => sum + file.removed, 0);
     const head = document.createElement('div');
     head.className = 'tool-activity-head';
-    head.textContent = `${final ? 'Resumo das alterações' : 'Alterações'} (${target.fileChanges.length})`
-      + ` +${totalAdded} -${totalRemoved}`;
-    container.append(head);
+    head.textContent = `Alterações (${target.fileChanges.length}) +${totalAdded} -${totalRemoved}`;
+    traceList.append(head);
 
     const list = document.createElement('div');
     list.className = 'tool-change-list';
@@ -1142,15 +1153,25 @@ function renderToolActivity(target: Streaming, final = false): void {
         const summary = document.createElement('summary');
         summary.textContent = 'ver diff';
         const diff = document.createElement('pre');
-        diff.textContent = file.diff;
+        diff.textContent = redactSecretText(file.diff);
         details.append(summary, diff);
         item.append(details);
       }
 
       list.append(item);
     }
-    container.append(list);
+    traceList.append(list);
   }
+
+  if (target.activities.length === 0 && target.fileChanges.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-step-note';
+    empty.textContent = 'Nenhuma etapa de ferramenta registrada.';
+    traceList.append(empty);
+  }
+
+  trace.append(traceList);
+  container.append(trace);
 }
 
 function readFeedbackMap(): Record<string, MessageFeedback> {
@@ -1664,6 +1685,7 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
     runId: '',
     message,
     requestContext,
+    startedAt: performance.now(),
     article,
     body,
     statusEl,
@@ -1958,15 +1980,15 @@ function handleAgent(event: ChatAgentEvent): void {
 
   if (tool.type === 'cognition') {
     const detail = compactText(tool.detail, 94);
-    if ((tool.phase === 'execute' || tool.phase === 'verify') && detail) {
-      setLiveStatus(target, detail);
-    }
+    if (detail) setLiveStatus(target, detail);
   }
 }
 function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   if (result.runId && streaming.runId && result.runId !== streaming.runId) return;
   const current = streaming;
+  current.durationMs = Math.max(0, performance.now() - current.startedAt);
+  current.traceExpanded = false;
   current.runId = '';
   const noText = result.agent
     ? (result.agent.modifiedFiles.length > 0
@@ -2010,6 +2032,8 @@ function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
   if (event.runId && streaming.runId && event.runId !== streaming.runId) return;
   const current = streaming;
+  current.durationMs = Math.max(0, performance.now() - current.startedAt);
+  current.traceExpanded = false;
   current.article.classList.remove('streaming', 'is-thinking');
   current.article.classList.add('error');
   current.liveStatus = '';

@@ -761,10 +761,8 @@ async function main(): Promise<void> {
         cognition: 'off',
       }));
       const templates = getPromptTemplates();
-      const baseHead = templates.base.split('\n')[0] ?? '';
-      const codeHead = templates.codeMode.split('\n')[0] ?? '';
-      check('20.1 usa o prompt base novo', baseHead.length > 0 && system.includes(baseHead));
-      check('20.2 inclui o adendo do Modo Code', codeHead.length > 0 && system.includes(codeHead));
+      check('20.1 usa o prompt base novo', system.includes('Você é o Vaktor, assistente de desktop.'));
+      check('20.2 inclui o adendo do Modo Code', system.includes('Para criar ou editar arquivos, use'));
       check('20.3 substitui placeholders e informa o workdir',
         !system.includes('{{') && !system.includes('}}') && system.includes(root));
       check('20.4 não injeta os blocos antigos de modo/cognição',
@@ -1173,10 +1171,8 @@ async function main(): Promise<void> {
           admin: false,
         },
       });
-      const chatBaseHead = getPromptTemplates().base.split('\n')[0] ?? '';
       check('26.2 prompt do chat não injeta contexto local',
-        chatBaseHead.length > 0
-        && chatPrompt.includes(chatBaseHead)
+        chatPrompt.includes('Você é o Vaktor, assistente de desktop.')
         && chatPrompt.includes('web_search')
         && chatPrompt.includes('generate_image')
         && !chatPrompt.includes(root)

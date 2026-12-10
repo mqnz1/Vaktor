@@ -75,7 +75,42 @@ async function main(): Promise<void> {
     writeFileSync(join(root, 'src', 'needle.ts'), 'const needle = 1;\nconst other = 2;\n', 'utf8');
     const search = await executeTool('search', { query: 'needle' }, ctx);
     check('busca literal', search.ok && search.output.includes('src/needle.ts:1'));
-    check('respeita maxResults', (await executeTool('search', { query: 'const', maxResults: 1 }, ctx)).meta?.matches === 1);
+    const limitedSearch = await executeTool('search', { query: 'const', maxResults: 1 }, ctx);
+    check('respeita maxResults', limitedSearch.meta?.matches === 1 && limitedSearch.meta.total !== undefined && limitedSearch.meta.total >= 1);
+
+    const largePath = join(root, 'src', 'large.txt');
+    const largeLines = Array.from({ length: 90000 }, (_, index) => `linha ${index + 1} ${index === 89998 ? 'PE_NEEDLE' : 'texto comum'}`).join('\n');
+    writeFileSync(largePath, largeLines, 'utf8');
+    const largeCtx = makeContext({ maxFileBytes: 200000 });
+    const ranged = await executeTool('read_file', { path: 'src/large.txt', startLine: 89998, endLine: 90000 }, largeCtx);
+    check('read_file pagina arquivo maior que limite antigo', ranged.ok && ranged.output.includes('89998:') && ranged.meta?.total === 90000);
+    const largeSearch = await executeTool('search_code', { query: 'PE_NEEDLE', path: 'src/large.txt', contextLines: 1 }, largeCtx);
+    check('search_code busca arquivo maior que 1 MB', largeSearch.ok && largeSearch.output.includes('89999') && largeSearch.meta?.total === 1);
+
+    const pe = Buffer.alloc(0x240);
+    pe.writeUInt16LE(0x5a4d, 0);
+    pe.writeUInt32LE(0x80, 0x3c);
+    pe.writeUInt32LE(0x00004550, 0x80);
+    pe.writeUInt16LE(0x8664, 0x84);
+    pe.writeUInt16LE(1, 0x86);
+    pe.writeUInt16LE(240, 0x94);
+    pe.writeUInt16LE(0x20b, 0x98);
+    pe.writeBigUInt64LE(0x140000000n, 0x98 + 24);
+    pe.writeUInt32LE(16, 0x98 + 108);
+    const section = 0x98 + 240;
+    pe.write('.text', section, 'ascii');
+    pe.writeUInt32LE(16, section + 8);
+    pe.writeUInt32LE(0x1000, section + 12);
+    pe.writeUInt32LE(16, section + 16);
+    pe.writeUInt32LE(0x200, section + 20);
+    pe.set([0x48, 0x89, 0xd8, 0xc3], 0x200);
+    writeFileSync(join(root, 'sample.dll'), new Uint8Array(pe.buffer as ArrayBuffer, pe.byteOffset, pe.byteLength));
+    const inspected = await executeTool('inspect_pe', { path: 'sample.dll', rva: '0x1000' }, ctx);
+    check('inspect_pe mapeia headers e RVA', inspected.ok && inspected.output.includes('PE64') && inspected.output.includes('fileOffset=0x200'));
+    const disassembled = await executeTool('disassemble_pe', { path: 'sample.dll', rva: '0x1000', maxInstructions: 2 }, ctx);
+    check('disassemble_pe decodifica x64', disassembled.ok && disassembled.output.includes('mov') && disassembled.output.includes('ret'));
+    const badRva = await executeTool('disassemble_pe', { path: 'sample.dll', rva: '0x9000' }, ctx);
+    check('disassemble_pe recusa RVA fora da seção', !badRva.ok && badRva.meta?.errorCode === 'DISASSEMBLY_FAILED');
 
     // 5. apply_patch único
     const patched = await executeTool(
@@ -155,7 +190,8 @@ async function main(): Promise<void> {
     const badCommand = await executeTool('run_command', { label: 'rm-rf' }, ctx);
     check('recusa comando fora da allowlist', !badCommand.ok);
 
-    check('catálogo tem 23 ferramentas', TOOLS.length === 23);
+    check('catálogo tem 25 ferramentas', TOOLS.length === 25);
+    check('catálogo inclui ferramentas PE/DLL', TOOLS.some(tool => tool.name === 'inspect_pe') && TOOLS.some(tool => tool.name === 'disassemble_pe'));
     check('write_file exige leitura prévia', !(await executeTool(
       'write_file',
       { path: 'a.txt', content: 'sem leitura' },

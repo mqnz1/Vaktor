@@ -32,7 +32,7 @@ export async function buildElectron({ dev = false } = {}) {
     minify: !dev,
     legalComments: 'none',
     logLevel: 'info',
-    external: ['electron', 'sql.js', '@heyputer/puter.js', 'playwright-core', 'node-edge-tts'],
+    external: ['electron', 'sql.js', '@heyputer/puter.js', 'playwright-core', 'node-edge-tts', 'iced-x86'],
     banner: {
       js: "import { createRequire as __vaktorCreateRequire } from 'node:module'; const require = __vaktorCreateRequire(import.meta.url);",
     },

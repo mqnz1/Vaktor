@@ -187,8 +187,12 @@ function effectiveTools(options: AgentPromptOptions): readonly ToolSpec[] {
 
 function identityFor(options: AgentPromptOptions, chatMode: boolean): string {
   const custom = options.basePrompt?.trim();
-  if (custom) return custom;
   const templates = getPromptTemplates();
+  if (custom) {
+    const sharedToolProtocol = templates.base.split(/\r?\n/)
+      .find(line => line.startsWith('Quando houver ferramentas no contexto'));
+    return [custom, sharedToolProtocol].filter(Boolean).join('\n\n');
+  }
   return [templates.base, chatMode ? templates.chat : options.codeMode ? templates.codeMode : '']
     .filter(part => part.trim().length > 0)
     .join('\n\n');

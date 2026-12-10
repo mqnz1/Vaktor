@@ -54,6 +54,8 @@ const FILE_TOOLS = new Set([
   'delete_file',
   'search',
   'search_code',
+  'inspect_pe',
+  'disassemble_pe',
 ]);
 
 const TERMINAL_TOOLS = new Set([

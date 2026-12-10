@@ -2257,8 +2257,18 @@ select.settings-value {
 }
 
 .settings-actions {
-  justify-content: flex-start;
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+
+.settings-action-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .api-pool-textarea {
@@ -3251,7 +3261,9 @@ select.settings-value {
 }
 
 .status-line {
-  display: inline-flex;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 7px;
   min-height: 18px;
@@ -3262,7 +3274,9 @@ select.settings-value {
 }
 
 .status-line .status-text {
-  display: inline-block;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: min(72vw, 520px);
   overflow: hidden;
   color: #b4b4ba;
@@ -3382,7 +3396,7 @@ select.settings-value {
 }
 
 .agent-trace-summary::before {
-  content: '›';
+  content: '>';
   display: inline-block;
   margin-right: 6px;
   color: #6f6f76;
@@ -3397,7 +3411,10 @@ select.settings-value {
 .agent-trace-list {
   display: grid;
   gap: 4px;
+  max-height: 250px;
   padding: 0 9px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .agent-step-item {

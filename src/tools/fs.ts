@@ -9,7 +9,11 @@
 // =============================================================
 import {
   existsSync,
+  createReadStream,
   mkdirSync,
+  openSync,
+  closeSync,
+  readSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -17,6 +21,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolContext, ToolResult, ToolSpec } from './types.js';
 import type { PendingConfirm } from '../agent/types.js';
@@ -332,14 +337,18 @@ export const listDirTool: ToolSpec = {
 
 export const readFileTool: ToolSpec = {
   name: 'read_file',
-  description: 'Lê um arquivo de texto com numeração de linhas.',
+  description: 'Lê arquivos de texto por faixa numerada, inclusive arquivos grandes; informe startLine/endLine para páginas.',
   parameters: {
     path: 'arquivo relativo ao projeto',
     start: 'linha inicial 1-based (opcional)',
     end: 'linha final 1-based (opcional)',
+    startLine: 'alias de start para leitura paginada',
+    endLine: 'alias de end para leitura paginada',
+    byteOffset: 'posição inicial em bytes para arquivos minificados ou linhas gigantes',
+    byteLength: 'quantidade máxima de bytes a ler, limitada a 65536',
   },
   destructive: false,
-  run: (args, ctx) => {
+  run: async (args, ctx) => {
     try {
       const input = pathArg(args);
       if (!input) return fail('path obrigatório');
@@ -347,22 +356,53 @@ export const readFileTool: ToolSpec = {
       const rel = relativeToWorkdir(ctx.workdir, absolute);
       if (isBlockedRead(rel)) return fail(`leitura bloqueada por segurança: ${rel}`);
 
-      const text = readTextFile(absolute, ctx.maxFileBytes);
-      const lines = text.split(/\r?\n/);
-      const start = clamp(Math.floor(getNumber(args, 'start', 1)), 1, Math.max(1, lines.length));
-      const end = clamp(
-        Math.floor(getNumber(args, 'end', Math.min(lines.length, start + 1999))),
-        start,
-        Math.min(lines.length, start + 1999),
+      const info = statSync(absolute);
+      if (!info.isFile()) return fail('não é um arquivo regular');
+      const fd = openSync(absolute, 'r');
+      const probe = new Uint8Array(new ArrayBuffer(Math.min(8192, info.size)));
+      try { readSync(fd, probe, 0, probe.length, 0); } finally { closeSync(fd); }
+      if (probe.includes(0)) return fail('arquivo binário; use inspect_pe para binários PE');
+      const byteOffset = Math.floor(getNumber(args, 'byteOffset', -1));
+      if (byteOffset >= 0) {
+        const offset = Math.min(byteOffset, info.size);
+        const length = Math.min(
+          Math.floor(getNumber(args, 'byteLength', 16000)),
+          65536,
+          info.size - offset,
+          Math.max(1000, ctx.maxOutputChars),
+        );
+        const byteFd = openSync(absolute, 'r');
+        const bytes = new Uint8Array(new ArrayBuffer(length));
+        try { readSync(byteFd, bytes, 0, length, offset); } finally { closeSync(byteFd); }
+        const nextOffset = offset + length < info.size ? offset + length : undefined;
+        ctx.readPaths.add(absolute);
+        return ok(
+          `Bytes ${offset}-${offset + length} de ${info.size}${nextOffset !== undefined ? `; próxima página: byteOffset=${nextOffset}` : ''}\n${Buffer.from(bytes).toString('utf8')}`,
+          { bytes: length, total: info.size, ...(nextOffset !== undefined ? { nextOffset } : {}) },
+        );
+      }
+      const requestedStart = Math.max(1, Math.floor(getNumber(args, 'startLine', getNumber(args, 'start', 1))));
+      const requestedEnd = Math.max(requestedStart, Math.floor(getNumber(args, 'endLine', getNumber(args, 'end', requestedStart + 199))));
+      const start = Math.min(requestedStart, requestedStart + 199);
+      const end = Math.min(requestedEnd, start + 199);
+      const selected: string[] = [];
+      let totalLines = 0;
+      const lines = createInterface({ input: createReadStream(absolute, { encoding: 'utf8' }), crlfDelay: Infinity });
+      for await (const line of lines) {
+        totalLines++;
+        if (totalLines >= start && totalLines <= end) {
+          const safeLine = line.length > 1200 ? `${line.slice(0, 1200)} [linha longa truncada]` : line;
+          selected.push(`${String(totalLines).padStart(6, ' ')}: ${safeLine}`);
+        }
+      }
+      const nextLine = end < totalLines ? end + 1 : undefined;
+      const output = truncateOutput(
+        `Linhas ${start}-${Math.min(end, totalLines)} de ${totalLines}${nextLine ? `; próxima faixa: startLine=${nextLine}` : ''}\n${selected.join('\n')}`,
+        Math.min(ctx.maxOutputChars, 24000),
+        'start',
       );
-
-      const selected = lines.slice(start - 1, end).map((line, index) => {
-        const number = String(start + index).padStart(6, ' ');
-        return `${number}: ${line}`;
-      });
-      const output = truncateOutput(selected.join('\n'), ctx.maxOutputChars, 'start');
       ctx.readPaths.add(absolute);
-      return ok(output, { bytes: statSync(absolute).size });
+      return ok(output, { bytes: info.size, matches: selected.length, total: totalLines, ...(nextLine !== undefined ? { nextOffset: nextLine } : {}) });
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
@@ -371,7 +411,7 @@ export const readFileTool: ToolSpec = {
 
 export const writeFileTool: ToolSpec = {
   name: 'write_file',
-  description: 'Cria ou sobrescreve um arquivo de texto (requer confirmação).',
+  description: 'Cria ou sobrescreve arquivo de texto (requer confirmação); use nome limpo sem _ inicial por padrão e remova scripts temporários descartáveis ao concluir.',
   parameters: {
     path: 'arquivo relativo ao projeto',
     content: 'conteúdo completo do arquivo',

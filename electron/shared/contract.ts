@@ -36,6 +36,13 @@ export type AgentEventPayload =
         added?: number;
         removed?: number;
         diff?: string;
+        total?: number;
+        nextOffset?: number;
+        errorCode?: string;
+        rva?: number;
+        va?: string;
+        fileOffset?: number;
+        section?: string;
       };
     }
   | { type: 'verify_start'; command: string }

@@ -2,7 +2,8 @@
 // Busca textual no projeto — implementação recursiva em TypeScript puro,
 // sem ripgrep e sem dependências externas.
 // =============================================================
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, readdirSync, statSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { basename, resolve } from 'node:path';
 import type { ToolResult, ToolSpec } from './types.js';
 import { clamp, getBoolean, getNumber, getString } from './args.js';
@@ -53,6 +54,7 @@ interface SearchHit {
   file: string;
   line: number;
   text: string;
+  context: string[];
 }
 
 export const searchTool: ToolSpec = {
@@ -64,9 +66,12 @@ export const searchTool: ToolSpec = {
     glob: 'filtro de arquivos, ex.: "**/*.ts" (padrão)',
     regex: 'true para tratar query como regex',
     maxResults: 'máximo de resultados (1-100, padrão: 100)',
+    maxMatches: 'alias de maxResults para limitar cada página',
+    contextLines: 'linhas anteriores de contexto (0-5)',
+    matchOffset: 'posição inicial para paginação, 0-based',
   },
   destructive: false,
-  run: (args, ctx) => {
+  run: async (args, ctx) => {
     try {
       const query = getString(args, 'query', false)
         ?? getString(args, 'pattern', false)
@@ -81,10 +86,12 @@ export const searchTool: ToolSpec = {
       const glob = getString(args, 'glob', false) ?? getString(args, 'include', false) ?? '**/*';
       const useRegex = getBoolean(args, 'regex', false);
       const maxResults = clamp(
-        Math.floor(getNumber(args, 'maxResults', getNumber(args, 'max_results', getNumber(args, 'limit', 100)))),
+        Math.floor(getNumber(args, 'maxMatches', getNumber(args, 'maxResults', getNumber(args, 'max_results', getNumber(args, 'limit', 100))))),
         1,
         100,
       );
+      const contextLines = clamp(Math.floor(getNumber(args, 'contextLines', 0)), 0, 5);
+      const matchOffset = Math.max(0, Math.floor(getNumber(args, 'matchOffset', 0)));
 
       let matcher: RegExp;
       if (useRegex) {
@@ -103,11 +110,11 @@ export const searchTool: ToolSpec = {
       const rootStat = statSync(root);
 
       const hits: SearchHit[] = [];
+      let totalMatches = 0;
       let filesScanned = 0;
       const maxFiles = 5000;
 
-      const inspectFile = (absolute: string): void => {
-        if (hits.length >= maxResults) return;
+      const inspectFile = async (absolute: string): Promise<void> => {
         if (filesScanned >= maxFiles) return;
 
         const rel = relativeToWorkdir(ctx.workdir, absolute);
@@ -121,49 +128,61 @@ export const searchTool: ToolSpec = {
         } catch {
           return;
         }
-        if (!stat.isFile() || stat.size > Math.min(ctx.maxFileBytes, 1024 * 1024)) return;
+        if (!stat.isFile()) return;
 
         filesScanned++;
-        const buffer = readFileSync(absolute);
-        if (buffer.subarray(0, Math.min(4096, buffer.length)).includes(0)) return;
-
-        const lines = buffer.toString('utf8').split(/\r?\n/);
-        for (let index = 0; index < lines.length; index++) {
-          const line = lines[index] ?? '';
+        const fd = createReadStream(absolute);
+        const probe = new Uint8Array(new ArrayBuffer(4096));
+        let probeLength = 0;
+        const iterator = createInterface({ input: fd, crlfDelay: Infinity });
+        let index = 0;
+        const previous: string[] = [];
+        for await (const line of iterator) {
+          index++;
+          if (probeLength < probe.length) {
+            const sample = new TextEncoder().encode(line).subarray(0, probe.length - probeLength);
+            probe.set(sample, probeLength);
+            probeLength += sample.length;
+            if (probe.subarray(0, probeLength).includes(0)) { iterator.close(); return; }
+          }
           matcher.lastIndex = 0;
           if (matcher.test(line)) {
-            hits.push({ file: rel, line: index + 1, text: line.trim().slice(0, 240) });
-            if (hits.length >= maxResults) return;
+            if (totalMatches >= matchOffset && hits.length < maxResults) {
+              hits.push({ file: rel, line: index, text: line.trim().slice(0, 240), context: contextLines > 0 ? previous.slice(-contextLines) : [] });
+            }
+            totalMatches++;
           }
+          if (contextLines > 0) { previous.push(line.trim().slice(0, 240)); if (previous.length > contextLines) previous.shift(); }
         }
       };
 
-      const walk = (absolute: string): void => {
-        if (hits.length >= maxResults || filesScanned >= maxFiles) return;
+      const walk = async (absolute: string): Promise<void> => {
+        if (filesScanned >= maxFiles) return;
         const entries = readdirSync(absolute, { withFileTypes: true })
           .filter(entry => !entry.isSymbolicLink())
           .sort((a, b) => a.name.localeCompare(b.name));
 
         for (const entry of entries) {
-          if (hits.length >= maxResults || filesScanned >= maxFiles) return;
+          if (filesScanned >= maxFiles) return;
           const full = resolve(absolute, entry.name);
           if (entry.isDirectory()) {
             if (IGNORED_DIRS.has(entry.name)) continue;
-            walk(full);
+            await walk(full);
           } else if (entry.isFile()) {
-            inspectFile(full);
+            await inspectFile(full);
           }
         }
       };
 
-      if (rootStat.isDirectory()) walk(root);
-      else inspectFile(root);
+      if (rootStat.isDirectory()) await walk(root);
+      else await inspectFile(root);
 
-      const output = hits.map(hit => `${hit.file}:${hit.line}: ${hit.text}`).join('\n');
+      const output = hits.map(hit => `${hit.context.map(line => `  ${line}`).join('\n')}${hit.context.length ? '\n' : ''}${hit.file}:${hit.line}: ${hit.text}`).join('\n');
+      const nextOffset = matchOffset + hits.length < totalMatches ? matchOffset + hits.length : undefined;
       return {
         ok: true,
-        output: truncateOutput(output || '(nenhum resultado)', ctx.maxOutputChars, 'start'),
-        meta: { matches: hits.length },
+        output: truncateOutput(`Correspondências ${matchOffset + 1}-${matchOffset + hits.length} de ${totalMatches}${nextOffset !== undefined ? `; próxima página: matchOffset=${nextOffset}` : ''}\n${output || '(nenhum resultado)'}`, Math.min(ctx.maxOutputChars, 24000), 'start'),
+        meta: { matches: hits.length, total: totalMatches, ...(nextOffset !== undefined ? { nextOffset } : {}) },
       };
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));

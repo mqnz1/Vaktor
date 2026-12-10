@@ -830,15 +830,6 @@ export async function runAgent(
         verificationSummary = wantVerify
           ? 'Nenhum comando de verificação detectado; validação crítica final aplicada.'
           : 'Verificação não exigida para esta resposta.';
-        if (wantVerify && cognitiveEnabled && workingMemory) {
-          emit({
-            type: 'cognition',
-            phase: 'verify',
-            route: 'deep',
-            detail: verificationSummary,
-            memory: memorySnapshot(workingMemory),
-          });
-        }
       } else {
         verifyRan = true;
         if (verifyAttempts >= options.verifyMaxAttempts) {

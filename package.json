@@ -133,6 +133,7 @@
     "blessed": "^0.1.81",
     "chalk": "^5.3.0",
     "dotenv": "^16.4.5",
+    "iced-x86": "^1.22.0",
     "ink": "^4.4.1",
     "ink-text-input": "^5.0.1",
     "node-edge-tts": "^1.2.12",

@@ -859,11 +859,18 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       const overlay = document.getElementById('settings-overlay');
       const rect = panel?.getBoundingClientRect();
       const styles = overlay ? getComputedStyle(overlay) : null;
+      const actionPair = document.querySelector('.settings-action-pair');
+      const actionPairStyle = actionPair ? getComputedStyle(actionPair) : null;
       return {
         open: panel?.hidden === false && overlay?.hidden === false,
         version: document.getElementById('settings-version')?.textContent ?? '',
         budget: document.getElementById('settings-budget')?.value ?? '',
         hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
+        settingsActionsPaired: Boolean(actionPair?.querySelector('#settings-discord')
+          && actionPair.querySelector('#settings-reload')
+          && actionPairStyle?.display === 'flex'
+          && actionPairStyle.flexWrap === 'wrap'
+          && actionPairStyle.alignItems === 'center'),
         externalApiFileButtons: ['api-open-file', 'api-reload-file']
           .filter(id => document.getElementById(id)).length,
         centered: Boolean(rect)
@@ -1457,6 +1464,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && String(settingsCheck.backdrop).includes('blur(10px)')
       && String(settingsCheck.background).includes('rgba(9, 9, 11, 0.65)')
       && Boolean(settingsCheck.hasApiEditorButton)
+      && Boolean(settingsCheck.settingsActionsPaired)
       && Number(settingsCheck.externalApiFileButtons) === 0
       && String(settingsCheck.budget) === ''
       && Boolean(budgetCheck.ok)

@@ -12,6 +12,7 @@ import {
   writeFileTool,
 } from './fs.js';
 import { searchCodeTool, searchTool } from './search.js';
+import { disassemblePeTool, inspectPeTool } from './pe.js';
 import { gitDiffTool, gitStatusTool, runCommandTool } from './shell.js';
 import { webFetchTool, webSearchTool } from './web.js';
 import { npmInstallTool } from './packages.js';
@@ -33,6 +34,8 @@ export const TOOLS: readonly ToolSpec[] = [
   deleteFileTool,
   searchTool,
   searchCodeTool,
+  inspectPeTool,
+  disassemblePeTool,
   runCommandTool,
   gitStatusTool,
   gitDiffTool,
