@@ -145,6 +145,8 @@ export interface AgentOptions {
   model?: string;
   provider?: ProviderId;
   systemPrompt?: string;
+  pinnedUserFacts?: string;
+  contextWindowTokens?: number;
   codeMode?: boolean;
   chatMode?: boolean;
   allowedTools?: string[];

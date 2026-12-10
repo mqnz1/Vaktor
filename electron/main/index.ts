@@ -1995,19 +1995,20 @@ if (!app.requestSingleInstanceLock()) {
     void reloadCustomProviders();
     const engineTask = Promise.resolve().then(() => initEngine());
     await createWindow();
-    void preloadPromptTemplates()
+    const promptTask = preloadPromptTemplates()
       .then(templates => {
         for (const warning of templates.warnings) settings.appendLog('vaktor', warning);
         settings.appendLog(
           'vaktor',
-          `prompts: base=${templates.base.length} code=${templates.codeMode.length} caracteres`,
+          `SYSP.md: base=${templates.base.length} chat=${templates.chat.length} code=${templates.codeMode.length} caracteres`,
         );
       })
       .catch(error => {
         settings.appendLog('vaktor', `prompts: falha no preload (${error instanceof Error ? error.message : String(error)})`);
+        if (isSmoke) throw error;
       });
     if (isSmoke) {
-      await engineTask;
+      await Promise.all([engineTask, promptTask]);
       win?.showInactive();
       if (win) await runSmoke(win);
     } else {

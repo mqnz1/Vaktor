@@ -16,6 +16,7 @@ import {
 } from './budget.js';
 import {
   assessContextUsage,
+  collectExplicitUserFacts,
   compactContext,
   isContextLengthExceeded,
   pruneOldToolOutputs,
@@ -132,11 +133,11 @@ try {
   }));
   const compactMessages: ChatMessage[] = [
     { role: 'system', content: 'regras do sistema', timestamp: 1 },
-    { role: 'user', content: 'objetivo: corrigir src/a.ts', timestamp: 2 },
+    { role: 'user', content: 'Correção: o arquivo correto é src/a.ts; nunca use src/old.ts.', timestamp: 2 },
     { role: 'assistant', content: 'vou inspecionar src/a.ts e rodar os testes', timestamp: 3 },
     {
       role: 'user',
-      content: `## TOOL RESULT (read_file)\noutput:\n${'x'.repeat(8000)}\nerror: falhou ao ler src/a.ts`,
+      content: `## TOOL RESULT (read_file)\ntarget: src/a.ts\noutput:\n${'x'.repeat(8000)}\nerror: falhou ao ler src/a.ts`,
       timestamp: 4,
     },
     ...recent,
@@ -146,12 +147,24 @@ try {
     windowTokens: 1000,
     reservedOutputTokens: 100,
   });
-  check('compactor estima ocupação da janela', usage.tokens > usage.thresholdTokens && usage.overThreshold);
+  check('compactor estima ocupação sobre a janela total',
+    usage.thresholdTokens === 820 && usage.tokens > usage.thresholdTokens && usage.overThreshold);
 
-  const pruned = pruneOldToolOutputs(compactMessages, 12);
-  check('camada 1 poda tool result antigo', pruned.pruned >= 1
-    && pruned.messages.some(message => message.content.includes('saída antiga compactada'))
+  const pruned = pruneOldToolOutputs(compactMessages, 3);
+  check('camada 2 poda saída antiga com ferramenta e alvo', pruned.pruned >= 1
+    && pruned.messages.some(message => message.content.includes('Saída anterior de read_file (src/a.ts) omitida'))
     && pruned.messages[pruned.messages.length - 1]?.content === 'continue a tarefa em src/a.ts');
+
+  const belowPruneThreshold = compactContext([
+    { role: 'system', content: 'regras', timestamp: 1 },
+    { role: 'user', content: 'pedido antigo', timestamp: 2 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: src/large.cs\n${'x'.repeat(8000)}`, timestamp: 3 },
+    { role: 'user', content: 'pedido atual', timestamp: 4 },
+  ], { windowTokens: 20_000, reservedOutputTokens: 1000 });
+  check('não poda nem resume abaixo de 65%',
+    belowPruneThreshold.before.percent < 65
+    && !belowPruneThreshold.compacted
+    && belowPruneThreshold.messages[2]?.content.includes('x'.repeat(100)) === true);
 
   const compacted = compactContext(compactMessages, {
     windowTokens: 1000,
@@ -165,26 +178,56 @@ try {
     && compacted.messages.some(message => message.content.includes('Contexto compactado automaticamente'))
     && compacted.messages[compacted.messages.length - 1]?.content === 'continue a tarefa em src/a.ts'
     && compacted.after.tokens < compacted.before.tokens);
+  check('compactação preserva literalmente correções do usuário',
+    compacted.messages.some(message => message.content.includes('Correção: o arquivo correto é src/a.ts; nunca use src/old.ts.')));
+
+  const pinnedFacts = '## Fatos e correções explícitas do usuário\n- Nome correto: MRRbr.exe. Nunca use OldGame.exe.';
+  const compactedWithPinnedFacts = compactContext([
+    { role: 'system', content: 'regras do sistema', timestamp: 1 },
+    { role: 'system', content: pinnedFacts, timestamp: 2 },
+    ...compactMessages.slice(1),
+  ], {
+    windowTokens: 1000,
+    reservedOutputTokens: 100,
+    forceSummary: true,
+    summaryText: 'Objetivo recente preservado.',
+  });
+  check('compactação mantém intactos fatos fixados antes do resumo',
+    compactedWithPinnedFacts.messages.some(message => message.content === pinnedFacts));
+  const explicitFacts = collectExplicitUserFacts([
+    { role: 'user', content: 'O arquivo correto é game.exe. Nunca assuma OldGame.exe. Use sempre o nome confirmado.' },
+  ]);
+  check('memória fixa retém nomes e correções confirmados',
+    explicitFacts.some(fact => fact.includes('game.exe'))
+    && explicitFacts.some(fact => fact.includes('OldGame.exe'))
+    && explicitFacts.some(fact => fact.includes('nome confirmado')));
 
   const recentToolMessages: ChatMessage[] = [
     { role: 'system', content: 'regras', timestamp: 1 },
-    { role: 'user', content: `## TOOL RESULT (read_file)\n${'a'.repeat(5000)}`, timestamp: 2 },
+    { role: 'user', content: 'pedido 1', timestamp: 2 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: a.cs\n${'a'.repeat(5000)}`, timestamp: 3 },
     { role: 'assistant', content: 'turno 1', timestamp: 3 },
-    { role: 'user', content: `## TOOL RESULT (read_file)\n${'b'.repeat(5000)}`, timestamp: 4 },
+    { role: 'user', content: 'pedido 2', timestamp: 4 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: b.cs\n${'b'.repeat(5000)}`, timestamp: 5 },
     { role: 'assistant', content: 'turno 2', timestamp: 5 },
-    { role: 'user', content: `## TOOL RESULT (read_file)\n${'c'.repeat(5000)}`, timestamp: 6 },
+    { role: 'user', content: 'pedido 3', timestamp: 6 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: c.cs\n${'c'.repeat(5000)}`, timestamp: 7 },
     { role: 'assistant', content: 'turno 3', timestamp: 7 },
-    { role: 'user', content: `## TOOL RESULT (read_file)\n${'d'.repeat(5000)}`, timestamp: 8 },
+    { role: 'user', content: 'pedido 4', timestamp: 8 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: d.cs\n${'d'.repeat(5000)}`, timestamp: 9 },
     { role: 'assistant', content: 'turno 4', timestamp: 9 },
-    { role: 'user', content: `## TOOL RESULT (read_file)\n${'y'.repeat(5000)}\nerror: recente`, timestamp: 10 },
+    { role: 'user', content: `## TOOL RESULT (read_file)\ntarget: latest.cs\n${'y'.repeat(5000)}\nerror: recente`, timestamp: 10 },
     { role: 'assistant', content: 'quase lá', timestamp: 11 },
-    { role: 'user', content: 'continue', timestamp: 12 },
+    { role: 'user', content: 'pedido atual', timestamp: 12 },
   ];
-  const recentPruned = pruneOldToolOutputs(recentToolMessages, 2);
-  check('prune preserva tool result recente',
+  const recentPruned = pruneOldToolOutputs(recentToolMessages, 3);
+  check('poda mantém intactas saídas dos três turnos mais recentes',
     recentPruned.messages.some(message => message.content.includes('y'.repeat(100)))
-    && recentPruned.messages.some(message => message.content.includes('saída antiga compactada'))
-    && recentPruned.pruned >= 1);
+    && recentPruned.messages.some(message => message.content.includes('Saída anterior de read_file (a.cs) omitida'))
+    && recentPruned.messages.some(message => message.content.includes('Saída anterior de read_file (b.cs) omitida'))
+    && !recentPruned.messages.some(message => message.content.includes('Saída anterior de read_file (c.cs) omitida'))
+    && !recentPruned.messages.some(message => message.content.includes('Saída anterior de read_file (d.cs) omitida'))
+    && !recentPruned.messages.some(message => message.content.includes('Saída anterior de read_file (latest.cs) omitida')));
 
   check('detecta erro de limite de contexto',
     isContextLengthExceeded(Object.assign(new Error('context length exceeded'), { status: 400 }))

@@ -28,6 +28,13 @@ import {
 import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
 import { estimateComplexity } from '../thinking/index.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap, selectContext } from '../context/index.js';
+import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  TOOL_OUTPUT_PRUNE_THRESHOLD,
+  buildExplicitUserFacts,
+  estimateMessageTokens,
+  estimatePayloadTokens,
+} from '../context/compactor.js';
 import { loadProjectInstructions } from '../memory/index.js';
 import { loadResources } from '../resources/index.js';
 import { loadSecurityProfile } from '../security/index.js';
@@ -68,8 +75,6 @@ import {
 } from './code-quality.js';
 import { CHAT_MODE_WRITE_REPLY } from './intent.js';
 
-const MAX_TOOL_HISTORY_CHARS = 60_000;
-
 function cloneAllowed(commands: readonly AllowedCommand[]): AllowedCommand[] {
   return commands.map(command => ({ label: command.label, bin: command.bin, args: [...command.args] }));
 }
@@ -77,7 +82,6 @@ function cloneAllowed(commands: readonly AllowedCommand[]): AllowedCommand[] {
 function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
   return history
     .filter(message => message.role !== 'system')
-    .slice(-40)
     .map(message => ({
       role: message.role === 'tool' ? 'user' : message.role,
       content: message.content,
@@ -126,39 +130,34 @@ function userConstraints(messages: readonly ChatMessage[]): string[] {
 }
 
 function compactToolResult(content: string): string {
-  const critical = content
-    .split(/\r?\n/)
-    .filter(line => /erro|error|failed|falhou|exit\s+[1-9]|^diff --git|^\+\+\+|^---|^@@|^\+|^-|caminho|path|arquivo|file/i.test(line))
-    .slice(0, 30)
-    .join('\n')
-    .slice(0, 1800);
-  return critical
-    ? `## TOOL RESULT\n[resultado antigo compactado; trechos críticos preservados. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]\n${critical}`
-    : '## TOOL RESULT\n[resultado antigo omitido para economizar contexto. Para detalhes atuais, releia o arquivo com read_file/search_code/list_files.]';
+  const lines = content.split(/\r?\n/);
+  const header = lines[0] ?? '## TOOL RESULT';
+  const name = /^## TOOL RESULT \(([^)]+)\)/.exec(header)?.[1] ?? 'ferramenta';
+  const target = lines.find(line => line.startsWith('target: '))?.slice(8).trim();
+  const label = target ? `${name} (${target})` : name;
+  return `${header}\n[Saída anterior de ${label} omitida para economizar contexto — releia se necessário]`;
 }
 
-function trimToolHistoryInternal(messages: ChatMessage[]): boolean {
-  let total = messages.reduce((sum, message) => sum + message.content.length, 0);
-  if (total <= MAX_TOOL_HISTORY_CHARS) return false;
+function trimToolHistoryInternal(messages: ChatMessage[], contextWindowTokens: number): boolean {
+  let totalTokens = estimatePayloadTokens(messages);
+  const pruneLimitTokens = contextWindowTokens * TOOL_OUTPUT_PRUNE_THRESHOLD;
+  if (totalTokens <= pruneLimitTokens) return false;
 
-  const toolIndexes = messages
+  const userTurnIndexes = messages
     .map((message, index) => ({ message, index }))
-    .filter(item => item.message.role === 'user' && item.message.content.startsWith('## TOOL RESULT'))
+    .filter(item => item.message.role === 'user' && !item.message.content.startsWith('## TOOL RESULT'))
     .map(item => item.index);
-  const protectedToolIndexes = new Set(
-    toolIndexes.slice(-4).filter(index => index >= Math.max(0, messages.length - 16)),
-  );
-  const recentCutoff = Math.max(0, messages.length - 8);
+  const recentTurnStart = userTurnIndexes.length > 3 ? userTurnIndexes[userTurnIndexes.length - 3] ?? 0 : 0;
+  if (recentTurnStart === 0) return false;
 
   let changed = false;
-  for (let index = 0; index < messages.length && total > MAX_TOOL_HISTORY_CHARS; index++) {
-    if (index >= recentCutoff || protectedToolIndexes.has(index)) continue;
+  for (let index = 0; index < recentTurnStart && totalTokens > pruneLimitTokens; index++) {
     const message = messages[index];
-    if (!message || message.role !== 'user') continue;
-    if (!message.content.startsWith('## TOOL RESULT')) continue;
+    if (!message || !message.content.startsWith('## TOOL RESULT')) continue;
+    if (message.content.length <= 1200) continue;
     const replacement = compactToolResult(message.content);
     if (replacement.length >= message.content.length) continue;
-    total -= message.content.length - replacement.length;
+    totalTokens -= estimateMessageTokens(message) - estimateMessageTokens({ ...message, content: replacement });
     messages[index] = { ...message, content: replacement };
     changed = true;
   }
@@ -243,12 +242,16 @@ export async function runAgent(
   const workdir = options.workdir;
   // 0 (ou inválido) = sem limite: execução contínua até concluir a tarefa,
   // travar em chamadas repetidas sem progresso ou o usuário cancelar.
-  // Valores finitos só atuam como trava explícita de chamadores como os
-  // workers do orquestrador.
+  // O Modo Code não recebe tetos por turno; outros chamadores podem definir
+  // limites explícitos, por exemplo os workers do orquestrador.
   const rawMaxIterations = Math.floor(options.maxIterations);
-  const maxIterations = Number.isFinite(rawMaxIterations) && rawMaxIterations > 0 ? rawMaxIterations : 0;
+  const maxIterations = options.codeMode === true
+    ? 0
+    : Number.isFinite(rawMaxIterations) && rawMaxIterations > 0 ? rawMaxIterations : 0;
   const rawMaxToolCalls = Math.floor(options.maxToolCalls);
-  const maxToolCalls = Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
+  const maxToolCalls = options.codeMode === true
+    ? 0
+    : Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
   const permissions = normalizeToolPermissions(options.permissions);
@@ -320,6 +323,10 @@ export async function runAgent(
     ...(security ? { security } : {}),
     ...(jailbreak ? { jailbreak } : {}),
     ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
+    pinnedUserFacts: options.pinnedUserFacts ?? buildExplicitUserFacts([
+      ...history,
+      { role: 'user', content: input },
+    ]),
     ...(allowedTools !== undefined ? { allowedTools } : {}),
     ...(extraTools.length > 0 ? { extraTools } : {}),
     tools: toolset,
@@ -562,8 +569,10 @@ export async function runAgent(
   };
 
   const compactHistory = (): void => {
-    const changed = trimToolHistoryInternal(messages);
-    if (changed) seenCalls.clear();
+    const changed = trimToolHistoryInternal(
+      messages,
+      Math.max(1000, options.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS),
+    );
     if (!changed || !cognitiveEnabled) return;
     emit({
       type: 'cognition',
@@ -755,7 +764,7 @@ export async function runAgent(
     }
 
     if (parsed.calls.length === 0) {
-      emit({ type: 'status', text: 'consolidando a resposta' });
+      emit({ type: 'status', text: 'Consolidando a resposta' });
       let finalText = (parsed.rest || assistantText).trim();
       if (!finalText) finalText = 'Não consegui produzir uma resposta final.';
 
@@ -1077,19 +1086,8 @@ export async function runAgent(
     }
 
     if (stuckTool) {
-      const stuckFiles = collectModifiedFiles(traces);
-      const stuckFailed = traces.filter(trace => !trace.ok).length;
-      const stuckSummary = [
-        lastText.trim(),
-        '',
-        'Resumo até aqui:',
-        `- Objetivo: ${input.replace(/\s+/g, ' ').trim().slice(0, 300)}`,
-        `- Arquivos criados/alterados: ${stuckFiles.length > 0 ? stuckFiles.join(', ') : '(nenhum)'}`,
-        `- Ferramentas executadas: ${traces.length}${stuckFailed > 0 ? ` (${stuckFailed} com falha)` : ''}`,
-        '- Pendente: continuar a tarefa a partir do estado atual do workspace; releia os arquivos alterados antes de seguir.',
-      ].filter(line => line.trim().length > 0).join('\n');
       return finish(
-        stuckSummary,
+        lastText.trim() || 'A mesma chamada de ferramenta se repetiu sem avanço. Interrompi o loop para evitar repetir a ação.',
         `Loop travado: ${stuckTool} foi chamada repetidamente sem progresso; execução interrompida.`,
       );
     }
@@ -1113,12 +1111,12 @@ export async function runAgent(
         name: call.name,
         args: call.args,
         ok: result.ok,
-        preview: result.output.replace(/\s+/g, ' ').trim().slice(0, 180),
+        preview: result.output.trim().slice(0, 6000),
         ...(result.meta ? { meta: result.meta } : {}),
       });
       messages.push({
         role: 'user',
-        content: formatToolResult(call.name, result),
+        content: formatToolResult(call.name, result, call.args),
         timestamp: Date.now(),
       });
       compactHistory();
@@ -1184,16 +1182,5 @@ export async function runAgent(
     }
   }
 
-  const limitFiles = collectModifiedFiles(traces);
-  const failedTraces = traces.filter(trace => !trace.ok).length;
-  const limitSummary = [
-    lastText.trim(),
-    '',
-    'Resumo até aqui:',
-    `- Objetivo: ${input.replace(/\s+/g, ' ').trim().slice(0, 300)}`,
-    `- Arquivos criados/alterados: ${limitFiles.length > 0 ? limitFiles.join(', ') : '(nenhum)'}`,
-    `- Ferramentas executadas: ${traces.length}${failedTraces > 0 ? ` (${failedTraces} com falha)` : ''}`,
-    '- Pendente: continuar a tarefa a partir do estado atual do workspace; releia os arquivos alterados antes de seguir.',
-  ].filter(line => line.trim().length > 0).join('\n');
-  return finish(limitSummary, `Limite de ${iterations} etapas atingido; execução interrompida para continuar depois.`);
+  return finish(lastText);
 }

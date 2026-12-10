@@ -25,6 +25,15 @@ function normalizeStatus(value: string): string {
     .trim();
 }
 
+export function formatProgressStatus(value: string): string {
+  const text = normalizeStatus(value);
+  if (!text) return '';
+  const chars = Array.from(text);
+  const firstLetter = chars.findIndex(char => /\p{L}/u.test(char));
+  if (firstLetter >= 0) chars[firstLetter] = chars[firstLetter]!.toLocaleUpperCase('pt-BR');
+  return chars.join('');
+}
+
 function limitStatus(value: string, limit = MAX_STATUS_CHARS): string {
   const text = normalizeStatus(value);
   if (text.length <= limit) return text;
@@ -49,7 +58,7 @@ export function readStatusTags(source: string): StatusRead {
 
   const statuses: string[] = [];
   let text = source.replace(STATUS_BLOCK_RE, (_match, raw: string) => {
-    const status = limitStatus(raw);
+    const status = formatProgressStatus(limitStatus(raw));
     if (status) statuses.push(status);
     return '';
   });
@@ -88,5 +97,5 @@ export function deriveStatusFromReasoning(source: string): string {
   if (tail.length < 12 && sentences.length > 1) {
     tail = `${sentences.at(-2) ?? ''} ${tail}`.trim();
   }
-  return tail ? limitStatus(tail, 96) : '';
+  return tail ? formatProgressStatus(limitStatus(tail, 96)) : '';
 }

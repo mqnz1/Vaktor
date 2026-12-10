@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { loadConfig } from '../../src/config/env.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap } from '../../src/context/index.js';
+import { collectExplicitUserFacts, formatExplicitUserFacts } from '../../src/context/compactor.js';
 import { listConversations } from '../../src/database/local.js';
 import { closeBrowser } from '../../src/browser/index.js';
 import { closeGlobalSession, initGlobalSession } from '../../src/database/session.js';
@@ -125,6 +126,11 @@ export class VaktorEngine {
   private hasApiKey = false;
   private engineError: string | null = null;
   private history: ChatMessage[] = [];
+  private pinnedSessionMemory = {
+    initialPrompt: '',
+    latestPrompt: '',
+    userFacts: [] as string[],
+  };
   private abort: AbortController | null = null;
   private busy = false;
   private activeRunId: string | null = null;
@@ -149,6 +155,7 @@ export class VaktorEngine {
     this.hasApiKey = hasApiKey;
     this.engineError = null;
     this.history = [];
+    this.pinnedSessionMemory = { initialPrompt: '', latestPrompt: '', userFacts: [] };
     this.cognitionMode = 'auto';
 
     process.env.VAKTOR_ENV_FILE = configPath;
@@ -287,21 +294,27 @@ export class VaktorEngine {
 
 
   hydrate(messages: readonly { role: string; content: string; createdAt?: number; images?: ChatImage[] }[]): void {
-    this.history = messages
+    const conversation = messages
       .filter(
         message =>
           (message.role === 'user' || message.role === 'assistant')
           && typeof message.content === 'string'
           && (message.content.trim().length > 0 || (message.images?.length ?? 0) > 0),
-      )
-      .slice(-40)
+      );
+    const userMessages = conversation.filter(message => message.role === 'user');
+    this.pinnedSessionMemory = {
+      initialPrompt: userMessages[0]?.content ?? '',
+      latestPrompt: userMessages.at(-1)?.content ?? '',
+      userFacts: collectExplicitUserFacts(conversation),
+    };
+    this.history = conversation
       .map((message, index) => {
         const content = message.role === 'assistant'
           ? sanitizeMarkdownText(stripToolCallMarkup(message.content))
           : message.content;
         return {
           role: message.role as 'user' | 'assistant',
-          content: content.slice(0, 200_000),
+          content,
           timestamp: Number.isFinite(message.createdAt) ? Number(message.createdAt) : Date.now() + index,
           ...(message.images && message.images.length > 0 ? { images: message.images } : {}),
         };
@@ -312,6 +325,7 @@ export class VaktorEngine {
     if (this.abort) this.abort.abort();
     void closeBrowser().catch(() => undefined);
     this.history = [];
+    this.pinnedSessionMemory = { initialPrompt: '', latestPrompt: '', userFacts: [] };
   }
 
   cancel(): void {
@@ -319,6 +333,19 @@ export class VaktorEngine {
     this.abort = null;
     this.activeRunId = null;
     this.busy = false;
+  }
+
+  private formatPinnedSessionMemory(): string {
+    const lines = ['## Fatos e correções explícitas do usuário: âncora permanente da sessão'];
+    if (this.pinnedSessionMemory.initialPrompt) {
+      lines.push('### Prompt inicial, preservado integralmente', this.pinnedSessionMemory.initialPrompt);
+    }
+    if (this.pinnedSessionMemory.latestPrompt) {
+      lines.push('### Último prompt do usuário, preservado integralmente', this.pinnedSessionMemory.latestPrompt);
+    }
+    const facts = formatExplicitUserFacts(this.pinnedSessionMemory.userFacts);
+    if (facts) lines.push(facts);
+    return lines.join('\n');
   }
 
   send(text: string, images?: readonly ChatImage[]): { runId: string } {
@@ -331,6 +358,11 @@ export class VaktorEngine {
     const attachments = (images ?? []).slice(0, 6);
     if (!trimmed && attachments.length === 0) throw new Error('Mensagem vazia');
     if (trimmed.length > 200_000) throw new Error('Mensagem muito longa');
+
+    if (!this.pinnedSessionMemory.initialPrompt) this.pinnedSessionMemory.initialPrompt = trimmed;
+    this.pinnedSessionMemory.latestPrompt = trimmed;
+    const newFacts = collectExplicitUserFacts([{ role: 'user', content: trimmed }]);
+    this.pinnedSessionMemory.userFacts = [...new Set([...this.pinnedSessionMemory.userFacts, ...newFacts])];
 
     const runId = randomUUID();
     this.history.push({
@@ -386,6 +418,7 @@ export class VaktorEngine {
         ...(hooks.terminalExec ? { terminalExec: hooks.terminalExec } : {}),
         permissions: this.permissions,
         cognition: this.cognitionMode,
+        pinnedUserFacts: this.formatPinnedSessionMemory(),
         ...(hooks.images && hooks.images.length > 0 ? { images: hooks.images } : {}),
       };
 

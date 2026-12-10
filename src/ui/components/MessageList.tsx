@@ -4,6 +4,7 @@ import type { ChatMessage } from '../../types/index.js';
 import type { AgentEvent } from '../../agent/types.js';
 import { theme } from '../theme.js';
 import { formatReasoningForDisplay } from '../../thinking/index.js';
+import { formatProgressStatus } from '../../text/status.js';
 import {
   condenseEvents,
   summarizeOutcome,
@@ -55,28 +56,28 @@ function AgentEventLine({ event }: { event: AgentEvent }): React.ReactElement | 
         <Box gap={1}>
           <Text color={event.ok ? 'green' : 'red'}>{event.ok ? '✓' : '✗'}</Text>
           <Text bold>Verify</Text>
-          <Text dimColor>{event.ok ? 'ok' : 'falhou'}</Text>
+          <Text dimColor>{formatProgressStatus(event.ok ? 'ok' : 'falhou')}</Text>
         </Box>
       );
     case 'repair':
       return (
         <Box gap={1}>
           <Text color="yellow">?</Text>
-          <Text dimColor>{`corrigindo (${event.attempt}/${event.maxAttempts})${event.errors.length > 0 ? ` — ${truncate(event.errors[0] ?? '', 90)}` : ''}`}</Text>
+          <Text dimColor>{formatProgressStatus(`corrigindo (${event.attempt}/${event.maxAttempts})${event.errors.length > 0 ? ` — ${truncate(event.errors[0] ?? '', 90)}` : ''}`)}</Text>
         </Box>
       );
     case 'cognition':
       return (
         <Box gap={1}>
           <Text color="yellow">?</Text>
-          <Text dimColor>{truncate(`${event.phase} · ${event.detail}`, 160)}</Text>
+          <Text dimColor>{formatProgressStatus(truncate(`${event.phase} · ${event.detail}`, 160))}</Text>
         </Box>
       );
     case 'error':
       return (
         <Box gap={1}>
           <Text color="red">✗</Text>
-          <Text bold color="red">{truncate(event.message, 160)}</Text>
+          <Text bold color="red">{formatProgressStatus(truncate(event.message, 160))}</Text>
         </Box>
       );
     case 'status':

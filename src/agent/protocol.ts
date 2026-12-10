@@ -8,6 +8,7 @@
 // Nada do conteúdo é executado antes de ser validado.
 // =============================================================
 import type { ToolResult } from '../tools/types.js';
+import { redactSecretText } from '../text/sanitize.js';
 import { getTool } from '../tools/index.js';
 
 export interface ParsedToolCall {
@@ -429,9 +430,21 @@ export function parseToolCalls(text: string): ParsedResponse {
   return { calls, rest, errors };
 }
 
-export function formatToolResult(name: string, result: ToolResult): string {
+export function formatToolResult(
+  name: string,
+  result: ToolResult,
+  args: Record<string, unknown> = {},
+): string {
+  const targetValue = [
+    args['path'], args['filePath'], args['file_path'], args['pattern'], args['query'],
+    args['label'], args['command'], args['url'],
+  ].find(value => typeof value === 'string' && value.trim().length > 0);
+  const target = typeof targetValue === 'string'
+    ? redactSecretText(targetValue.replace(/\s+/g, ' ').trim()).slice(0, 240)
+    : 'alvo não informado';
   const lines: string[] = [
     `## TOOL RESULT (${name})`,
+    `target: ${target}`,
     `ok: ${result.ok ? 'true' : 'false'}`,
   ];
   if (result.meta) {

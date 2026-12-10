@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { AgentEvent } from '../../agent/types.js';
 import type { AgentRunSummary } from '../../types/index.js';
+import { formatProgressStatus } from '../../text/status.js';
 import {
   condenseEvents,
   summarizeOutcome,
@@ -119,7 +120,7 @@ function AgentEventLine(props: { event: AgentEvent }) {
           <box flexDirection="row" columnGap={1}>
             <text fg={event.ok ? '#3fb950' : '#f85149'}>{event.ok ? '✓' : '✗'}</text>
             <text fg="#e6edf3">Verify</text>
-            <text fg="#8b949e">{event.ok ? 'ok' : 'falhou'}</text>
+            <text fg="#8b949e">{formatProgressStatus(event.ok ? 'ok' : 'falhou')}</text>
           </box>
           <Show when={!event.ok && event.output.trim().length > 0}>
             <OutputBlock output={event.output} maxLines={8} />
@@ -131,7 +132,7 @@ function AgentEventLine(props: { event: AgentEvent }) {
         <box flexDirection="row" columnGap={1}>
           <text fg="#d29922">?</text>
           <text fg="#8b949e">
-            {`corrigindo (${event.attempt}/${event.maxAttempts})`}
+            {formatProgressStatus(`corrigindo (${event.attempt}/${event.maxAttempts})`)}
             {event.errors[0] ? ` · ${truncate(event.errors[0], 100)}` : ''}
           </text>
         </box>
@@ -140,7 +141,7 @@ function AgentEventLine(props: { event: AgentEvent }) {
       return (
         <box flexDirection="row" columnGap={1}>
           <text fg="#d29922">?</text>
-          <text fg="#8b949e">{truncate(`${event.phase} · ${event.detail}`, 160)}</text>
+          <text fg="#8b949e">{formatProgressStatus(truncate(`${event.phase} · ${event.detail}`, 160))}</text>
         </box>
       );
     case 'status':
@@ -149,14 +150,14 @@ function AgentEventLine(props: { event: AgentEvent }) {
       return (
         <box flexDirection="row" columnGap={1}>
           <text fg="#58a6ff">◆</text>
-          <text fg="#8b949e">{truncate(event.text, 160)}</text>
+          <text fg="#8b949e">{formatProgressStatus(truncate(event.text, 160))}</text>
         </box>
       );
     case 'error':
       return (
         <box flexDirection="row" columnGap={1}>
           <text fg="#f85149">✗</text>
-          <text fg="#f85149">{truncate(event.message, 160)}</text>
+          <text fg="#f85149">{formatProgressStatus(truncate(event.message, 160))}</text>
         </box>
       );
     case 'done':
@@ -164,7 +165,7 @@ function AgentEventLine(props: { event: AgentEvent }) {
         <box flexDirection="row" columnGap={1}>
           <text fg="#3fb950">■</text>
           <text fg="#8b949e">
-            {`concluído · ${event.toolCalls} ferramentas · ${event.iterations} iterações`}
+            {formatProgressStatus(`concluído · ${event.toolCalls} ferramentas · ${event.iterations} iterações`)}
           </text>
         </box>
       );
@@ -236,8 +237,8 @@ export function AgentActivity(props: AgentActivityProps) {
     >
       <text fg="#8b949e" wrapMode="word">
         {props.streaming
-          ? `${props.spinner ?? '⠋'} ${status()}`
-          : `◆ ${summary(props.agent)}`}
+          ? `${props.spinner ?? '⠋'} ${formatProgressStatus(status())}`
+          : `◆ ${formatProgressStatus(summary(props.agent))}`}
       </text>
       <For each={visible()}>
         {event => <AgentEventLine event={event} />}

@@ -206,6 +206,8 @@ export interface CompleteOptions {
   /** Prompt de papel que substitui a base genérica do agente. */
   systemPrompt?: string;
   systemPromptOverride?: string;
+  /** Fatos explícitos do usuário retidos durante a sessão. */
+  pinnedUserFacts?: string;
   /** Restringe as ferramentas disponíveis nesta execução. */
   allowedTools?: string[];
   /** Força execução via agente mesmo fora do modo code. */

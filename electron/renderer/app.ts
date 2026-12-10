@@ -25,8 +25,8 @@ import type {
   UiMessage,
   VaktorApi,
 } from '../shared/contract.js';
-import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
-import { deriveStatusFromReasoning, readStatusTags } from '../../src/text/status.js';
+import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
+import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags } from '../../src/text/status.js';
 import { speechFriendlyText } from '../shared/speech.js';
 import {
   getSoundsEnabled,
@@ -59,11 +59,15 @@ interface AgentActivity {
   name: string;
   label: string;
   status: 'running' | 'ok' | 'error';
+  args: Record<string, unknown>;
+  output?: string;
+  expanded?: boolean;
 }
 
 interface Streaming {
   runId: string;
   message: UiMessage;
+  requestContext: string;
   article: HTMLElement;
   body: HTMLElement;
   statusEl: HTMLElement;
@@ -723,6 +727,12 @@ function contextualStatus(target: Streaming): string {
   return target.article.dataset.mode === 'code' ? 'Pensando' : '';
 }
 
+function formatContextualProgress(requestContext: string, value: string): string {
+  const phase = compactText(value, 54);
+  const context = compactText(redactSecretText(requestContext), 34);
+  return formatProgressStatus([phase, context].filter(Boolean).join(' · '));
+}
+
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
 function syncThinkingState(target: Streaming): void {
   const thinking = visibleStreamText(target).trim().length === 0;
@@ -734,7 +744,7 @@ function syncThinkingState(target: Streaming): void {
   target.statusEl.hidden = false;
   const text = contextualStatus(target);
   target.statusTextEl.hidden = !text;
-  target.statusTextEl.textContent = text;
+  target.statusTextEl.textContent = formatContextualProgress(target.requestContext, text);
 }
 
 function extractUrls(text: string): string[] {
@@ -946,7 +956,7 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
 }
 
 function setLiveStatus(target: Streaming, text: string): void {
-  const status = compactText(text, 94);
+  const status = formatContextualProgress(target.requestContext, text);
   if (!status) return;
   target.liveStatus = status;
   if (visibleStreamText(target).trim().length > 0) return;
@@ -960,8 +970,9 @@ function pushActivity(
   name: string,
   label: string,
   status: AgentActivity['status'],
+  args: Record<string, unknown> = {},
 ): void {
-  target.activities.push({ name, label, status });
+  target.activities.push({ name, label, status, args });
   renderToolActivity(target);
   scrollToBottom();
 }
@@ -970,15 +981,15 @@ function markActivity(
   target: Streaming,
   name: string,
   status: AgentActivity['status'],
-): boolean {
+): AgentActivity | undefined {
   for (let cursor = target.activities.length - 1; cursor >= 0; cursor -= 1) {
     const activity = target.activities[cursor];
     if (activity?.name === name && activity.status === 'running') {
       activity.status = status;
-      return true;
+      return activity;
     }
   }
-  return false;
+  return undefined;
 }
 
 function finishActivity(
@@ -986,9 +997,21 @@ function finishActivity(
   name: string,
   args: Record<string, unknown>,
   status: AgentActivity['status'],
+  output: string,
 ): void {
-  if (!markActivity(target, name, status)) {
-    target.activities.push({ name, label: toolActivityLabel(name, args), status });
+  let matched: AgentActivity | undefined;
+  for (let cursor = target.activities.length - 1; cursor >= 0; cursor -= 1) {
+    const activity = target.activities[cursor];
+    if (activity?.name === name && activity.status === 'running') {
+      activity.status = status;
+      activity.args = args;
+      activity.output = output;
+      matched = activity;
+      break;
+    }
+  }
+  if (!matched) {
+    target.activities.push({ name, label: toolActivityLabel(name, args), status, args, output });
   }
   const running = target.activities.some(activity => activity.status === 'running');
   if (!running) {
@@ -1040,16 +1063,48 @@ function renderToolActivity(target: Streaming, final = false): void {
       traceList.append(note);
     }
     for (const activity of target.activities.slice(-12)) {
-      const step = document.createElement('div');
+      const item = document.createElement('div');
+      item.className = 'agent-step-item';
+      const step = document.createElement('button');
+      step.type = 'button';
       step.className = `agent-step is-${activity.status}`;
+      step.setAttribute('aria-expanded', String(Boolean(activity.expanded)));
       const dot = document.createElement('span');
       dot.className = 'agent-step-dot';
       dot.setAttribute('aria-hidden', 'true');
+      const chevron = document.createElement('span');
+      chevron.className = 'agent-step-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
       const label = document.createElement('span');
       label.className = 'agent-step-label';
-      label.textContent = activity.label;
-      step.append(dot, label);
-      traceList.append(step);
+      label.textContent = formatProgressStatus(redactSecretText(activity.label));
+      step.append(dot, label, chevron);
+      step.addEventListener('click', () => {
+        activity.expanded = !activity.expanded;
+        renderToolActivity(target, final);
+      });
+      item.append(step);
+      if (activity.expanded) {
+        const log = document.createElement('div');
+        log.className = 'agent-step-log';
+        const args = document.createElement('pre');
+        args.className = 'agent-step-log-content';
+        args.textContent = redactSecretText(JSON.stringify(activity.args, null, 2));
+        log.append(args);
+        if (activity.output) {
+          const output = document.createElement('pre');
+          output.className = 'agent-step-log-content';
+          output.textContent = redactSecretText(activity.output);
+          log.append(output);
+        } else if (activity.status === 'running') {
+          const pending = document.createElement('div');
+          pending.className = 'agent-step-log-pending';
+          pending.textContent = 'Ação em andamento';
+          log.append(pending);
+        }
+        item.append(log);
+      }
+      traceList.append(item);
     }
     trace.append(traceList);
     container.append(trace);
@@ -1532,7 +1587,7 @@ function stopStatusWave(statusEl: HTMLElement): void {
   delete (statusEl as HTMLElement & { waveFrame?: number }).waveFrame;
 }
 
-function createStreaming(message: UiMessage): Streaming {
+function createStreaming(message: UiMessage, requestContext: string): Streaming {
   const article = document.createElement('article');
   article.className = 'msg assistant streaming is-thinking';
   article.dataset.id = message.id;
@@ -1542,7 +1597,9 @@ function createStreaming(message: UiMessage): Streaming {
   statusEl.className = 'status-wave status-line';
   const statusText = document.createElement('span');
   statusText.className = 'status-text';
-  statusText.textContent = article.dataset.mode === 'code' ? 'Pensando' : '';
+  statusText.textContent = article.dataset.mode === 'code'
+    ? formatContextualProgress(requestContext, 'Pensando')
+    : '';
   statusText.hidden = article.dataset.mode !== 'code';
   statusEl.append(statusText);
   for (let index = 0; index < 3; index += 1) {
@@ -1606,6 +1663,7 @@ function createStreaming(message: UiMessage): Streaming {
   return {
     runId: '',
     message,
+    requestContext,
     article,
     body,
     statusEl,
@@ -1838,13 +1896,13 @@ function handleAgent(event: ChatAgentEvent): void {
 
   if (tool.type === 'tool_start') {
     const label = toolActivityLabel(tool.name, tool.args);
-    pushActivity(target, tool.name, label, 'running');
+    pushActivity(target, tool.name, label, 'running', tool.args);
     setLiveStatus(target, `${label}...`);
     return;
   }
 
   if (tool.type === 'tool_end') {
-    finishActivity(target, tool.name, tool.args, tool.ok ? 'ok' : 'error');
+    finishActivity(target, tool.name, tool.args, tool.ok ? 'ok' : 'error', tool.preview);
     if (tool.name === 'generate_image' && tool.ok) {
       const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
       const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
@@ -1876,13 +1934,14 @@ function handleAgent(event: ChatAgentEvent): void {
 
   if (tool.type === 'verify_start') {
     const label = `Verificando ${compactText(tool.command, 36)}`;
-    pushActivity(target, 'verify', label, 'running');
+    pushActivity(target, 'verify', label, 'running', { command: tool.command });
     setLiveStatus(target, `${label}...`);
     return;
   }
 
   if (tool.type === 'verify_end') {
-    markActivity(target, 'verify', tool.ok ? 'ok' : 'error');
+    const activity = markActivity(target, 'verify', tool.ok ? 'ok' : 'error');
+    if (activity) activity.output = tool.output;
     const running = target.activities.some(activity => activity.status === 'running');
     if (!running) {
       target.liveStatus = '';
@@ -2585,7 +2644,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     createdAt: Date.now(),
   };
   messages.push(assistant);
-  streaming = createStreaming(assistant);
+  streaming = createStreaming(assistant, text);
   setBusy(true);
   scrollToBottom(true);
 
@@ -3020,11 +3079,11 @@ function closeApiPool(): void {
 type OrchestratorUiStatus = 'waiting' | 'active' | 'done' | 'attention' | 'error';
 
 const ORCHESTRATOR_STAGE_LABELS: Record<OrchestratorUiStatus, string> = {
-  waiting: 'aguardando',
-  active: 'ativo',
-  done: 'concluído',
-  attention: 'atenção',
-  error: 'erro',
+  waiting: 'Aguardando',
+  active: 'Ativo',
+  done: 'Concluído',
+  attention: 'Atenção',
+  error: 'Erro',
 };
 
 const ORCHESTRATOR_ROLES: Array<{ id: keyof OrchestratorAssignments; label: string }> = [

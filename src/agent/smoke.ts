@@ -16,6 +16,7 @@ import {
 } from './tools/index.js';
 import { classifyCognition } from './cognition.js';
 import { permissionDeniedReason } from '../tools/permissions.js';
+import { buildExplicitUserFacts } from '../context/compactor.js';
 import { runAgent } from './loop.js';
 import {
   buildAgentSystemPrompt,
@@ -29,13 +30,13 @@ import { CreditManager } from '../router/creditManager.js';
 import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
 import { ECHO_MODELS } from '../providers/echo.js';
-import { parseToolCalls } from './protocol.js';
+import { formatToolResult, parseToolCalls } from './protocol.js';
 import {
   CHAT_MODE_PROJECT_REPLY,
   isProjectCreationRequest,
 } from './intent.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
-import { deriveStatusFromReasoning, readStatusTags, stripStatusTags } from '../text/status.js';
+import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags, stripStatusTags } from '../text/status.js';
 
 let failures = 0;
 
@@ -137,8 +138,14 @@ async function main(): Promise<void> {
       );
       check(
         '0.0 extrai status contextual',
-        statusStream.statuses.join('|') === 'analisando a página de login',
+        statusStream.statuses.join('|') === 'Analisando a página de login',
       );
+      check('0.0 capitaliza status sem alterar acentos',
+        formatProgressStatus('compactando contexto') === 'Compactando contexto'
+        && formatProgressStatus('  /mode code') === '/Mode code');
+      const toolResult = formatToolResult('read_file', { ok: true, output: 'conteúdo' }, { path: 'src/a.ts' });
+      check('0.0b resultado de ferramenta preserva alvo para compactação',
+        toolResult.includes('target: src/a.ts') && toolResult.includes('## TOOL RESULT (read_file)'));
       check(
         '0.0 esconde status completo e parcial',
         statusStream.text === 'AntesDurante'
@@ -164,7 +171,8 @@ async function main(): Promise<void> {
       );
       check(
         '0.0 deriva status do reasoning',
-        reasoningStatus.includes('página de login') && reasoningStatus.length <= 96,
+        reasoningStatus.startsWith('Agora')
+        && reasoningStatus.includes('página de login') && reasoningStatus.length <= 96,
       );
     }
 
@@ -255,10 +263,10 @@ async function main(): Promise<void> {
       const statuses = events
         .filter((event): event is Extract<AgentEvent, { type: 'status' }> => event.type === 'status')
         .map(event => event.text)
-        .filter(text => text === 'lendo o arquivo');
+        .filter(text => text === 'Lendo o arquivo');
       check(
         '2.7 status contextual vira evento sem duplicar',
-        statuses.length === 1 && statuses[0] === 'lendo o arquivo',
+        statuses.length === 1 && statuses[0] === 'Lendo o arquivo',
       );
       check('2.7 status não vaza na resposta final', result.text === 'ok');
     }
@@ -303,16 +311,44 @@ async function main(): Promise<void> {
       check('3.3 evento de erro', events.some(event => event.type === 'error'));
     }
 
-    // 4. maxIterations → erro claro
+    // 4. Modo Code ignora limites de iterações e chamadas por turno
     {
-      const events: AgentEvent[] = [];
-      const complete = async (): Promise<RouterResponse> => response(toolCall('list_dir', {}));
-      const result = await runAgent('loop', [], complete, baseOptions(root, event => events.push(event), { maxIterations: 2 }));
-      const errorEvent = events.some(event => event.type === 'error' &&
-        event.message.includes('Limite de'));
-      check('4.1 para no limite', result.iterations === 2);
-      check('4.2 erro de maxIterations', errorEvent);
-      check('4.2b limite traz resumo útil', result.text.includes('Resumo até aqui:') && result.text.includes('Pendente:'));
+      let calls = 0;
+      const complete = async (): Promise<RouterResponse> => {
+        calls++;
+        return calls <= 3
+          ? response(toolCall('list_dir', { path: `iteration-${calls}` }))
+          : response('tarefa concluída');
+      };
+      const result = await runAgent('loop', [], complete, baseOptions(root, () => undefined, {
+        maxIterations: 2,
+        maxToolCalls: 1,
+        codeMode: true,
+        cognition: 'off',
+      }));
+      check('4.1 modo Code ultrapassa limites configurados e responde',
+        calls === 4 && result.iterations === 4 && result.text === 'tarefa concluída');
+    }
+
+    // 4.0 histórico anterior inteiro chega ao payload do agente
+    {
+      const history: ChatMessage[] = Array.from({ length: 50 }, (_item, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `histórico preservado ${index}`,
+        timestamp: index,
+      }));
+      let payload: ChatMessage[] = [];
+      const complete = async (messages: ChatMessage[]): Promise<RouterResponse> => {
+        payload = messages;
+        return response('resposta concluída');
+      };
+      await runAgent('pedido atual', history, complete, baseOptions(root, () => undefined, {
+        codeMode: true,
+        cognition: 'off',
+      }));
+      check('4.0 início e fim do histórico antigo permanecem no payload',
+        payload.some(message => message.content === 'histórico preservado 0')
+        && payload.some(message => message.content === 'histórico preservado 49'));
     }
 
     // 4.1 teto finito explícito continua respeitado quando informado
@@ -327,7 +363,8 @@ async function main(): Promise<void> {
         maxToolCalls: 100,
         cognition: 'off',
       }));
-      check('4.3 respeita teto explícito de 100 iterações', result.iterations === 100 && (result.error ?? '').includes('100 etapas'));
+      check('4.3 limite externo encerra sem fallback robótico',
+        result.iterations === 100 && !result.text.includes('Resumo até aqui') && !result.text.includes('Pendente:'));
     }
 
     // 4.5 sem teto (0): turno longo conclui normalmente
@@ -355,7 +392,11 @@ async function main(): Promise<void> {
         maxToolCalls: 0,
         cognition: 'off',
       }));
-      check('4.6 travamento encerra após repetições', (result.error ?? '').includes('Loop travado') && result.toolCalls === 1);
+      check('4.6 trava repetição sem fallback robótico',
+        (result.error ?? '').includes('Loop travado')
+        && result.toolCalls === 1
+        && !result.text.includes('Pendente:')
+        && !result.text.includes('Resumo até aqui'));
     }
 
     // 4.2 cancelamento já sinalizado interrompe antes da primeira chamada
@@ -729,7 +770,14 @@ async function main(): Promise<void> {
       check('20.4 não injeta os blocos antigos de modo/cognição',
         !system.includes('## MODO ATUAL') && !system.includes('AMPLIFICADOR COGNITIVO'));
       check('20.5 ensina o status contextual no modo code',
-        system.includes('## ANDAMENTO CONTEXTUAL') && system.includes('<status>'));
+        system.includes('## ANDAMENTO CONTEXTUAL') && system.includes('<status>')
+        && system.includes('inicial maiúscula')
+        && system.includes('dump.cs')
+        && system.includes('std::optional<T>'));
+      check('20.6 Chat e Code vêm do mesmo SYSP.md',
+        templates.baseSource === templates.codeSource
+        && templates.baseSource.endsWith('SYSP.md')
+        && templates.chat.length > 0);
     }
 
     // 21. placeholders e separação entre Chat e Code
@@ -745,6 +793,12 @@ async function main(): Promise<void> {
       check('21.2 informa o diretório do projeto', prompt.includes(root));
       check('21.3 não deixa placeholders nem chaves', !prompt.includes('{{') && !prompt.includes('}}'));
       check('21.4 prompt custom não vaza o protocolo antigo', !prompt.includes('INTERNET LIVRE E SILENCIOSA'));
+      const pinnedTail = '{{ÚLTIMA_CORREÇÃO_PRESERVADA}}';
+      const longPinnedPrompt = buildCodeSystemPrompt({
+        workdir: root,
+        pinnedUserFacts: `${'fato confirmado '.repeat(2500)}${pinnedTail}`,
+      });
+      check('21.4b âncora extensa não é cortada do system prompt', longPinnedPrompt.includes(pinnedTail));
 
       const chatPrompt = buildChatSystemPrompt({
         workdir: root,
@@ -753,7 +807,8 @@ async function main(): Promise<void> {
       });
       check('21.5 Chat não recebe workdir nem ferramentas',
         !chatPrompt.includes(root)
-        && !/<tool_call/.test(chatPrompt)
+        && !chatPrompt.includes('web_search')
+        && !chatPrompt.includes('generate_image')
         && chatPrompt.includes('modelo-chat via provedor-chat'));
       check('21.6 Chat também ensina o status contextual',
         chatPrompt.includes('## ANDAMENTO CONTEXTUAL') && chatPrompt.includes('<status>'));
@@ -1453,10 +1508,22 @@ async function main(): Promise<void> {
     {
       const chatPrompt = buildChatSystemPrompt({ workdir: root });
       const codePrompt = buildCodeSystemPrompt({ workdir: root });
+      const pinnedPrompt = buildCodeSystemPrompt({
+        workdir: root,
+        pinnedUserFacts: 'O nome real do jogo é MRRbr.exe.',
+      });
       check(
-        '29.1 prompts ensinam foco da sessão',
-        chatPrompt.includes('FOCO DA SESSÃO') && codePrompt.includes('FOCO DA SESSÃO'),
+        '29.1 prompts priorizam fatos explícitos do usuário',
+        chatPrompt.includes('prioridade máxima')
+        && codePrompt.includes('prioridade máxima')
+        && codePrompt.includes('Nunca adivinhe nomes de jogos')
+        && pinnedPrompt.includes('O nome real do jogo é MRRbr.exe.'),
       );
+      const executableFact = buildExplicitUserFacts([
+        { role: 'user', content: 'Correção: o executável correto é MRRbr.exe. Use esse nome.' },
+      ]);
+      check('29.1b fato fixado preserva extensão do executável',
+        executableFact.includes('MRRbr.exe'));
       const calls: ChatMessage[][] = [];
       const complete = async (messages: ChatMessage[]): Promise<RouterResponse> => {
         calls.push(messages.map(message => ({ ...message })));

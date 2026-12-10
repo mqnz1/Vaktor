@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type {
   AgentConfig,
   ChatMessage,
@@ -11,16 +9,14 @@ import type {
   AppMode,
   ModelSelection,
 } from '../types/index.js';
-import { sanitizeMemoryText } from '../memory/index.js';
-import { splitContextWindow, trimMessagesToBudget } from '../context/budget.js';
 import {
   assessContextUsage,
+  buildExplicitUserFacts,
   compactContext,
   isContextLengthExceeded,
-  splitCompactableHistory,
+  TOOL_OUTPUT_PRUNE_THRESHOLD,
   type ContextUsageEstimate,
 } from '../context/compactor.js';
-import { vaktorWorkspaceExists, vaktorWorkspacePaths } from '../orchestrator/workspace.js';
 import { CreditManager } from './creditManager.js';
 import { getCached, setCache, isTrivialPrompt } from './cache.js';
 import { initPuter, loadPuterCatalog, puterDynamicEnabled } from '../providers/puter.js';
@@ -137,14 +133,6 @@ function providerHasCredential(provider: ProviderId): boolean {
 
 // Modelos baratos para prompts triviais - agora apenas Echo.
 const TRIVIAL_MODEL = 'echo::claude-haiku-4-5-20251001';
-
-// Modelos econômicos para compactar o histórico do chat.
-const CHAT_COMPACTION_MODELS = [
-  'echo::claude-haiku-4-5-20251001',
-  'echo::gpt-3.5-turbo',
-];
-const CHAT_COMPACTION_MAX_TOKENS = 1200;
-const CHAT_COMPACTION_SOURCE_CHARS = 16_000;
 
 interface ExecutedPlan {
   response: RouterResponse;
@@ -474,15 +462,39 @@ export class AIRouter {
     this.onStateChange?.(this.getState());
   }
 
+  private updateContextFromResponse(
+    model: string,
+    messages: readonly ChatMessage[],
+    maxTokens: number,
+    inputTokens: number,
+  ): void {
+    const windowTokens = this.modelContextWindow(model);
+    const estimate = assessContextUsage({
+      messages,
+      windowTokens,
+      reservedOutputTokens: maxTokens,
+      thresholdRatio: 0.82,
+      model,
+    });
+    const tokens = inputTokens > 0 ? inputTokens : estimate.tokens;
+    this.updateContextState(model, {
+      ...estimate,
+      tokens,
+      ratio: tokens / windowTokens,
+      percent: (tokens / windowTokens) * 100,
+      overThreshold: tokens > estimate.thresholdTokens,
+    });
+  }
+
   private async compactPayloadForModel(
     messages: ChatMessage[],
     model: string,
     maxTokens: number,
-    aggressive = false,
+    forceSummary = false,
   ): Promise<ChatMessage[]> {
     const windowTokens = this.modelContextWindow(model);
-    const thresholdRatio = aggressive ? 0.6 : 0.8;
-    const keepRecentTurns = aggressive ? 3 : 8;
+    const thresholdRatio = 0.82;
+    const keepRecentTurns = 3;
     const before = assessContextUsage({
       messages,
       windowTokens,
@@ -490,41 +502,23 @@ export class AIRouter {
       thresholdRatio,
       model,
     });
-    this.updateContextState(model, before);
-    if (!before.overThreshold && !aggressive) return messages;
+    const allowForcedSummary = forceSummary && before.ratio >= 0.8;
+    if (before.ratio <= TOOL_OUTPUT_PRUNE_THRESHOLD && !allowForcedSummary) {
+      this.updateContextState(model, before);
+      return messages;
+    }
 
-    let result = compactContext(messages, {
+    const result = compactContext(messages, {
       windowTokens,
       reservedOutputTokens: maxTokens,
       thresholdRatio,
       keepRecentTurns,
       model,
-      aggressive,
+      forceSummary: allowForcedSummary,
     });
-    if (result.after.overThreshold || aggressive) {
-      const split = splitCompactableHistory(result.messages, keepRecentTurns * 2);
-      if (split.older.length > 0) {
-        let summary = '';
-        try {
-          summary = await this.summarizeChatSession(split.older);
-        } catch {
-          summary = '';
-        }
-        result = compactContext(result.messages, {
-          windowTokens,
-          reservedOutputTokens: maxTokens,
-          thresholdRatio,
-          keepRecentTurns,
-          model,
-          aggressive,
-          forceSummary: true,
-          ...(summary.trim() ? { summaryText: summary.trim() } : {}),
-        });
-      }
-    }
-    if (result.compacted) {
+    if (result.summarized && result.before.ratio > 0.8) {
       this.onNotification?.(
-        'Contexto compactado automaticamente para continuar dentro do limite do modelo.',
+        'Contexto compactado acima de 80% da janela do modelo.',
         'info',
       );
     }
@@ -532,174 +526,15 @@ export class AIRouter {
     return result.messages;
   }
 
-  // Trunca o contexto se estiver muito longo, preservando TODOS os blocos
-  // de sistema (regras, segurança, resumo de sessão).
-  private truncateContext(messages: ChatMessage[]): ChatMessage[] {
-    const max = Math.max(1, Math.floor(this.config.maxContextMessages));
-    const systems = messages.filter(message => message.role === 'system');
-    const conversation = messages.filter(message => message.role !== 'system');
-    const keep = Math.max(1, max - systems.length);
-    if (conversation.length <= keep) return [...systems, ...conversation];
-    return [...systems, ...conversation.slice(-keep)];
-  }
-
-  /**
-   * Controlador de janela do chat: 40% para resumo/base da sessão e 60%
-   * para a execução ativa. Quando o histórico antigo passa do limite de
-   * sessão, compacta via modelo econômico e grava snapshot em .vaktor/memoria/.
-   */
-  private async prepareChatContext(messages: ChatMessage[]): Promise<ChatMessage[]> {
-    const split = splitContextWindow(messages, this.config.contextBudgetTokens);
-    const active = trimMessagesToBudget(split.active, split.activeBudgetTokens);
-    const shouldCompact =
-      split.session.length > 0 && split.sessionTokens > split.sessionBudgetTokens;
-
-    if (!shouldCompact) {
-      return [...split.system, ...split.session, ...active];
-    }
-
-    const summary = await this.summarizeChatSession(split.session);
-    const summaryChars = Math.max(1000, split.sessionBudgetTokens * 4);
-    const safeSummary = sanitizeMemoryText(summary, summaryChars).trim();
-    const snapshotSaved = this.writeChatSnapshot(split.session, safeSummary, split);
-    this.onNotification?.(
-      snapshotSaved
-        ? 'Contexto antigo compactado em .vaktor/memoria/sessions.'
-        : 'Contexto antigo compactado.',
-      'info',
-    );
-
-    const summaryMessage: ChatMessage = {
-      role: 'system',
-      content: `## Resumo da sessão (contexto base)\n${safeSummary || '(sem resumo)'}`,
-      timestamp: Date.now(),
-    };
-    return [...split.system, summaryMessage, ...active];
-  }
-
-  private chatTranscript(session: readonly ChatMessage[], maxChars: number): string {
-    const parts: string[] = [];
-    let used = 0;
-    for (let index = session.length - 1; index >= 0; index -= 1) {
-      const message = session[index]!;
-      const remaining = maxChars - used;
-      if (remaining <= 0) break;
-      const prefix = `${message.role.toUpperCase()}: `;
-      const contentBudget = Math.max(0, remaining - prefix.length);
-      const content =
-        message.content.length > contentBudget
-          ? message.content.slice(message.content.length - contentBudget)
-          : message.content;
-      const part = `${prefix}${content}`;
-      parts.push(part);
-      used += part.length + 2;
-    }
-    return parts.reverse().join('\n\n');
-  }
-
-  private async summarizeChatSession(session: readonly ChatMessage[]): Promise<string> {
-    const transcript = this.chatTranscript(session, CHAT_COMPACTION_SOURCE_CHARS);
-
-    for (const model of CHAT_COMPACTION_MODELS) {
-      const provider = ownerOf(model);
-      if (!providerHasCredential(provider)) continue;
-      try {
-        const completion = await this.complete(
-          [
-            {
-              role: 'system',
-              content:
-                'Você compacta histórico técnico. Preserve o objetivo principal da sessão, as restrições e decisões do usuário, arquivos, erros e pendências. ' +
-                'Seja objetivo e não invente informação.',
-              timestamp: Date.now(),
-            },
-            {
-              role: 'user',
-              content:
-                'Resuma o histórico abaixo em no máximo 1200 tokens, mantendo o que ainda importa ' +
-                `para continuar a conversa.\n\n${transcript}`,
-              timestamp: Date.now(),
-            },
-          ],
-          {
-            model,
-            provider,
-            agentMode: false,
-            bypassCache: true,
-            thinking: false,
-            maxTokens: CHAT_COMPACTION_MAX_TOKENS,
-          },
-        );
-        const text = completion.text.trim();
-        if (text) return text;
-      } catch {
-        // Tenta o próximo modelo econômico; o resumo local é a última linha.
-      }
-    }
-
-    return this.localChatSummary(session);
-  }
-
-  private localChatSummary(session: readonly ChatMessage[]): string {
-    const maxChars = Math.max(1000, Math.floor(this.config.contextBudgetTokens * 0.4 * 4));
-    const firstUserIndex = session.findIndex(message => message.role === 'user');
-    const lines = session.map((message, index) => {
-      const limit = index === firstUserIndex ? 600 : 240;
-      return `${message.role}: ${message.content.replace(/\s+/g, ' ').trim().slice(0, limit)}`;
-    });
-    const keep = new Set<number>();
-    if (firstUserIndex >= 0) keep.add(firstUserIndex);
-    for (let index = Math.max(0, session.length - 16); index < session.length; index += 1) {
-      keep.add(index);
-    }
-    return [...keep]
-      .sort((a, b) => a - b)
-      .map(index => lines[index]!)
-      .join('\n')
-      .slice(0, maxChars);
-  }
-
-  private writeChatSnapshot(
-    session: readonly ChatMessage[],
-    summary: string,
-    split: ReturnType<typeof splitContextWindow>,
-  ): boolean {
-    if (!vaktorWorkspaceExists(this.state.workdir)) return false;
-    try {
-      const dir = vaktorWorkspacePaths(this.state.workdir).sessionsDir;
-      mkdirSync(dir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const body = [
-        `# Compactação de contexto ${stamp}`,
-        '',
-        `- Workdir: ${this.state.workdir}`,
-        `- Modelo ativo: ${this.state.activeModel}`,
-        `- Orçamento: ${this.config.contextBudgetTokens} tokens (40% sessão / 60% ativa)`,
-        `- Sessão antiga: ${split.sessionTokens} tokens (limite ${split.sessionBudgetTokens})`,
-        '',
-        '## Resumo',
-        summary || '(sem resumo)',
-        '',
-        '## Histórico compactado',
-        ...session.map(message => [
-          `### ${message.role}`,
-          sanitizeMemoryText(message.content, 4000),
-        ].join('\n')),
-        '',
-      ].join('\n');
-      writeFileSync(join(dir, `chat-${stamp}.md`), body, 'utf8');
-      return true;
-    } catch {
-      // Snapshot é best-effort; a conversa continua mesmo se o disco falhar.
-      return false;
-    }
-  }
-
   // Prompt fixo do modo Chat: conversa sem contexto local nem ferramentas de projeto.
-  private applyChatSystemPrompt(messages: ChatMessage[]): ChatMessage[] {
+  private applyChatSystemPrompt(messages: ChatMessage[], pinnedUserFacts?: string): ChatMessage[] {
     const cleaned = messages.filter(
       message => !(message.role === 'system' && message.content.includes(CHAT_SYSTEM_MARKER)),
     );
+    const retainedFacts = cleaned.find(message =>
+      message.role === 'system'
+      && message.content.startsWith('## Fatos e correções explícitas do usuário'),
+    )?.content;
     return [
       {
         role: 'system',
@@ -707,6 +542,7 @@ export class AIRouter {
           workdir: this.state.workdir,
           model: this.state.activeModel,
           provider: this.getProviderId(this.state.activeModel),
+          pinnedUserFacts: pinnedUserFacts ?? retainedFacts ?? buildExplicitUserFacts(cleaned),
         }),
         timestamp: Date.now(),
       },
@@ -715,11 +551,12 @@ export class AIRouter {
   }
 
   // Fallback do modo Código quando o loop de agente está desabilitado.
-  private applyCodeSystemPrompt(messages: ChatMessage[]): ChatMessage[] {
+  private applyCodeSystemPrompt(messages: ChatMessage[], pinnedUserFacts?: string): ChatMessage[] {
     const content = buildCodeSystemPrompt({
       workdir: this.state.workdir,
       model: this.state.activeModel,
       provider: this.getProviderId(this.state.activeModel),
+      pinnedUserFacts: pinnedUserFacts ?? buildExplicitUserFacts(messages),
     });
     if (!content) return messages;
     const cleaned = messages.filter(
@@ -1051,15 +888,13 @@ export class AIRouter {
       };
     }
 
-    const budgeted = agentMode ? messages : await this.prepareChatContext(messages);
-    const truncated = this.truncateContext(budgeted);
-    const withSkills = chatMode ? truncated : this.applySkills(truncated, lastUserMsg);
+    const withSkills = chatMode ? messages : this.applySkills(messages, lastUserMsg);
     const withResources = chatMode ? withSkills : this.applyResourcesProfile(withSkills);
     const withSecurity = chatMode ? withResources : this.applySecurityProfile(withResources);
     const withModePrompt = chatMode
-      ? this.applyChatSystemPrompt(withSecurity)
+      ? this.applyChatSystemPrompt(withSecurity, streaming.pinnedUserFacts)
       : !agentMode
-        ? this.applyCodeSystemPrompt(withSecurity)
+        ? this.applyCodeSystemPrompt(withSecurity, streaming.pinnedUserFacts)
         : withSecurity;
 
     // Modo chat também precisa pesquisar e gerar imagens: sem isto o modelo
@@ -1167,6 +1002,9 @@ export class AIRouter {
             maxToolCalls: options.maxToolCalls ?? this.config.agent.maxToolCalls,
             maxFileBytes: this.config.agent.maxFileBytes,
             maxOutputChars: this.config.agent.maxOutputChars,
+            contextWindowTokens: this.modelContextWindow(
+              requestedModel === 'auto' ? this.selectModel(lastUserMsg) : requestedModel,
+            ),
             commandTimeoutMs: this.config.agent.commandTimeoutMs,
             allowedCommands: this.config.agent.allowedCommands,
             allowWrite: options.allowWrite ?? this.config.agent.allowWrite,
@@ -1193,6 +1031,7 @@ export class AIRouter {
             codeMode: this.state.appMode === 'code',
             chatMode: options.chatMode === true,
             ...(systemPrompt ? { systemPrompt } : {}),
+            pinnedUserFacts: options.pinnedUserFacts ?? buildExplicitUserFacts(incoming),
             ...(options.allowedTools ? { allowedTools: options.allowedTools } : {}),
             ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
             ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
@@ -1285,9 +1124,9 @@ export class AIRouter {
       : incoming;
     const withProfile = this.applyJailbreakProfile(baseMessages);
     const messages = options.chatMode === true
-      ? this.applyChatSystemPrompt(baseMessages)
+      ? this.applyChatSystemPrompt(baseMessages, options.pinnedUserFacts)
       : this.state.appMode === 'code' && options.agentMode !== false
-        ? this.applyCodeSystemPrompt(withProfile)
+        ? this.applyCodeSystemPrompt(withProfile, options.pinnedUserFacts)
         : withProfile;
     const bypassCache = options.bypassCache === true;
     const useThinking = options.thinking ?? this.state.thinkingEnabled;
@@ -1381,7 +1220,7 @@ export class AIRouter {
       );
     }
 
-    const finalModel = modelOverride ?? this.state.activeModel;
+    const finalModel = modelOverride ?? modelToUse;
     const plan = prepareThinking(
       lastUserMsg,
       finalModel,
@@ -1430,21 +1269,7 @@ export class AIRouter {
       setCache(planMessages, finalModel, final, variant);
     }
 
-    {
-      const windowTokens = this.modelContextWindow(finalModel);
-      const usableTokens = Math.max(1000, windowTokens - maxTokens);
-      this.lastContextTokens = final.inputTokens;
-      this.state = {
-        ...this.state,
-        context: {
-          tokens: final.inputTokens,
-          windowTokens,
-          usableTokens,
-          percent: windowTokens > 0 ? Math.round((final.inputTokens / windowTokens) * 100) : 0,
-          model: finalModel,
-        },
-      };
-    }
+    this.updateContextFromResponse(finalModel, planMessages, maxTokens, final.inputTokens);
     this.updateCreditsInState();
     return final;
   }
@@ -1508,6 +1333,7 @@ export class AIRouter {
     model: string,
     args: ComboAttemptArgs,
   ): Promise<RouterResponse> {
+    const compactedMessages = await this.compactPayloadForModel(args.messages, model, args.maxTokens);
     const plan = prepareThinking(
       args.lastUserMsg,
       model,
@@ -1517,8 +1343,8 @@ export class AIRouter {
       isTrivialPrompt,
     );
     const planMessages = plan.directive
-      ? this.withThinkingBlock(args.messages, plan.directive)
-      : args.messages;
+      ? this.withThinkingBlock(compactedMessages, plan.directive)
+      : compactedMessages;
     const variant = cacheVariant(plan);
 
     if (!args.bypassCache && this.config.enableCache) {
@@ -1538,7 +1364,7 @@ export class AIRouter {
 
     const result = await this.executePlan(
       model,
-      args.messages,
+      compactedMessages,
       planMessages,
       plan,
       args.maxTokens,
@@ -1546,6 +1372,7 @@ export class AIRouter {
       args.callOpts,
     );
     const final = this.finalizeResult(result, plan);
+    this.updateContextFromResponse(model, planMessages, args.maxTokens, final.inputTokens);
 
     this.creditManager.record({
       model,
