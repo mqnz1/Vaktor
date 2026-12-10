@@ -441,6 +441,26 @@
 
     <div class="toast" id="toast"></div>
 
+    <div class="mcp-overlay" id="mcp-overlay" hidden>
+      <section class="mcp-modal" role="dialog" aria-modal="true" aria-labelledby="mcp-title">
+        <header class="mcp-head"><div><div class="panel-kicker">Model Context Protocol</div><h2 id="mcp-title">Servidores MCP</h2></div><button class="icon-button" id="mcp-close" type="button" aria-label="Fechar">×</button></header>
+        <div class="mcp-toolbar"><button class="button" id="mcp-reload" type="button">Recarregar todos</button><button class="button" id="mcp-open-config" type="button">Abrir JSON de configuração</button></div>
+        <div class="mcp-list" id="mcp-list"></div>
+        <form class="mcp-form" id="mcp-form">
+          <div class="mcp-form-title" id="mcp-form-title">Adicionar servidor</div>
+          <div class="mcp-fields">
+            <input class="settings-value" id="mcp-name" placeholder="Nome" required maxlength="32" />
+            <select class="settings-value" id="mcp-transport"><option value="stdio">stdio</option><option value="http">http / sse</option></select>
+            <input class="settings-value" id="mcp-command" placeholder="Comando (ex.: npx)" />
+            <input class="settings-value" id="mcp-args" placeholder="Argumentos separados por espaço" />
+            <input class="settings-value" id="mcp-url" placeholder="URL HTTPS" />
+            <input class="settings-value" id="mcp-cwd" placeholder="Diretório de trabalho (opcional)" />
+            <input class="settings-value mcp-secret-input" id="mcp-secrets" type="password" placeholder="Env/headers JSON (segredos mascarados)" autocomplete="new-password" />
+          </div>
+          <div class="mcp-form-actions"><button class="button" id="mcp-cancel-edit" type="button" hidden>Cancelar edição</button><button class="button primary" type="submit">Salvar servidor</button></div>
+        </form>
+      </section>
+    </div>
     <div class="drop-overlay" id="drop-overlay" hidden>
       <div class="drop-card">
         <div class="drop-icon">+</div>

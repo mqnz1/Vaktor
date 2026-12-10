@@ -6,6 +6,7 @@ import { buildRepoMap, invalidateRepoMap, renderRepoMap } from '../../src/contex
 import { collectExplicitUserFacts, formatExplicitUserFacts } from '../../src/context/compactor.js';
 import { listConversations } from '../../src/database/local.js';
 import { closeBrowser } from '../../src/browser/index.js';
+import type { McpClient } from '../../src/mcp/client.js';
 import { closeGlobalSession, initGlobalSession } from '../../src/database/session.js';
 import { appendMemory, loadProjectMemory, memoryPath } from '../../src/memory/index.js';
 import { runOrchestration } from '../../src/orchestrator/engine.js';
@@ -136,6 +137,7 @@ export class VaktorEngine {
   private activeRunId: string | null = null;
   private cognitionMode: 'auto' | 'deep' | 'off' = 'auto';
   private permissions: ToolPermissions = DEFAULT_TOOL_PERMISSIONS;
+  private mcpClient: McpClient | undefined;
   private turnSnapshots = new Map<string, {
     workdir: string;
     entries: Array<{ path: string; existed: boolean; content?: string }>;
@@ -229,6 +231,8 @@ export class VaktorEngine {
   setPermissions(permissions: Partial<ToolPermissions> | null | undefined): void {
     this.permissions = normalizeToolPermissions(permissions);
   }
+
+  setMcpClient(client: McpClient | undefined): void { this.mcpClient = client; }
 
   getPermissions(): ToolPermissions {
     return this.permissions;
@@ -419,6 +423,7 @@ export class VaktorEngine {
         permissions: this.permissions,
         cognition: this.cognitionMode,
         pinnedUserFacts: this.formatPinnedSessionMemory(),
+        ...(this.mcpClient ? { mcpClient: this.mcpClient, mcpEnabled: true } : {}),
         ...(hooks.images && hooks.images.length > 0 ? { images: hooks.images } : {}),
       };
 

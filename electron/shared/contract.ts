@@ -405,6 +405,13 @@ export const IPC = {
   chatAppendAssistant: 'vaktor:chat-append-assistant',
   modelsList: 'vaktor:models-list',
   modelsSelect: 'vaktor:models-select',
+  mcpList: 'vaktor:mcp-list',
+  mcpSave: 'vaktor:mcp-save',
+  mcpConnect: 'vaktor:mcp-connect',
+  mcpDisconnect: 'vaktor:mcp-disconnect',
+  mcpRemove: 'vaktor:mcp-remove',
+  mcpReload: 'vaktor:mcp-reload',
+  mcpOpenConfig: 'vaktor:mcp-open-config',
   creditBudgetSet: 'vaktor:credit-budget-set',
   approvalRespond: 'vaktor:approval-respond',
   historyList: 'vaktor:history-list',
@@ -481,6 +488,13 @@ export interface VaktorApi {
   appendAssistantMessage(text: string, model?: string): Promise<UiMessage>;
   listModels(): Promise<ModelOption[]>;
   selectModel(id: string): Promise<AppInfo>;
+  listMcpServers(): Promise<Array<Record<string, unknown>>>;
+  saveMcpServer(config: Record<string, unknown>): Promise<void>;
+  connectMcpServer(name: string): Promise<void>;
+  disconnectMcpServer(name: string): Promise<void>;
+  removeMcpServer(name: string): Promise<void>;
+  reloadMcpServers(): Promise<Array<Record<string, unknown>>>;
+  openMcpConfig(): Promise<{ path: string }>;
   respondApproval(id: string, approved: boolean): void;
   listHistory(): Promise<HistoryConversation[]>;
   openHistory(id: string): Promise<UiMessage[]>;

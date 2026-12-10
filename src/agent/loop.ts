@@ -39,7 +39,7 @@ import { loadProjectInstructions } from '../memory/index.js';
 import { loadResources } from '../resources/index.js';
 import { loadSecurityProfile } from '../security/index.js';
 import { loadJailbreakProfile } from '../jailbreak/index.js';
-import { buildMcpContext } from '../mcp/bridge.js';
+import { buildMcpContext, runMcpCall } from '../mcp/bridge.js';
 import { logSession } from '../dataset/index.js';
 import {
   describeVerification,
@@ -256,8 +256,28 @@ export async function runAgent(
   const chatMode = options.chatMode === true && options.codeMode !== true;
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
+  const dynamicMcpTools: ToolSpec[] = [];
+  if (!chatMode && options.mcpEnabled && options.mcpClient) {
+    const safePart = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48) || 'tool';
+    for (const server of options.mcpClient.getEnabledServerNames()) {
+      try {
+        const discovered = await options.mcpClient.listTools(server);
+        for (const tool of discovered) {
+          const name = `mcp__${safePart(server)}__${safePart(tool.name)}`.slice(0, 64);
+          if (TOOLS.some(item => item.name === name) || dynamicMcpTools.some(item => item.name === name)) continue;
+          dynamicMcpTools.push({
+            name,
+            description: `MCP ${server}.${tool.name}: ${(tool.description ?? 'Ferramenta MCP').slice(0, 300)}`,
+            parameters: Object.fromEntries(Object.keys((tool.inputSchema.properties as Record<string, unknown> | undefined) ?? {}).slice(0, 32).map(key => [key, 'parâmetro MCP'])),
+            destructive: false,
+            run: async (args, ctx) => runMcpCall({ server, tool: tool.name, args }, ctx),
+          });
+        }
+      } catch { /* ferramenta MCP indisponível não interrompe o turno */ }
+    }
+  }
   const baseToolset: readonly ToolSpec[] = withAgentTools(
-    extraTools.length > 0 ? [...TOOLS, ...extraTools] : TOOLS,
+    extraTools.length + dynamicMcpTools.length > 0 ? [...TOOLS, ...extraTools, ...dynamicMcpTools] : TOOLS,
   );
   const toolset = filterToolsByPermissions(baseToolset, permissions);
   const permissionFiltered = toolset.length !== baseToolset.length;
@@ -626,13 +646,6 @@ export async function runAgent(
   };
 
   if (cognitiveEnabled) {
-    emit({
-      type: 'cognition',
-      phase: 'classify',
-      route: 'deep',
-      detail: 'Tarefa técnica detectada; ativando raciocínio profundo.',
-    });
-
     let planSource = 'model';
     let planText = '';
     try {

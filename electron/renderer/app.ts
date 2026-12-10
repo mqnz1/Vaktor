@@ -26,7 +26,7 @@ import type {
   VaktorApi,
 } from '../shared/contract.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
-import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags } from '../../src/text/status.js';
+import { formatProgressStatus, readStatusTags } from '../../src/text/status.js';
 import { speechFriendlyText } from '../shared/speech.js';
 import {
   getSoundsEnabled,
@@ -74,6 +74,8 @@ interface Streaming {
   body: HTMLElement;
   statusEl: HTMLElement;
   statusTextEl: HTMLElement;
+  statusTimer?: ReturnType<typeof setTimeout>;
+  statusRevealed: boolean;
   toolActivityEl: HTMLElement;
   fileChanges: FileChange[];
   activities: AgentActivity[];
@@ -113,6 +115,7 @@ interface SlashCommand {
 const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: '/mode', desc: 'Alternar chat/código' },
   { cmd: '/models', desc: 'Abrir seletor de modelos' },
+  { cmd: '/mcp', desc: 'Gerenciar servidores e ferramentas MCP' },
   { cmd: '/provider', desc: 'Cadastrar provedor compatível' },
   { cmd: '/combo', desc: 'Combo ponderado (status / set)' },
   { cmd: '/orquestrator', desc: 'Orquestrador (planner + workers)' },
@@ -258,6 +261,17 @@ const modelBadge = byId<HTMLButtonElement>('model-badge');
 const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
 const modeToggle = byId<HTMLButtonElement>('mode-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
+const mcpOverlay = byId<HTMLElement>('mcp-overlay');
+const mcpList = byId<HTMLElement>('mcp-list');
+const mcpForm = byId<HTMLFormElement>('mcp-form');
+const mcpName = byId<HTMLInputElement>('mcp-name');
+const mcpTransport = byId<HTMLSelectElement>('mcp-transport');
+const mcpCommand = byId<HTMLInputElement>('mcp-command');
+const mcpArgs = byId<HTMLInputElement>('mcp-args');
+const mcpUrl = byId<HTMLInputElement>('mcp-url');
+const mcpCwd = byId<HTMLInputElement>('mcp-cwd');
+const mcpSecrets = byId<HTMLInputElement>('mcp-secrets');
+const mcpCancelEdit = byId<HTMLButtonElement>('mcp-cancel-edit');
 const modelList = byId<HTMLElement>('model-list');
 const modelSearch = byId<HTMLInputElement>('model-search');
 const modelFilters = byId<HTMLElement>('model-filters');
@@ -283,6 +297,7 @@ let modelPaletteIndex = 0;
 let modelFilter: ModelFilter = 'all';
 let modelOptions: ModelOption[] | null = null;
 let modelLoading = false;
+let editingMcpName = '';
 const approvalQueue: ApprovalRequest[] = [];
 let pendingImages: ImageAttachment[] = [];
 let permissionsDraft: PermissionSettings | null = null;
@@ -724,16 +739,23 @@ function visibleStreamText(target: Streaming): string {
 }
 
 function contextualStatus(target: Streaming): string {
-  if (target.liveStatus) return target.liveStatus;
-  const fromReasoning = deriveStatusFromReasoning(target.reasoning);
-  if (fromReasoning) return fromReasoning;
-  return target.article.dataset.mode === 'code' ? 'Pensando' : '';
+  return target.liveStatus || objectiveStatus(target.requestContext);
 }
 
-function formatContextualProgress(_requestContext: string, value: string): string {
-  const internal = /nenhum comando de verificação detectado|validação crítica final|verificação não exigida para esta resposta/i.test(value);
-  const phase = internal ? 'Analisando a tarefa' : compactText(value, 54);
-  return formatProgressStatus(phase || 'Analisando a tarefa');
+function objectiveStatus(requestContext: string): string {
+  const line = requestContext.split(/\r?\n/).map(value => value.trim()).find(value => value && !/^[-*#>]/.test(value)) ?? '';
+  const clean = redactSecretText(line.replace(/```[\s\S]*?```/g, ' ').replace(/`([^`]*)`/g, '$1'))
+    .replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Analisando a solicitação';
+  return formatProgressStatus(`Analisando ${clean.split(' ').slice(0, 8).join(' ')}`);
+}
+
+function formatContextualProgress(requestContext: string, value: string): string {
+  const clean = redactSecretText(formatProgressStatus(value)).replace(/\s+/g, ' ').trim();
+  const internal = /tarefa técnica detectada|resposta técnica|nenhum comando de verificação detectado|validação crítica final|verificação não exigida|ativando raciocínio/i.test(clean);
+  if (!clean || internal) return objectiveStatus(requestContext);
+  const recognized = /^(Analisando|Pensando|Consolidando|Buscando|Listando|Lendo|Inspecionando|Desassemblando|Executando|Verificando|Criando|Editando|Removendo|Abrindo|Interagindo|Gerando|Corrigindo|Conectando)\b/i.test(clean);
+  return recognized ? compactText(clean, 68) : objectiveStatus(requestContext);
 }
 
 // Sem conteúdo ainda: só o indicador de status discreto, sem card/caixa.
@@ -746,7 +768,7 @@ function syncThinkingState(target: Streaming): void {
   }
   target.statusEl.hidden = false;
   const text = contextualStatus(target);
-  target.statusTextEl.hidden = !text;
+  target.statusTextEl.hidden = !text || !target.statusRevealed;
   target.statusTextEl.textContent = formatContextualProgress(target.requestContext, text);
 }
 
@@ -913,6 +935,7 @@ function baseNameOf(value: unknown): string {
 }
 
 function toolActivityLabel(name: string, args: Record<string, unknown>): string {
+  if (name.startsWith('mcp__')) return `Executando MCP · ${name.slice(5).replace('__', '.')}`;
   const file = baseNameOf(args['path'] ?? args['filePath'] ?? args['file_path']);
   switch (name) {
     case 'read_file':
@@ -929,7 +952,7 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
       return 'Listando arquivos';
     case 'search':
     case 'search_code': {
-      const query = compactText(args['pattern'] ?? args['query'], 42);
+      const query = compactText(redactSecretText(String(args['pattern'] ?? args['query'] ?? '')), 42);
       return query ? `Buscando "${query}"` : 'Buscando no código';
     }
     case 'inspect_pe':
@@ -968,10 +991,10 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
 function setLiveStatus(target: Streaming, text: string): void {
   const status = formatContextualProgress(target.requestContext, text);
   if (!status) return;
-  target.liveStatus = text;
+  target.liveStatus = status;
   if (visibleStreamText(target).trim().length > 0) return;
   target.statusEl.hidden = false;
-  target.statusTextEl.hidden = false;
+  target.statusTextEl.hidden = !target.statusRevealed;
   target.statusTextEl.textContent = status;
 }
 
@@ -1608,6 +1631,11 @@ function stopStatusWave(statusEl: HTMLElement): void {
   delete (statusEl as HTMLElement & { waveFrame?: number }).waveFrame;
 }
 
+function clearStatusTimer(target: Streaming): void {
+  if (target.statusTimer !== undefined) window.clearTimeout(target.statusTimer);
+  delete target.statusTimer;
+}
+
 function createStreaming(message: UiMessage, requestContext: string): Streaming {
   const article = document.createElement('article');
   article.className = 'msg assistant streaming is-thinking';
@@ -1618,10 +1646,8 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
   statusEl.className = 'status-wave status-line';
   const statusText = document.createElement('span');
   statusText.className = 'status-text';
-  statusText.textContent = article.dataset.mode === 'code'
-    ? formatContextualProgress(requestContext, 'Pensando')
-    : '';
-  statusText.hidden = article.dataset.mode !== 'code';
+  statusText.textContent = objectiveStatus(requestContext);
+  statusText.hidden = true;
   statusEl.append(statusText);
   for (let index = 0; index < 3; index += 1) {
     const dot = document.createElement('i');
@@ -1681,7 +1707,7 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
   article.append(statusEl, head, body, toolActivity, reasoning, sourcesEl, turnFilesEl, actionsEl);
   messagesEl.append(article);
 
-  return {
+  const target: Streaming = {
     runId: '',
     message,
     requestContext,
@@ -1690,6 +1716,7 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
     body,
     statusEl,
     statusTextEl: statusText,
+    statusRevealed: false,
     toolActivityEl: toolActivity,
     fileChanges: [],
     activities: [],
@@ -1711,6 +1738,13 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
     reasoning: '',
     frame: null,
   };
+  target.statusTimer = window.setTimeout(() => {
+    if (!article.classList.contains('streaming')) return;
+    target.statusRevealed = true;
+    requestAnimationFrame(() => statusText.classList.add('is-visible'));
+    syncThinkingState(target);
+  }, 500);
+  return target;
 }
 
 function scheduleStreamRender(): void {
@@ -1848,13 +1882,6 @@ function renderStream(): void {
   if (textView.statuses.length > 0) {
     streaming.modelStatusSeen = true;
     setLiveStatus(streaming, textView.statuses.at(-1) ?? '');
-  } else if (
-    !streaming.modelStatusSeen
-    && !streaming.activities.some(activity => activity.status === 'running')
-    && visibleReasoning.trim().length > 0
-  ) {
-    const derived = deriveStatusFromReasoning(visibleReasoning);
-    if (derived) setLiveStatus(streaming, derived);
   }
   const blocks = renderMarkdownBlocks(visible);
   for (const url of extractUrls(visible)) {
@@ -1887,13 +1914,6 @@ function handleToken(event: ChatTokenEvent): void {
   if (!streaming || !streaming.runId || event.runId !== streaming.runId) return;
   if (event.kind === 'reasoning') {
     streaming.reasoning += event.chunk;
-    if (
-      !streaming.modelStatusSeen
-      && !streaming.activities.some(activity => activity.status === 'running')
-    ) {
-      const derived = deriveStatusFromReasoning(streaming.reasoning);
-      if (derived) setLiveStatus(streaming, derived);
-    }
   } else {
     streaming.raw += event.chunk;
     const view = readStatusTags(stripToolCallMarkup(streaming.raw));
@@ -1955,8 +1975,8 @@ function handleAgent(event: ChatAgentEvent): void {
   }
 
   if (tool.type === 'verify_start') {
-    const label = `Verificando ${compactText(tool.command, 36)}`;
-    pushActivity(target, 'verify', label, 'running', { command: tool.command });
+    const label = 'Verificando alterações';
+    pushActivity(target, 'verify', label, 'running', { command: '[comando de verificação]' });
     setLiveStatus(target, `${label}...`);
     return;
   }
@@ -1979,14 +1999,14 @@ function handleAgent(event: ChatAgentEvent): void {
   }
 
   if (tool.type === 'cognition') {
-    const detail = compactText(tool.detail, 94);
-    if (detail) setLiveStatus(target, detail);
+    return;
   }
 }
 function finishStreaming(result: ChatDone): void {
   if (!streaming) return;
   if (result.runId && streaming.runId && result.runId !== streaming.runId) return;
   const current = streaming;
+  clearStatusTimer(current);
   current.durationMs = Math.max(0, performance.now() - current.startedAt);
   current.traceExpanded = false;
   current.runId = '';
@@ -2032,6 +2052,7 @@ function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
   if (event.runId && streaming.runId && event.runId !== streaming.runId) return;
   const current = streaming;
+  clearStatusTimer(current);
   current.durationMs = Math.max(0, performance.now() - current.startedAt);
   current.traceExpanded = false;
   current.article.classList.remove('streaming', 'is-thinking');
@@ -2677,6 +2698,8 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     if (streaming) streaming.runId = result.runId;
   } catch (error) {
     if (streaming) {
+      clearStatusTimer(streaming);
+      stopStatusWave(streaming.statusEl);
       streaming.article.remove();
       messages = messages.filter(message => message.id !== streaming?.message.id);
       streaming = null;
@@ -2687,6 +2710,17 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
 }
 
 async function runSlash(text: string): Promise<void> {
+  const mcpCommand = text.trim().match(/^\/mcp(?:\s+(list|reload))?$/i);
+  if (mcpCommand) {
+    if (mcpCommand[1]?.toLowerCase() === 'list') {
+      const servers = await api.listMcpServers();
+      addSystem(servers.length ? servers.map(row => `${String(row['name'])} · ${String(row['transport'])} · ${String(row['status'])} · ${String(row['toolCount'] ?? 0)} ferramentas`).join('\n') : 'Nenhum servidor MCP configurado.');
+      return;
+    }
+    openMcpModal();
+    if (mcpCommand[1]?.toLowerCase() === 'reload') await refreshMcpServers(true);
+    return;
+  }
   const modeCommand = /^\/(?:mode|modo)(?:\s|$)/i.test(text.trim());
   let result: CommandResult;
   try {
@@ -2719,6 +2753,100 @@ async function runSlash(text: string): Promise<void> {
   }
 }
 
+function openMcpModal(): void {
+  closePanels();
+  mcpOverlay.hidden = false;
+  resetMcpForm();
+  void refreshMcpServers();
+  mcpName.focus();
+}
+
+function resetMcpForm(): void {
+  editingMcpName = '';
+  mcpForm.reset();
+  mcpName.disabled = false;
+  byId<HTMLElement>('mcp-form-title').textContent = 'Adicionar servidor';
+  mcpCancelEdit.hidden = true;
+}
+
+function renderMcpServers(servers: Array<Record<string, unknown>>): void {
+  mcpList.replaceChildren();
+  if (!servers.length) {
+    const empty = document.createElement('div');
+    empty.className = 'mcp-empty';
+    empty.textContent = 'Nenhum servidor configurado. Adicione um servidor abaixo.';
+    mcpList.append(empty);
+    return;
+  }
+  for (const server of servers) {
+    const name = String(server['name'] ?? 'Servidor');
+    const row = document.createElement('article');
+    row.className = 'mcp-server';
+    const head = document.createElement('div');
+    head.className = 'mcp-server-head';
+    const title = document.createElement('span');
+    title.className = 'mcp-server-name';
+    title.textContent = name;
+    const meta = document.createElement('span');
+    meta.className = 'mcp-server-meta';
+    const active = server['enabled'] === true;
+    meta.textContent = `${String(server['transport'] ?? '')} · ${active ? String(server['status'] ?? 'Desconectado') : 'Desativado'} · ${String(server['toolCount'] ?? 0)} ferramentas`;
+    head.append(title, meta);
+    const actions = document.createElement('div');
+    actions.className = 'mcp-server-actions';
+    const action = (label: string, run: () => void): void => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'button'; button.textContent = label;
+      button.addEventListener('click', run);
+      actions.append(button);
+    };
+    action(active ? 'Reconectar' : 'Ativar', () => {
+      void (active ? api.connectMcpServer(name) : updateMcpEnabled(server, true)).then(() => refreshMcpServers());
+    });
+    action('Desativar', () => { void updateMcpEnabled(server, false).then(() => refreshMcpServers()); });
+    action('Editar', () => editMcpServer(server));
+    action('Remover', () => {
+      if (window.confirm(`Remover o servidor MCP "${name}"?`)) void api.removeMcpServer(name).then(() => refreshMcpServers());
+    });
+    head.append(actions);
+    row.append(head);
+    if (typeof server['error'] === 'string' && server['error']) {
+      const error = document.createElement('div'); error.className = 'mcp-server-error'; error.textContent = server['error'].slice(0, 180); row.append(error);
+    }
+    const tools = Array.isArray(server['tools']) ? server['tools'] as Array<Record<string, unknown>> : [];
+    if (tools.length) {
+      const toolList = document.createElement('div'); toolList.className = 'mcp-server-tools';
+      toolList.textContent = tools.map(tool => `${String(tool['name'])}${tool['description'] ? ` · ${String(tool['description']).split('\n')[0].slice(0, 100)}` : ''}`).join('\n');
+      row.append(toolList);
+    }
+    mcpList.append(row);
+  }
+}
+
+function editMcpServer(server: Record<string, unknown>): void {
+  editingMcpName = String(server['name'] ?? '');
+  mcpName.value = editingMcpName; mcpName.disabled = true;
+  mcpTransport.value = String(server['transport'] ?? 'stdio');
+  mcpCommand.value = String(server['command'] ?? '');
+  mcpArgs.value = Array.isArray(server['args']) ? (server['args'] as string[]).join(' ') : '';
+  mcpUrl.value = String(server['url'] ?? ''); mcpCwd.value = String(server['cwd'] ?? '');
+  mcpSecrets.value = '';
+  byId<HTMLElement>('mcp-form-title').textContent = `Editar servidor · ${editingMcpName}`;
+  mcpCancelEdit.hidden = false;
+  mcpForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function updateMcpEnabled(server: Record<string, unknown>, enabled: boolean): Promise<void> {
+  await api.saveMcpServer({ ...server, transport: server['transport'], enabled, secrets: {} });
+}
+
+async function refreshMcpServers(reload = false): Promise<void> {
+  try {
+    const servers = reload ? await api.reloadMcpServers() : await api.listMcpServers();
+    renderMcpServers(servers);
+  } catch (error) { toast(error instanceof Error ? error.message : String(error)); }
+}
+
 function resetChatView(): void {
   stopReadAloud();
   if (currentApproval) {
@@ -2727,6 +2855,10 @@ function resetChatView(): void {
     approvalOverlay.hidden = true;
   }
   approvalQueue.length = 0;
+  if (streaming) {
+    clearStatusTimer(streaming);
+    stopStatusWave(streaming.statusEl);
+  }
   streaming = null;
   messages = [];
   pendingImages = [];
@@ -3748,6 +3880,7 @@ function closePanels(): void {
   orchestratorOpen = false;
   setCommandPalette(false);
   if (modelPaletteOpen) setModelPalette(false);
+  mcpOverlay.hidden = true;
   closeMessageMenu();
 }
 
@@ -4637,6 +4770,35 @@ function wireEvents(): void {
     else openModelPalette();
   });
 
+  byId<HTMLButtonElement>('mcp-close').addEventListener('click', () => { mcpOverlay.hidden = true; composer.focus(); });
+  mcpOverlay.addEventListener('click', event => { if (event.target === mcpOverlay) { mcpOverlay.hidden = true; composer.focus(); } });
+  byId<HTMLButtonElement>('mcp-reload').addEventListener('click', () => { void refreshMcpServers(true); });
+  byId<HTMLButtonElement>('mcp-open-config').addEventListener('click', () => {
+    void api.openMcpConfig().catch(error => toast(error instanceof Error ? error.message : String(error)));
+  });
+  mcpCancelEdit.addEventListener('click', resetMcpForm);
+  mcpForm.addEventListener('submit', event => {
+    event.preventDefault();
+    let secrets: Record<string, string> = {};
+    if (mcpSecrets.value.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(mcpSecrets.value);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+        secrets = parsed as Record<string, string>;
+      } catch { toast('Env/headers devem ser um objeto JSON válido.'); return; }
+    }
+    const transport = mcpTransport.value as 'stdio' | 'http';
+    const payload: Record<string, unknown> = {
+      name: editingMcpName || mcpName.value.trim(), transport,
+      command: mcpCommand.value.trim(),
+      args: mcpArgs.value.trim() ? mcpArgs.value.trim().split(/\s+/) : [],
+      url: mcpUrl.value.trim(), cwd: mcpCwd.value.trim(), enabled: true,
+      ...(transport === 'stdio' ? { env: secrets } : { headers: secrets }),
+    };
+    void api.saveMcpServer(payload).then(() => { resetMcpForm(); return refreshMcpServers(); })
+      .catch(error => toast(error instanceof Error ? error.message : 'Falha ao salvar servidor MCP.'));
+  });
+
   cognitionToggle.addEventListener('click', () => {
     const current = info?.cognition ?? 'auto';
     const next = current === 'auto' ? 'deep' : current === 'deep' ? 'off' : 'auto';
@@ -4874,6 +5036,12 @@ function wireEvents(): void {
       if (!permissionsOverlay.hidden) {
         event.preventDefault();
         closePermissions();
+        composer.focus();
+        return;
+      }
+      if (!mcpOverlay.hidden) {
+        event.preventDefault();
+        mcpOverlay.hidden = true;
         composer.focus();
         return;
       }

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,7 @@ import { preloadPromptTemplates } from '../../src/agent/prompt.js';
 import { redactSecrets } from '../../src/mcp/security.js';
 import { CmdRunner } from '../services/cmd.js';
 import { SettingsStore } from '../services/settings.js';
+import { McpManager, type McpServerInput } from '../services/mcp-manager.js';
 import {
   detectAdminStatus,
   requiresElevation,
@@ -106,6 +107,7 @@ try {
 
 let win: BrowserWindow | null = null;
 let engine: VaktorEngine | null = null;
+let mcpManager: McpManager | null = null;
 let cmd: CmdRunner | null = null;
 let currentConversationId: string | null = null;
 let quitting = false;
@@ -573,6 +575,7 @@ function handleEngineEvent(event: EngineEvent): void {
 
 async function initEngine(): Promise<void> {
   const workdir = cmd?.getCwd() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+  mcpManager?.setWorkdir(workdir);
   if (engine) engine.dispose();
   engine = new VaktorEngine(handleEngineEvent, requestApproval, cmdExec, next => {
     settings.setSetting('WORKDIR', next);
@@ -586,6 +589,7 @@ async function initEngine(): Promise<void> {
     }
   });
   engine.setPermissions(settings.getPermissions());
+  engine.setMcpClient(mcpManager?.getClient());
   const snapshot = await engine.init(configPath, workdir, configHasKey());
   engine.hydrate(currentMessages());
   cmd?.setCwd(snapshot.workdir);
@@ -848,6 +852,26 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       await sleep(60);
       const closed = palette?.hidden === true;
       return { closedInitially, open, count, freeOnly, closed };
+    })()`);
+
+    checks.mcp = await target.webContents.executeJavaScript(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const overlay = document.getElementById('mcp-overlay');
+      const modal = overlay?.querySelector('.mcp-modal');
+      const composer = document.getElementById('composer');
+      const styles = overlay ? getComputedStyle(overlay) : null;
+      if (composer) {
+        composer.value = '/mcp';
+        composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      }
+      await sleep(180);
+      const opened = overlay?.hidden === false && modal?.getAttribute('role') === 'dialog';
+      const rect = modal?.getBoundingClientRect();
+      const centered = Boolean(rect) && Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) <= 4;
+      const backdrop = styles?.backdropFilter ?? styles?.webkitBackdropFilter ?? '';
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(60);
+      return { opened, centered, backdrop, closedByEscape: overlay?.hidden === true };
     })()`);
 
     await target.webContents.executeJavaScript(
@@ -1382,9 +1406,16 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       reopened: boolean;
       closedByBackdrop: boolean;
     };
+    const mcpCheck = checks.mcp as {
+      opened: boolean;
+      centered: boolean;
+      backdrop: string;
+      closedByEscape: boolean;
+    };
     const expectedCommands = [
       '/mode',
       '/models',
+      '/mcp',
       '/provider',
       '/combo',
       '/orquestrator',
@@ -1456,6 +1487,10 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && Number(modelCheck.count) > 0
       && Boolean(modelCheck.freeOnly)
       && Boolean(modelCheck.closed)
+      && Boolean(mcpCheck.opened)
+      && Boolean(mcpCheck.centered)
+      && String(mcpCheck.backdrop).includes('blur(10px)')
+      && Boolean(mcpCheck.closedByEscape)
       && allCommandsListed
       && commandsOk
       && String(settingsCheck.version).includes(app.getVersion())
@@ -1594,6 +1629,8 @@ function registerIpc(): void {
     const selected = result.filePaths[0];
     settings.setSetting('WORKDIR', selected);
     engine?.setWorkdir(selected);
+    mcpManager?.setWorkdir(selected);
+    engine?.setMcpClient(mcpManager?.getClient());
     cmd?.setCwd(selected);
     sendInfo();
     return currentInfo();
@@ -1751,6 +1788,43 @@ function registerIpc(): void {
     if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
     engine.selectModel(id.trim());
     return currentInfo();
+  });
+
+  ipcMain.handle(IPC.mcpList, () => mcpManager?.list() ?? []);
+  ipcMain.handle(IPC.mcpSave, async (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') throw new Error('Configuração MCP inválida.');
+    const input = raw as McpServerInput;
+    const secrets = (raw as Record<string, unknown>)['secrets'];
+    if (secrets !== undefined && (!secrets || typeof secrets !== 'object' || Array.isArray(secrets))) throw new Error('Segredos MCP inválidos.');
+    await mcpManager?.save(input, (secrets ?? {}) as Record<string, string>);
+    engine?.setMcpClient(mcpManager?.getClient());
+  });
+  ipcMain.handle(IPC.mcpConnect, async (_event, name: unknown) => {
+    if (typeof name !== 'string') throw new Error('Servidor MCP inválido.');
+    try { await mcpManager?.connect(name); } catch (error) { throw new Error(redactSecrets(error instanceof Error ? error.message : String(error))); }
+    return mcpManager?.list() ?? [];
+  });
+  ipcMain.handle(IPC.mcpDisconnect, async (_event, name: unknown) => {
+    if (typeof name !== 'string') throw new Error('Servidor MCP inválido.');
+    await mcpManager?.disconnect(name);
+    return mcpManager?.list() ?? [];
+  });
+  ipcMain.handle(IPC.mcpRemove, async (_event, name: unknown) => {
+    if (typeof name !== 'string') throw new Error('Servidor MCP inválido.');
+    await mcpManager?.remove(name);
+    return mcpManager?.list() ?? [];
+  });
+  ipcMain.handle(IPC.mcpReload, async () => {
+    await mcpManager?.reload();
+    engine?.setMcpClient(mcpManager?.getClient());
+    return mcpManager?.list() ?? [];
+  });
+  ipcMain.handle(IPC.mcpOpenConfig, async () => {
+    const path = join(dataDir, 'mcp.json');
+    if (!existsSync(path)) writeFileSync(path, '[]\n', 'utf8');
+    const error = await shell.openPath(path);
+    if (error) throw new Error('Não foi possível abrir o arquivo de configuração MCP.');
+    return { path };
   });
 
   ipcMain.on(IPC.approvalRespond, (_event, id: unknown, approved: unknown) => {
@@ -1994,8 +2068,16 @@ if (!app.requestSingleInstanceLock()) {
     cmd = new CmdRunner(workdir, settings, next => {
       settings.setSetting('WORKDIR', next);
       engine?.setWorkdir(next);
+      mcpManager?.setWorkdir(next);
+      engine?.setMcpClient(mcpManager?.getClient());
       sendInfo();
     });
+    mcpManager = new McpManager(dataDir, safeStorage.isEncryptionAvailable() ? {
+      encrypt: value => safeStorage.encryptString(value),
+      decrypt: value => safeStorage.decryptString(value),
+    } : undefined);
+    mcpManager.setWorkdir(workdir);
+    void mcpManager.reload();
 
     settings.appendLog('vaktor', `iniciando ${app.getVersion()} data=${dataDir} workdir=${workdir}`);
     registerIpc();
@@ -2045,7 +2127,7 @@ if (!app.requestSingleInstanceLock()) {
     cmd?.cancel();
     engine?.dispose();
     settings.appendLog('vaktor', 'encerrando');
-    void closeBrowser()
+    void Promise.allSettled([closeBrowser(), mcpManager?.close() ?? Promise.resolve()])
       .catch(() => undefined)
       .finally(() => app.quit());
   });

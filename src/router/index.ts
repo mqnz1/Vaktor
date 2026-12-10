@@ -1024,8 +1024,8 @@ export class AIRouter {
             securityFile: this.config.agent.securityFile,
             resourcesEnabled: this.config.resourcesEnabled !== false,
             resourcesFile: this.config.resourcesFile ?? 'RESOURCES.md',
-            mcpEnabled: this.config.agent.mcpEnabled,
-            mcpClient: undefined, // MCP seria passado pela TUI se necessário
+            mcpClient: options.mcpClient,
+            mcpEnabled: options.mcpEnabled ?? this.config.agent.mcpEnabled,
             model: requestedModel,
             provider: requestedProvider,
             codeMode: this.state.appMode === 'code',

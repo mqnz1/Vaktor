@@ -491,6 +491,13 @@ export class McpClient {
     if (t) await t.close().catch(() => {});
   }
 
+  async removeServer(name: string): Promise<void> {
+    const e = this.servers.get(name);
+    if (!e) return;
+    await this.closeAsync(name);
+    this.servers.delete(name);
+  }
+
   close(name: string): void {
     void this.closeAsync(name).catch(() => {});
   }

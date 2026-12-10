@@ -230,6 +230,8 @@ export interface CompleteOptions {
   confirmFn?: (pending: any) => Promise<boolean>;
   /** Ferramentas adicionais fornecidas pela interface (ex.: terminal_exec). */
   extraTools?: readonly ToolSpec[];
+  mcpClient?: import('../mcp/client.js').McpClient;
+  mcpEnabled?: boolean;
   /** Executor do PTY interativo, com aprovação obrigatória na UI. */
   terminalExec?: TerminalExec;
   /** Permissões escolhidas pelo usuário (Ctrl+O). */
