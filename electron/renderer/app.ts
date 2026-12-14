@@ -155,6 +155,9 @@ const micBars = byId<HTMLElement>('mic-bars');
 const attachmentModal = byId<HTMLElement>('attachment-modal');
 const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
+const headerRunState = byId<HTMLElement>('header-run-state');
+const copyLastAnswerButton = byId<HTMLButtonElement>('copy-last-answer');
+const rerunLastPromptButton = byId<HTMLButtonElement>('rerun-last-prompt');
 const configButton = byId<HTMLButtonElement>('config-button');
 const historyButton = byId<HTMLButtonElement>('history-button');
 const discordButton = byId<HTMLButtonElement>('discord-button');
@@ -261,6 +264,7 @@ const modelBadge = byId<HTMLButtonElement>('model-badge');
 const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
 const modeToggle = byId<HTMLButtonElement>('mode-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
+const modelsOverlay = byId<HTMLElement>('models-overlay');
 const mcpOverlay = byId<HTMLElement>('mcp-overlay');
 const mcpList = byId<HTMLElement>('mcp-list');
 const mcpForm = byId<HTMLFormElement>('mcp-form');
@@ -346,6 +350,7 @@ let previewAudioContext: AudioContext | null = null;
 let previewFrame = 0;
 let micDevices: MediaDeviceInfo[] = [];
 let lastPrompt = '';
+const modalCloseTimers = new Map<HTMLElement, number>();
 let readAloud: { messageId: string; phase: 'loading' | 'playing' } | null = null;
 let readAloudAudio: HTMLAudioElement | null = null;
 let readAloudUrl = '';
@@ -992,6 +997,7 @@ function setLiveStatus(target: Streaming, text: string): void {
   const status = formatContextualProgress(target.requestContext, text);
   if (!status) return;
   target.liveStatus = status;
+  setHeaderRunState('running', status);
   if (visibleStreamText(target).trim().length > 0) return;
   target.statusEl.hidden = false;
   target.statusTextEl.hidden = !target.statusRevealed;
@@ -2043,6 +2049,7 @@ function finishStreaming(result: ChatDone): void {
   playCompletionSound();
   streaming = null;
   busy = false;
+  setHeaderRunState('done');
   updateSendButton();
   updateStatusDot();
   scrollToBottom();
@@ -2062,10 +2069,11 @@ function failStreaming(event: ChatErrorEvent): void {
   current.statusEl.hidden = true;
   current.statusEl.replaceChildren();
   const partial = readStatusTags(stripToolCallMarkup(current.raw)).text;
+  const failureText = actionableFailure(event.message);
   const message = sanitizeMarkdownText(
     event.aborted
       ? `${partial ? `${partial}\n\n` : ''}Resposta interrompida. O conteúdo parcial e as etapas executadas foram preservados.`
-      : `${partial ? `${partial}\n\n` : ''}${event.message}`,
+      : `${partial ? `${partial}\n\n` : ''}${failureText}`,
   );
   current.message.content = message;
   current.message.error = true;
@@ -2076,10 +2084,29 @@ function failStreaming(event: ChatErrorEvent): void {
   renderToolActivity(current, true);
   streaming = null;
   busy = false;
+  setHeaderRunState('error');
+  updateHeaderActions();
   updateSendButton();
   updateStatusDot();
   scrollToBottom();
   composer.focus();
+}
+
+function actionableFailure(message: string): string {
+  const detail = message.trim() || 'A execução falhou sem detalhes adicionais.';
+  if (/enoent|no such file|caminho.*(inexist|não encontrado)|arquivo.*não existe/i.test(detail)) {
+    return `${detail}\nAção recomendada: confira o caminho e o diretório de trabalho ativos.`;
+  }
+  if (/process.*(closed|exited|not found)|processo.*(fechado|encerrado|não encontrado)|access is denied/i.test(detail)) {
+    return `${detail}\nAção recomendada: confirme se o processo alvo está aberto e se o acesso foi permitido.`;
+  }
+  if (/timeout|timed out|tempo limite/i.test(detail)) {
+    return `${detail}\nAção recomendada: reduza o escopo da operação ou aumente o limite de tempo, se disponível.`;
+  }
+  if (/validation|valida[cç][aã]o|typecheck|smoke|compil/i.test(detail)) {
+    return `${detail}\nAção recomendada: corrija a primeira falha indicada e execute a validação novamente.`;
+  }
+  return detail;
 }
 function errorDetail(error: unknown): string {
   if (error instanceof Error) return `${error.name || 'Erro'}: ${error.message || 'sem detalhe'}`;
@@ -2610,9 +2637,29 @@ function applyInfo(next: AppInfo | null): void {
 
 function setBusy(next: boolean): void {
   busy = next;
+  if (next) setHeaderRunState('running');
+  else if (headerRunState.dataset.state === 'running') setHeaderRunState('idle');
+  updateHeaderActions();
   updateSendButton();
   updateStatusDot();
   updateIntro();
+}
+
+function setHeaderRunState(state: 'idle' | 'running' | 'done' | 'error', stage = ''): void {
+  const labels = { idle: 'Ocioso', running: 'Executando', done: 'Concluído', error: 'Erro' };
+  headerRunState.dataset.state = state;
+  headerRunState.textContent = labels[state];
+  headerRunState.title = stage || labels[state];
+  updateHeaderActions();
+}
+
+function updateHeaderActions(): void {
+  copyLastAnswerButton.disabled = !messages.some(message => message.role === 'assistant' && message.content.trim());
+  rerunLastPromptButton.disabled = !lastPrompt.trim() || busy;
+}
+
+function lastAssistantAnswer(): string {
+  return [...messages].reverse().find(message => message.role === 'assistant' && message.content.trim())?.content ?? '';
 }
 
 async function submit(): Promise<void> {
@@ -2706,6 +2753,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     }
     addSystem(error instanceof Error ? error.message : String(error), true);
     setBusy(false);
+    setHeaderRunState('error');
   }
 }
 
@@ -2754,8 +2802,9 @@ async function runSlash(text: string): Promise<void> {
 }
 
 function openMcpModal(): void {
-  closePanels();
-  mcpOverlay.hidden = false;
+  closePanels(false);
+  showModalOverlay(mcpOverlay);
+  byId<HTMLButtonElement>('mcp-close').focus({ preventScroll: true });
   resetMcpForm();
   void refreshMcpServers();
   mcpName.focus();
@@ -3020,9 +3069,10 @@ async function loadVoiceModels(): Promise<void> {
 }
 
 function openSettings(): void {
-  closePanels();
-  settingsOverlay.hidden = false;
+  closePanels(false);
+  showModalOverlay(settingsOverlay);
   settingsPanel.hidden = false;
+  settingsClose.focus({ preventScroll: true });
   apiEditor.hidden = true;
   settingsMain.hidden = false;
   updateVoiceModelOptions();
@@ -3226,10 +3276,12 @@ function openApiPool(row: HTMLElement, entry: ApiKeyEntry, trigger: HTMLElement)
 }
 
 function closeApiPool(): void {
+  const wasOpen = !apiPoolOverlay.hidden;
   apiPoolOverlay.hidden = true;
   apiPoolTrigger?.setAttribute('aria-expanded', 'false');
   apiPoolTrigger = null;
   apiPoolRow = null;
+  if (wasOpen) composer.focus({ preventScroll: true });
 }
 
 type OrchestratorUiStatus = 'waiting' | 'active' | 'done' | 'attention' | 'error';
@@ -3870,18 +3922,41 @@ async function saveApiKeys(): Promise<void> {
   }
 }
 
-function closePanels(): void {
+function closePanels(restoreFocus = true): void {
+  const hadModal = !settingsOverlay.hidden || !mcpOverlay.hidden || !modelsOverlay.hidden;
   setMicPopover(false);
   historyPanel.hidden = true;
-  settingsPanel.hidden = true;
-  settingsOverlay.hidden = true;
+  hideModalOverlay(settingsOverlay, settingsPanel);
   orchestratorPanel.hidden = true;
   orchestratorOverlay.hidden = true;
   orchestratorOpen = false;
   setCommandPalette(false);
-  if (modelPaletteOpen) setModelPalette(false);
-  mcpOverlay.hidden = true;
+  if (modelPaletteOpen) setModelPalette(false, restoreFocus);
+  hideModalOverlay(mcpOverlay);
   closeMessageMenu();
+  if (restoreFocus && hadModal) composer.focus({ preventScroll: true });
+}
+
+function showModalOverlay(overlay: HTMLElement): void {
+  const timer = modalCloseTimers.get(overlay);
+  if (timer !== undefined) window.clearTimeout(timer);
+  modalCloseTimers.delete(overlay);
+  overlay.classList.remove('is-closing');
+  overlay.hidden = false;
+}
+
+function hideModalOverlay(overlay: HTMLElement, panel?: HTMLElement): void {
+  if (overlay.hidden) return;
+  const previous = modalCloseTimers.get(overlay);
+  if (previous !== undefined) window.clearTimeout(previous);
+  overlay.classList.add('is-closing');
+  const timer = window.setTimeout(() => {
+    overlay.hidden = true;
+    overlay.classList.remove('is-closing');
+    if (panel) panel.hidden = true;
+    modalCloseTimers.delete(overlay);
+  }, 150);
+  modalCloseTimers.set(overlay, timer);
 }
 
 function closeMessageMenu(): void {
@@ -4220,12 +4295,14 @@ async function loadModels(force = false): Promise<void> {
   }
 }
 
-function setModelPalette(open: boolean): void {
+function setModelPalette(open: boolean, restoreFocus = true): void {
   if (open && commandPaletteOpen) setCommandPalette(false);
   modelPaletteOpen = open;
-  modelPalette.hidden = !open;
+  if (open) showModalOverlay(modelsOverlay);
+  else hideModalOverlay(modelsOverlay);
   if (!open) {
     modelPaletteIndex = 0;
+    if (restoreFocus) composer.focus({ preventScroll: true });
     return;
   }
   renderModelPalette();
@@ -4233,6 +4310,7 @@ function setModelPalette(open: boolean): void {
 }
 
 function openModelPalette(filter?: 'free' | 'paid'): void {
+  closePanels(false);
   modelSearch.value = '';
   setModelFilter(filter ?? 'all');
   setModelPalette(true);
@@ -4404,15 +4482,19 @@ function openPermissions(): void {
 }
 
 function closePermissions(): void {
+  const wasOpen = !permissionsOverlay.hidden;
   closePermissionsAlert();
   permissionsAllConfirmed = false;
   permissionsOverlay.hidden = true;
   permissionsPanel.hidden = true;
   permissionsDraft = null;
+  if (wasOpen) composer.focus({ preventScroll: true });
 }
 
 function closePermissionsAlert(): void {
+  const wasOpen = !permissionsAlertOverlay.hidden;
   permissionsAlertOverlay.hidden = true;
+  if (wasOpen) composer.focus({ preventScroll: true });
 }
 
 function confirmAllPermissions(): void {
@@ -4770,8 +4852,8 @@ function wireEvents(): void {
     else openModelPalette();
   });
 
-  byId<HTMLButtonElement>('mcp-close').addEventListener('click', () => { mcpOverlay.hidden = true; composer.focus(); });
-  mcpOverlay.addEventListener('click', event => { if (event.target === mcpOverlay) { mcpOverlay.hidden = true; composer.focus(); } });
+  byId<HTMLButtonElement>('mcp-close').addEventListener('click', () => closePanels());
+  mcpOverlay.addEventListener('click', event => { if (event.target === mcpOverlay) closePanels(); });
   byId<HTMLButtonElement>('mcp-reload').addEventListener('click', () => { void refreshMcpServers(true); });
   byId<HTMLButtonElement>('mcp-open-config').addEventListener('click', () => {
     void api.openMcpConfig().catch(error => toast(error instanceof Error ? error.message : String(error)));
@@ -4857,6 +4939,13 @@ function wireEvents(): void {
   });
 
   configButton.addEventListener('click', openSettings);
+  copyLastAnswerButton.addEventListener('click', () => {
+    const answer = lastAssistantAnswer();
+    if (answer) void copyText(answer).then(() => toast('Última resposta copiada.'));
+  });
+  rerunLastPromptButton.addEventListener('click', () => {
+    if (lastPrompt.trim() && !busy) void sendPrompt(lastPrompt);
+  });
   historyButton.addEventListener('click', () => {
     if (historyPanel.hidden) void openHistory();
     else closePanels();
@@ -4867,11 +4956,11 @@ function wireEvents(): void {
   settingsDiscord.addEventListener('click', () => {
     void api.openDiscord();
   });
-  settingsClose.addEventListener('click', closePanels);
+  settingsClose.addEventListener('click', () => closePanels());
   settingsOverlay.addEventListener('click', event => {
     if (event.target === settingsOverlay) closePanels();
   });
-  historyClose.addEventListener('click', closePanels);
+  historyClose.addEventListener('click', () => closePanels());
   historyNew.addEventListener('click', newChat);
   newChatButton.addEventListener('click', newChat);
 
@@ -5041,14 +5130,12 @@ function wireEvents(): void {
       }
       if (!mcpOverlay.hidden) {
         event.preventDefault();
-        mcpOverlay.hidden = true;
-        composer.focus();
+        closePanels();
         return;
       }
       if (modelPaletteOpen) {
         event.preventDefault();
         setModelPalette(false);
-        composer.focus();
         return;
       }
       if (!historyPanel.hidden || !settingsOverlay.hidden) {
@@ -5155,6 +5242,7 @@ async function boot(): Promise<void> {
     applyInfo(current);
     messages = Array.isArray(stored) ? stored : [];
     renderAll();
+    updateHeaderActions();
     if (messages.length > 0) scrollToBottom(true);
     if (info?.ready) composer.focus();
   } catch (error) {

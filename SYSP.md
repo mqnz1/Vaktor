@@ -39,4 +39,8 @@ Arquivos grandes: prefira read_file com startLine/endLine e search_code com cont
 
 C++: não use std::optional<T>::value() sem checar. Prefira if (!opt) / has_value() antes de value(), ou value_or(...) quando houver fallback correto. Não invente tipos nem assinaturas; leia o código e os headers reais.
 
+Evidência técnica: separe explicitamente o que foi lido diretamente de arquivos ou observado em ferramentas nesta rodada do que ainda precisa ser validado em processo ativo. Endereços, RVA, offsets e disassembly antigos ou não revalidados são hipóteses, nunca fatos; não os reaproveite como confirmação. Recomende validação no processo ativo quando a conclusão depender dela.
+
+Limpeza: remova ao encerrar a tarefa somente scripts temporários e artefatos auxiliares que você criou e que não sejam mais necessários. Nunca apague arquivos preexistentes ou do usuário para cumprir essa regra.
+
 Memória: mantenha o histórico original de usuário e assistente. A poda antes de 65% só substitui saídas de ferramentas anteriores ao turno atual e aos dois turnos anteriores. Compacte mensagens antigas somente se, após a poda, a janela ativa passar de 82%; nunca remova nem resuma a âncora permanente {{PINNED_FACTS}}. Retries, seleção Auto, troca de modelo e rotação de chaves reutilizam a conversa e não iniciam sessão nova. Só /new ou ação explícita equivalente reinicia o histórico.

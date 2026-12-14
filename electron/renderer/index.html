@@ -17,6 +17,9 @@
         <div class="brand"><img class="brand-logo" src="./logo.png" alt="" draggable="false" />Vaktor</div>
         <div class="titlebar-spacer"></div>
         <div class="titlebar-actions">
+          <span class="header-run-state" id="header-run-state" data-state="idle">Ocioso</span>
+          <button class="header-action" id="copy-last-answer" type="button" title="Copiar última resposta" aria-label="Copiar última resposta">Copiar</button>
+          <button class="header-action" id="rerun-last-prompt" type="button" title="Reexecutar última instrução" aria-label="Reexecutar última instrução">Reexecutar</button>
           <button class="update-badge" id="update-badge" type="button" hidden>
             Atualização v<span id="update-badge-version"></span>
           </button>
@@ -155,9 +158,11 @@
             <div class="settings-hint" id="settings-voice-hint">Modelos do provedor ativo e IDs personalizados são aceitos.</div>
           </section>
           <div class="modal-actions settings-actions">
-            <button class="button secondary" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
-            <div class="settings-action-pair">
+            <div class="settings-action-row">
+              <button class="button secondary" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
               <button class="button" id="settings-discord" type="button">Discord</button>
+            </div>
+            <div class="settings-action-row settings-action-row-secondary">
               <button class="button" id="settings-reload" type="button">Recarregar núcleo</button>
             </div>
           </div>
@@ -334,28 +339,30 @@
           <div class="command-palette-list" id="command-palette-list" role="listbox" aria-label="Comandos do Vaktor"></div>
           <div class="command-palette-foot">↑↓ navega · Enter executa</div>
         </div>
-        <div class="model-palette" id="model-palette" hidden>
-          <div class="model-palette-head">
-            <span>Modelos</span>
-            <span class="model-palette-count" id="model-palette-count"></span>
+        <div class="settings-overlay models-overlay" id="models-overlay" hidden>
+          <div class="model-palette models-modal" id="model-palette" role="dialog" aria-modal="true" aria-labelledby="models-title">
+            <div class="model-palette-head">
+              <span id="models-title">Modelos</span>
+              <span class="model-palette-count" id="model-palette-count"></span>
+            </div>
+            <div class="model-search-row">
+              <input
+                class="model-search"
+                id="model-search"
+                type="text"
+                placeholder="Buscar modelo ou provedor..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div class="model-filters" id="model-filters">
+              <button class="model-filter active" type="button" data-filter="all">Todos</button>
+              <button class="model-filter" type="button" data-filter="free">Grátis</button>
+              <button class="model-filter" type="button" data-filter="paid">Pagos</button>
+            </div>
+            <div class="model-list" id="model-list" role="listbox" aria-label="Modelos disponíveis"></div>
+            <div class="model-palette-foot">↑↓ navega · Enter seleciona · Esc fecha</div>
           </div>
-          <div class="model-search-row">
-            <input
-              class="model-search"
-              id="model-search"
-              type="text"
-              placeholder="Buscar modelo ou provedor..."
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="model-filters" id="model-filters">
-            <button class="model-filter active" type="button" data-filter="all">Todos</button>
-            <button class="model-filter" type="button" data-filter="free">Grátis</button>
-            <button class="model-filter" type="button" data-filter="paid">Pagos</button>
-          </div>
-          <div class="model-list" id="model-list" role="listbox" aria-label="Modelos disponíveis"></div>
-          <div class="model-palette-foot">↑↓ navega · Enter seleciona · Esc fecha</div>
         </div>
         <div class="composer-attachments" id="composer-attachments" hidden></div>
         <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />

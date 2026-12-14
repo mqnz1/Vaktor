@@ -719,6 +719,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         modeToggle: document.getElementById('mode-toggle')?.textContent ?? '',
         placeholder: document.getElementById('composer')?.getAttribute('placeholder') ?? '',
         version: document.getElementById('settings-version')?.textContent ?? '',
+        runState: document.getElementById('header-run-state')?.textContent ?? '',
+        quickActions: Boolean(document.getElementById('copy-last-answer') && document.getElementById('rerun-last-prompt')),
         titlebarText: titlebar?.textContent ?? ''
       };
     })()`);
@@ -835,11 +837,17 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       const badge = document.getElementById('model-badge');
       const palette = document.getElementById('model-palette');
+      const overlay = document.getElementById('models-overlay');
       const list = document.getElementById('model-list');
-      const closedInitially = palette?.hidden === true;
+      const closedInitially = overlay?.hidden === true;
       badge?.click();
       await sleep(500);
-      const open = palette?.hidden === false;
+      const open = overlay?.hidden === false && palette?.getAttribute('role') === 'dialog';
+      const centered = (() => {
+        const rect = palette?.getBoundingClientRect();
+        return Boolean(rect) && Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) <= 4;
+      })();
+      const backdrop = overlay ? getComputedStyle(overlay).backdropFilter : '';
       const count = list?.querySelectorAll('.model-item').length ?? 0;
       document.querySelector('.model-filter[data-filter="free"]')?.click();
       await sleep(60);
@@ -849,9 +857,9 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       document.querySelector('.model-filter[data-filter="all"]')?.click();
       await sleep(60);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await sleep(60);
-      const closed = palette?.hidden === true;
-      return { closedInitially, open, count, freeOnly, closed };
+      await sleep(180);
+      const closed = overlay?.hidden === true;
+      return { closedInitially, open, count, freeOnly, centered, backdrop, closed };
     })()`);
 
     checks.mcp = await target.webContents.executeJavaScript(`(async () => {
@@ -870,7 +878,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       const centered = Boolean(rect) && Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) <= 4;
       const backdrop = styles?.backdropFilter ?? styles?.webkitBackdropFilter ?? '';
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await sleep(60);
+      await sleep(180);
       return { opened, centered, backdrop, closedByEscape: overlay?.hidden === true };
     })()`);
 
@@ -883,18 +891,21 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       const overlay = document.getElementById('settings-overlay');
       const rect = panel?.getBoundingClientRect();
       const styles = overlay ? getComputedStyle(overlay) : null;
-      const actionPair = document.querySelector('.settings-action-pair');
-      const actionPairStyle = actionPair ? getComputedStyle(actionPair) : null;
+      const firstActionRow = document.querySelector('.settings-action-row:first-child');
+      const secondActionRow = document.querySelector('.settings-action-row-secondary');
+      const actionRowStyle = firstActionRow ? getComputedStyle(firstActionRow) : null;
       return {
         open: panel?.hidden === false && overlay?.hidden === false,
         version: document.getElementById('settings-version')?.textContent ?? '',
         budget: document.getElementById('settings-budget')?.value ?? '',
         hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
-        settingsActionsPaired: Boolean(actionPair?.querySelector('#settings-discord')
-          && actionPair.querySelector('#settings-reload')
-          && actionPairStyle?.display === 'flex'
-          && actionPairStyle.flexWrap === 'wrap'
-          && actionPairStyle.alignItems === 'center'),
+        settingsActionsPaired: Boolean(firstActionRow?.querySelector('#open-api-keys')
+          && firstActionRow.querySelector('#settings-discord')
+          && secondActionRow?.querySelector('#settings-reload')
+          && !secondActionRow.querySelector('#settings-discord')
+          && actionRowStyle?.display === 'flex'
+          && actionRowStyle.flexWrap === 'wrap'
+          && actionRowStyle.alignItems === 'center'),
         externalApiFileButtons: ['api-open-file', 'api-reload-file']
           .filter(id => document.getElementById(id)).length,
         centered: Boolean(rect)
@@ -925,7 +936,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return true;
     })()`);
-    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 180));
     checks.escapeClose = await target.webContents.executeJavaScript(`(() => ({
       closed: document.getElementById('settings-panel')?.hidden === true
         && document.getElementById('settings-overlay')?.hidden === true
@@ -934,11 +945,11 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     await target.webContents.executeJavaScript(
       "document.getElementById('config-button')?.click(); true",
     );
-    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 180));
     await target.webContents.executeJavaScript(
       "document.getElementById('settings-overlay')?.click(); true",
     );
-    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 150));
+    await new Promise(resolveSmoke => setTimeout(resolveSmoke, 180));
     checks.outsideClose = await target.webContents.executeJavaScript(`(() => ({
       closed: document.getElementById('settings-panel')?.hidden === true
         && document.getElementById('settings-overlay')?.hidden === true
@@ -1139,12 +1150,14 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       document.getElementById('api-save')?.click();
       await sleep(900);
       document.getElementById('open-api-keys')?.click();
-      await sleep(500);
+      await sleep(3000);
       return {
         open,
         rows,
         clearedRows: document.querySelectorAll('.api-key-row').length,
-        emptyVisible: Boolean(document.querySelector('.api-key-empty'))
+        emptyVisible: Boolean(document.querySelector('.api-key-empty')),
+        listText: document.getElementById('api-key-list')?.textContent ?? '',
+        toastText: document.getElementById('toast')?.textContent ?? ''
       };
     })()`);
 
