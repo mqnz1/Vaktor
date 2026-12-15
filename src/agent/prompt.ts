@@ -288,16 +288,8 @@ export function buildAgentSystemPrompt(options: AgentPromptOptions): string {
 }
 
 export function buildChatSystemPrompt(context: PromptContext = {}): string {
-  return composePrompt({
-    workdir: context.workdir ?? process.cwd(),
-    chatMode: true,
-    maxIterations: 0,
-    maxToolCalls: 0,
-    ...(context.model ? { model: context.model } : {}),
-    ...(context.provider ? { provider: context.provider } : {}),
-    ...(context.now ? { now: context.now } : {}),
-    ...(context.pinnedUserFacts ? { pinnedUserFacts: context.pinnedUserFacts } : {}),
-  });
+  // Prompt único: não há mais system prompt separado de chat.
+  return buildCodeSystemPrompt(context);
 }
 
 export function buildCodeSystemPrompt(context: PromptContext = {}): string {

@@ -66,14 +66,13 @@ import {
 import type { CognitivePlan, WorkingMemory } from './cognition-types.js';
 import { sanitizeMarkdownText } from '../text/sanitize.js';
 import { readStatusTags, stripStatusTags } from '../text/status.js';
-import { isChatTool, isCodeWriteTool, withAgentTools } from './tools/index.js';
+import { isChatTool, withAgentTools } from './tools/index.js';
 import {
   formatCodeQualityFeedback,
   validateCodeText,
   validateWorkspaceFiles,
   type CodeIssue,
 } from './code-quality.js';
-import { CHAT_MODE_WRITE_REPLY } from './intent.js';
 
 function cloneAllowed(commands: readonly AllowedCommand[]): AllowedCommand[] {
   return commands.map(command => ({ label: command.label, bin: command.bin, args: [...command.args] }));
@@ -1008,21 +1007,6 @@ export async function runAgent(
       }
       lastText = finalText;
       return finish(finalText);
-    }
-
-    // Modo chat: nunca executa escrita de arquivos. Em vez de devolver um
-    // erro genérico de ferramenta, orienta a ativar o modo code.
-    if (options.codeMode === false) {
-      const attempted = parsed.calls.find(call => isCodeWriteTool(call.name));
-      if (attempted) {
-        emit({
-          type: 'cognition',
-          phase: 'review',
-          route: 'fast',
-          detail: 'Pedido de escrita no modo chat; orientando a ativar /mode code.',
-        });
-        return finish(CHAT_MODE_WRITE_REPLY);
-      }
     }
 
     // Há tool calls: valida nomes antes de executar qualquer uma.

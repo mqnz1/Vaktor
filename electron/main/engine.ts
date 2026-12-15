@@ -85,7 +85,6 @@ export interface EngineSnapshot {
   ready: boolean;
   engineError?: string;
   model: string;
-  mode: 'chat' | 'code';
   agentEnabled: boolean;
   cognition: 'auto' | 'deep' | 'off';
   credits: {
@@ -216,7 +215,6 @@ export class VaktorEngine {
       ready: this.controller !== null && this.engineError === null,
       ...(this.engineError ? { engineError: this.engineError } : {}),
       model: current?.activeModel ?? '—',
-      mode: current?.appMode === 'code' ? 'code' : 'chat',
       agentEnabled: current?.agentEnabled ?? false,
       cognition: this.cognitionMode,
       credits: {
@@ -417,7 +415,6 @@ export class VaktorEngine {
       if (this.workdir && controller.getState().workdir !== this.workdir) {
         controller.setWorkdir(this.workdir);
       }
-      const state = controller.getState();
       const options: CompleteOptions = {
         ...(hooks.signal ? { signal: hooks.signal } : {}),
         ...(hooks.onToken ? { onToken: hooks.onToken } : {}),
@@ -433,15 +430,10 @@ export class VaktorEngine {
         ...(hooks.images && hooks.images.length > 0 ? { images: hooks.images } : {}),
       };
 
-      const result = state.appMode === 'code'
-        ? await controller.complete(this.history, {
-            ...options,
-            agentMode: true,
-          })
-        : await controller.send(this.history, {
-            ...options,
-            permissions: this.permissions,
-          });
+      const result = await controller.complete(this.history, {
+        ...options,
+        agentMode: true,
+      });
 
       const text = sanitizeMarkdownText(stripToolCallMarkup(result.text));
 
@@ -662,24 +654,6 @@ export class VaktorEngine {
         text: this.engineError ?? 'Núcleo do Vaktor não inicializado.',
         error: true,
       };
-    }
-
-    if (command === '/mode' || command === '/modo') {
-      const arg = restTokens[0]?.toLowerCase();
-      const current = controller.getState().appMode;
-      const codeArg = arg === 'code' || arg === 'codigo' || arg === 'código'
-        || arg === 'padrao' || arg === 'padrão';
-      const valid = !arg || arg === 'chat' || codeArg;
-      if (!valid) return { text: 'Uso: /mode [chat|code]', error: true };
-      const next = arg === 'chat'
-        ? 'chat'
-        : codeArg
-          ? 'code'
-          : current === 'chat'
-            ? 'code'
-            : 'chat';
-      controller.setMode(next);
-      return { text: `Modo: ${next === 'chat' ? 'chat' : 'código'}` };
     }
 
     if (command === '/agent' || command === '/agente') {

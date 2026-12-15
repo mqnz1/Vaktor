@@ -155,7 +155,6 @@ export interface RouterState {
   activeModel: string;
   isAutoMode: boolean;
   isFallbackActive: boolean;
-  appMode: AppMode;
   credits: CreditStats;
   thinkingEnabled: boolean;
   thinkingMode: ThinkingMode;

@@ -116,7 +116,6 @@ interface SlashCommand {
 }
 
 const SLASH_COMMANDS: SlashCommand[] = [
-  { cmd: '/mode', desc: 'Alternar chat/código' },
   { cmd: '/models', desc: 'Abrir seletor de modelos' },
   { cmd: '/mcp', desc: 'Gerenciar servidores e ferramentas MCP' },
   { cmd: '/provider', desc: 'Cadastrar provedor compatível' },
@@ -159,9 +158,6 @@ const micBars = byId<HTMLElement>('mic-bars');
 const attachmentModal = byId<HTMLElement>('attachment-modal');
 const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
-const headerRunState = byId<HTMLElement>('header-run-state');
-const copyLastAnswerButton = byId<HTMLButtonElement>('copy-last-answer');
-const rerunLastPromptButton = byId<HTMLButtonElement>('rerun-last-prompt');
 const configButton = byId<HTMLButtonElement>('config-button');
 const historyButton = byId<HTMLButtonElement>('history-button');
 const discordButton = byId<HTMLButtonElement>('discord-button');
@@ -266,7 +262,6 @@ const updateLater = byId<HTMLButtonElement>('update-later');
 const updateClose = byId<HTMLButtonElement>('update-close');
 const modelBadge = byId<HTMLButtonElement>('model-badge');
 const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
-const modeToggle = byId<HTMLButtonElement>('mode-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
 const modelsOverlay = byId<HTMLElement>('models-overlay');
 const mcpOverlay = byId<HTMLElement>('mcp-overlay');
@@ -1017,7 +1012,6 @@ function setLiveStatus(target: Streaming, text: string): void {
   const status = formatContextualProgress(target.requestContext, text);
   if (!status) return;
   target.liveStatus = status;
-  setHeaderRunState('running', status);
   if (visibleStreamText(target).trim().length > 0) return;
   target.statusEl.hidden = false;
   target.statusTextEl.hidden = !target.statusRevealed;
@@ -1666,7 +1660,7 @@ function createStreaming(message: UiMessage, requestContext: string): Streaming 
   const article = document.createElement('article');
   article.className = 'msg assistant streaming is-thinking';
   article.dataset.id = message.id;
-  article.dataset.mode = info?.mode === 'code' ? 'code' : 'chat';
+  article.dataset.mode = 'code';
 
   const statusEl = document.createElement('div');
   statusEl.className = 'status-wave status-line';
@@ -2069,7 +2063,6 @@ function finishStreaming(result: ChatDone): void {
   playCompletionSound();
   streaming = null;
   busy = false;
-  setHeaderRunState('done');
   updateSendButton();
   updateStatusDot();
   scrollToBottom();
@@ -2104,8 +2097,6 @@ function failStreaming(event: ChatErrorEvent): void {
   renderToolActivity(current, true);
   streaming = null;
   busy = false;
-  setHeaderRunState('error');
-  updateHeaderActions();
   updateSendButton();
   updateStatusDot();
   scrollToBottom();
@@ -2609,19 +2600,9 @@ function updateContextMeter(context: AppInfo['context']): void {
 }
 
 function updateModeUi(): void {
-  const code = info?.mode === 'code';
-  modeToggle.textContent = code ? 'Código' : 'Chat';
-  modeToggle.dataset.mode = code ? 'code' : 'chat';
-  modeToggle.classList.toggle('code', code);
-  modeToggle.setAttribute(
-    'aria-label',
-    code ? 'Alternar para o modo Chat' : 'Alternar para o modo Código',
-  );
-  composer.placeholder = code
-    ? 'Descreva uma tarefa técnica ou comando no diretório ativo...'
-    : 'Envie uma mensagem para o Vaktor...';
-  document.documentElement.dataset.mode = code ? 'code' : 'chat';
-  updateIntroForMode(code ? 'code' : 'chat');
+  composer.placeholder = 'Descreva uma tarefa técnica ou comando no diretório ativo...';
+  document.documentElement.dataset.mode = 'code';
+  updateIntroForMode('code');
 }
 
 function applyInfo(next: AppInfo | null): void {
@@ -2645,9 +2626,8 @@ function applyInfo(next: AppInfo | null): void {
   updateStatusDot();
   updateSendButton();
   applyUpdate();
-  const mode = next.mode === 'code' ? 'code' : 'chat';
   for (const article of messagesEl.querySelectorAll<HTMLElement>('.msg.assistant')) {
-    article.dataset.mode = mode;
+    article.dataset.mode = 'code';
   }
 
   if (!next.ready && next.engineError) {
@@ -2657,29 +2637,9 @@ function applyInfo(next: AppInfo | null): void {
 
 function setBusy(next: boolean): void {
   busy = next;
-  if (next) setHeaderRunState('running');
-  else if (headerRunState.dataset.state === 'running') setHeaderRunState('idle');
-  updateHeaderActions();
   updateSendButton();
   updateStatusDot();
   updateIntro();
-}
-
-function setHeaderRunState(state: 'idle' | 'running' | 'done' | 'error', stage = ''): void {
-  const labels = { idle: 'Ocioso', running: 'Executando', done: 'Concluído', error: 'Erro' };
-  headerRunState.dataset.state = state;
-  headerRunState.textContent = labels[state];
-  headerRunState.title = stage || labels[state];
-  updateHeaderActions();
-}
-
-function updateHeaderActions(): void {
-  copyLastAnswerButton.disabled = !messages.some(message => message.role === 'assistant' && message.content.trim());
-  rerunLastPromptButton.disabled = !lastPrompt.trim() || busy;
-}
-
-function lastAssistantAnswer(): string {
-  return [...messages].reverse().find(message => message.role === 'assistant' && message.content.trim())?.content ?? '';
 }
 
 async function submit(): Promise<void> {
@@ -2693,24 +2653,9 @@ async function submit(): Promise<void> {
   }
 
   if (text.startsWith('/') && attachments.length === 0 && !hasVideoInput) {
-    // For /mode command, extract and preserve any trailing text
-    if (text.trim().startsWith('/mode')) {
-      const modeMatch = text.match(/^\/mode\s+(\S+)\s*(.*)/);
-      if (modeMatch) {
-        const remaining = modeMatch[2] || '';
-        composer.value = remaining;
-        resizeComposer();
-        await runSlash(`/mode ${modeMatch[1]}`);
-      } else {
-        composer.value = '';
-        resizeComposer();
-        await runSlash(text);
-      }
-    } else {
-      composer.value = '';
-      resizeComposer();
-      await runSlash(text);
-    }
+    composer.value = '';
+    resizeComposer();
+    await runSlash(text);
     return;
   }
 
@@ -2782,7 +2727,6 @@ async function sendPrompt(
     }
     addSystem(error instanceof Error ? error.message : String(error), true);
     setBusy(false);
-    setHeaderRunState('error');
   }
 }
 
@@ -4183,14 +4127,9 @@ function executeSlashCommand(command: SlashCommand): void {
     composer.focus();
     return;
   }
-  const draft = composer.value.trimStart().startsWith('/') ? '' : composer.value;
   composer.value = '';
   resizeComposer();
   void runSlash(command.cmd).finally(() => {
-    if (command.cmd === '/mode' && draft) {
-      composer.value = draft;
-      resizeComposer();
-    }
     if (!modelPaletteOpen) composer.focus();
   });
 }
@@ -5286,13 +5225,6 @@ function wireEvents(): void {
   });
 
   configButton.addEventListener('click', openSettings);
-  copyLastAnswerButton.addEventListener('click', () => {
-    const answer = lastAssistantAnswer();
-    if (answer) void copyText(answer).then(() => toast('Última resposta copiada.'));
-  });
-  rerunLastPromptButton.addEventListener('click', () => {
-    if (lastPrompt.trim() && !busy) void sendPrompt(lastPrompt);
-  });
   historyButton.addEventListener('click', () => {
     if (historyPanel.hidden) void openHistory();
     else closePanels();
@@ -5378,16 +5310,6 @@ function wireEvents(): void {
 
   settingsWorkdir.addEventListener('click', chooseWorkdir);
   workdirButton.addEventListener('click', chooseWorkdir);
-
-  modeToggle.addEventListener('click', () => {
-    const draft = composer.value;
-    const next = info?.mode === 'code' ? 'chat' : 'codigo';
-    void runSlash(`/mode ${next}`).finally(() => {
-      composer.value = draft;
-      resizeComposer();
-      composer.focus();
-    });
-  });
 
   approvalApprove.addEventListener('click', () => resolveApproval(true));
   approvalDeny.addEventListener('click', () => resolveApproval(false));
@@ -5609,7 +5531,6 @@ async function boot(): Promise<void> {
     applyInfo(current);
     messages = Array.isArray(stored) ? stored : [];
     renderAll();
-    updateHeaderActions();
     if (messages.length > 0) scrollToBottom(true);
     if (info?.ready) composer.focus();
   } catch (error) {

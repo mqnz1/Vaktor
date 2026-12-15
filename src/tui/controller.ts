@@ -5,7 +5,6 @@
 import type { AIRouter } from '../router/index.js';
 import type {
   AgentRunSummary,
-  AppMode,
   ChatMessage,
   CompleteOptions,
   ReasoningPart,
@@ -74,7 +73,6 @@ export interface TuiController {
   setOnStateChange?(cb: (state: RouterState) => void): void;
   listModels(): TuiModelEntry[];
   setModel(id: string): void;
-  setMode(mode: AppMode): void;
   setWorkdir(path: string): void;
   setCreditBudget?(budgetUsd: number): void;
   send(history: ChatMessage[], opts?: TuiSendOpts): Promise<TuiSendResult>;
@@ -134,10 +132,6 @@ export class RouterController implements TuiController {
 
   setModel(id: string): void {
     this.router.setModel(id);
-  }
-
-  setMode(mode: AppMode): void {
-    this.router.setMode(mode);
   }
 
   setWorkdir(path: string): void {

@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import { useKeyboard, useRenderer, useTerminalDimensions } from '@opentui/solid';
 import type { KeyEvent } from '@opentui/core';
-import type { AppMode, ChatMessage, CompleteOptions } from '../types/index.js';
+import type { ChatMessage, CompleteOptions } from '../types/index.js';
 import { parseModelRef } from '../providers/registry.js';
 import { COMMANDS, filterCommands } from '../ui/commands.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap } from '../context/index.js';
@@ -502,10 +502,7 @@ export function App(props: AppProps) {
     currentAbort = abort;
 
     try {
-      const state = props.controller.getState();
-      const isCodeMode = state.appMode === 'code';
-
-      const res = isCodeMode && props.controller.complete
+      const res = props.controller.complete
         ? await props.controller.complete(chatHistory(), {
             signal: abort.signal,
             onToken: chunk => {
@@ -665,24 +662,6 @@ export function App(props: AppProps) {
           ? `Créditos: ${s.credits.percentUsed.toFixed(1)}% usado · Echo Free: reset em ${s.credits.echoResetCountdown}s`
           : `Créditos: ${s.credits.percentUsed.toFixed(1)}% usado`;
         showToast(msg);
-        return;
-      }
-      case '/mode': {
-        const arg = rest[0]?.toLowerCase();
-        const current = props.controller.getState().appMode;
-        let next: AppMode;
-        if (!arg) {
-          next = current === 'chat' ? 'code' : 'chat';
-        } else if (arg === 'chat') {
-          next = 'chat';
-        } else if (arg === 'code' || arg === 'codigo' || arg === 'código') {
-          next = 'code';
-        } else {
-          showToast('Uso: /mode [chat|code]');
-          return;
-        }
-        props.controller.setMode(next);
-        showToast(`Modo: ${next === 'chat' ? 'chat' : 'código'}`);
         return;
       }
       case '/thinking': {

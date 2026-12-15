@@ -186,8 +186,7 @@ function main(): void {
   check('capacidade do menu nunca é negativa', autocompleteCapacity(10) === 0);
   check('capacidade do menu é limitada a 6', autocompleteCapacity(60) === 6);
   check('capacidade reserva folga para notificação e menu', autocompleteCapacity(16) === 1);
-  check('filtrar por /mo acha /mode e /models',
-    filterCommands('/mo').map(c => c.cmd).join(',') === '/mode,/models');
+  check('filtrar por /mo acha /models', filterCommands('/mo').map(c => c.cmd).join(',') === '/models');
   check('filtro sem barra é vazio', filterCommands('oi').length === 0);
   check('lista de comandos contém /new', COMMANDS.some(c => c.cmd === '/new'));
 

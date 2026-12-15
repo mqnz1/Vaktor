@@ -13,7 +13,7 @@ interface FooterProps {
 export function Footer({ state, agentTools = 0, verifyStatus = null, cols }: FooterProps): React.ReactElement {
   const width = cols || process.stdout.columns || 120;
   const wide = width >= 60;
-  const agentOn = state.appMode === 'code' && state.agentEnabled;
+  const agentOn = state.agentEnabled;
 
   const parts: string[] = [agentOn ? 'agent on' : 'agent off'];
   if (agentOn) parts.push(`tools ${agentTools}`);

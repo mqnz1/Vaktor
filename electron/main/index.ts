@@ -729,11 +729,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         hasRawTerminal: Boolean(document.querySelector('.xterm')),
         shortcutsAbsent: !document.querySelector('.shortcut-grid')
           && Boolean(document.getElementById('intro-title')?.textContent.trim()),
-        modeToggle: document.getElementById('mode-toggle')?.textContent ?? '',
         placeholder: document.getElementById('composer')?.getAttribute('placeholder') ?? '',
         version: document.getElementById('settings-version')?.textContent ?? '',
-        runState: document.getElementById('header-run-state')?.textContent ?? '',
-        quickActions: Boolean(document.getElementById('copy-last-answer') && document.getElementById('rerun-last-prompt')),
         titlebarText: titlebar?.textContent ?? ''
       };
     })()`);
@@ -801,16 +798,17 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       await sleep(50);
       const closed = palette?.hidden === true;
       const messagesText = () => document.getElementById('messages')?.innerText ?? '';
-      const modeBeforeEnter = document.getElementById('mode-toggle')?.textContent ?? '';
       const messagesBeforeEnter = messagesText();
       press('u', { ctrlKey: true });
       await sleep(60);
       press('Enter');
       await sleep(220);
-      const modeAfterEnter = document.getElementById('mode-toggle')?.textContent ?? '';
+      const modelsOpened = document.getElementById('models-overlay')?.hidden === false;
       const enterExecuted = palette?.hidden === true
-        && modeBeforeEnter !== modeAfterEnter
+        && modelsOpened
         && messagesText() === messagesBeforeEnter;
+      press('Escape');
+      await sleep(60);
       press('u', { ctrlKey: true });
       await sleep(60);
       const creditItem = [...(list?.querySelectorAll('.command-item') ?? [])]
@@ -1181,7 +1179,6 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
 
     checks.commands = await target.webContents.executeJavaScript(`(async () => {
       const commands = [
-        '/mode', '/mode',
         '/models',
         '/provider',
         '/combo', '/combo',
@@ -1439,7 +1436,6 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       closedByEscape: boolean;
     };
     const expectedCommands = [
-      '/mode',
       '/models',
       '/mcp',
       '/provider',
@@ -1463,7 +1459,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
     const listedCommands = new Set(paletteCheck.names);
     const allCommandsListed = paletteCheck.names.length === expectedCommands.length
       && expectedCommands.every(command => listedCommands.has(command));
-    const commandsOk = commandChecks.length === 17
+    const commandsOk = commandChecks.length === 15
       && commandChecks.every(check => !check.error)
       && commandChecks.some(check => check.command === '/sessions' && check.action === 'open-history');
 
@@ -1478,18 +1474,17 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && !dom.hasCmdApi
       && !dom.hasRawTerminal
       && Boolean(dom.shortcutsAbsent)
-      && dom.modeToggle === 'Chat'
-      && /Envie uma mensagem/.test(String(dom.placeholder))
-      && modeSwitchCheck.beforeMode === 'Chat'
+      && /tarefa técnica/.test(String(dom.placeholder))
+      && modeSwitchCheck.beforeMode === ''
       && modeSwitchCheck.beforeVisible
-      && modeSwitchCheck.code.mode === 'Código'
+      && modeSwitchCheck.code.mode === ''
       && /tarefa técnica/.test(modeSwitchCheck.code.placeholder)
       && modeSwitchCheck.code.draft === 'rascunho de teste'
       && modeSwitchCheck.code.introVisible
       && /construir hoje|plano de hoje|resolver algo|bug ou feature|tirar algo|codar|projeto ou ideia/.test(String(modeSwitchCheck.code.title ?? '').replace(/\u00a0/g, ' '))
       && modeSwitchCheck.code.messages === 0
-      && modeSwitchCheck.chat.mode === 'Chat'
-      && /Envie uma mensagem/.test(modeSwitchCheck.chat.placeholder)
+      && modeSwitchCheck.chat.mode === ''
+      && /tarefa técnica/.test(modeSwitchCheck.chat.placeholder)
       && modeSwitchCheck.chat.draft === 'rascunho de teste'
       && modeSwitchCheck.chat.introVisible
       && modeSwitchCheck.chat.messages === 0
@@ -1501,9 +1496,9 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       && Boolean(paletteCheck.fullTexts)
       && paletteCheck.header === 'Comandos (Ctrl+U fecha)'
       && paletteCheck.footer === '↑↓ navega · Enter executa'
-      && paletteCheck.firstSelected === '/mode'
-      && paletteCheck.afterDown === '/models'
-      && paletteCheck.afterUp === '/mode'
+      && paletteCheck.firstSelected === '/models'
+      && paletteCheck.afterDown === '/mcp'
+      && paletteCheck.afterUp === '/models'
       && Boolean(paletteCheck.closed)
       && Boolean(paletteCheck.enterExecuted)
       && Boolean(paletteCheck.clickExecuted)

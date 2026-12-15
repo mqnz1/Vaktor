@@ -8,7 +8,6 @@ export interface PromptCommand {
 }
 
 export const COMMANDS: PromptCommand[] = [
-  { cmd: '/mode', desc: 'Alternar chat/código' },
   { cmd: '/models', desc: 'Selecionar modelo (/models free lista grátis)' },
   { cmd: '/provider', desc: 'Cadastrar provider customizado (API compatível)' },
   { cmd: '/combo', desc: 'Combo ponderado (on/off/status/set)' },

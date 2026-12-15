@@ -198,20 +198,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
     const rest = cmd.trim().slice(name.length).trim();
 
     if (name === '/mode' || name === '/modo') {
-      const requested = arg === 'chat' || arg === 'code' || arg === 'codigo' || arg === 'código'
-        ? arg
-        : '';
-      if (arg && !requested) {
-        notify('Uso: /mode [chat|code]', 'warning');
-        return true;
-      }
-      const next = requested === 'chat'
-        ? 'chat'
-        : requested
-          ? 'code'
-          : routerState.appMode === 'chat' ? 'code' : 'chat';
-      router.setMode(next);
-      notify(`Modo: ${next === 'chat' ? 'Chat' : 'Code'}`, 'info');
+      notify('Modo único: agente sempre ativo.', 'info');
       return true;
     }
     if (lower === '/models' || lower === '/modelos') { setOrchRole(null); setOverlay('models'); return true; }
@@ -453,7 +440,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
     }
 
     return false;
-  }, [router, routerState.appMode, routerState.thinkingEnabled, routerState.workdir, routerState.agentEnabled, routerState.securityEnabled, getMcpClient, notify, verifyNow]);
+  }, [router, routerState.thinkingEnabled, routerState.workdir, routerState.agentEnabled, routerState.securityEnabled, getMcpClient, notify, verifyNow]);
 
   // --- Submit handler ---
   const handleSubmit = useCallback(async (value: string): Promise<void> => {
@@ -466,7 +453,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
       return;
     }
 
-    const useAgent = routerState.appMode === 'code' && routerState.agentEnabled;
+    const useAgent = routerState.agentEnabled;
     const userMsg: ChatMessage = { role: 'user', content: trimmed, timestamp: Date.now() };
     const next = [...messages, userMsg];
     setMessages(next);
@@ -570,7 +557,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
       }
       setIsThinking(false);
     }
-  }, [messages, isThinking, router, routerState.appMode, routerState.agentEnabled, routerState.workdir, handleCommand, notify]);
+  }, [messages, isThinking, router, routerState.agentEnabled, routerState.workdir, handleCommand, notify]);
 
   // --- Stable callbacks for memoized children ---
   const handleEscape = useCallback(() => {
@@ -743,7 +730,7 @@ export function App({ router, initialState }: AppProps): React.ReactElement {
           lastWasCached={lastWasCached}
           thinkingShow={routerState.thinkingShow}
           agentEvents={agentEvents}
-          agentBusy={isThinking && routerState.appMode === 'code' && routerState.agentEnabled}
+          agentBusy={isThinking && routerState.agentEnabled}
         />
       )}
 

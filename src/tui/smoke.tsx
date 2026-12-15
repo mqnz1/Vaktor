@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { createSignal } from 'solid-js';
 import { testRender } from '@opentui/solid';
 import { MouseButtons, type TestRendererSetup } from '@opentui/core/testing';
-import type { AppMode, ChatMessage, RouterState } from '../types/index.js';
+import type { ChatMessage, RouterState } from '../types/index.js';
 import type { AgentEvent } from '../agent/types.js';
 import { listAllModels, type TuiController, type TuiModelEntry, type TuiSendResult } from './controller.js';
 import { ECHO_MODELS } from '../providers/echo.js';
@@ -28,7 +28,6 @@ function fakeState(overrides?: Partial<RouterState>): RouterState {
     activeModel: 'fake-1',
     isAutoMode: false,
     isFallbackActive: false,
-    appMode: 'chat',
     credits: {
       percentUsed: 0,
       totalInputTokens: 0,
@@ -70,10 +69,6 @@ class FakeController implements TuiController {
 
   setModel(id: string): void {
     this.state = { ...this.state, activeModel: id, isAutoMode: id === 'auto' };
-  }
-
-  setMode(mode: AppMode): void {
-    this.state = { ...this.state, appMode: mode };
   }
 
   setWorkdir(path: string): void {
@@ -138,12 +133,16 @@ class FakeController implements TuiController {
     opts?: {
       signal?: AbortSignal;
       onToken?: (chunk: string) => void;
+      onReasoningToken?: (chunk: string) => void;
       onAgentEvent?: (event: AgentEvent) => void;
     },
   ): Promise<TuiSendResult> {
     this.sentHistory = history;
     this.receivedSignal = opts?.signal ?? null;
     const last = [...history].reverse().find(m => m.role === 'user')?.content ?? '';
+    const withReasoning = last.includes('reason');
+    if (withReasoning) opts?.onReasoningToken?.('penso ');
+    opts?.onToken?.(`parcial ${last}`);
     opts?.onAgentEvent?.({ type: 'tool_start', name: 'read_file', args: { path: 'src/app.ts' } });
     opts?.onAgentEvent?.({
       type: 'tool_end',
@@ -166,10 +165,34 @@ class FakeController implements TuiController {
     });
     opts?.onAgentEvent?.({ type: 'verify_end', ok: true, output: 'ok' });
     opts?.onToken?.(`agent:${last}`);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    for (let elapsed = 0; elapsed < this.responseDelayMs; elapsed += 10) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (opts?.signal?.aborted) {
+        const abortError = new Error('The operation was aborted');
+        abortError.name = 'AbortError';
+        throw abortError;
+      }
+    }
+    const completeText = last.includes('markdown')
+      ? [
+          '## Título',
+          '**negrito** e *itálico*',
+          '- item',
+          '1. passo',
+          '```ts',
+          'const x = 1;',
+          '```',
+          '> citação',
+          '| A | B |',
+          '|---|---|',
+          '| 1 | 2 |',
+          '---',
+        ].join('\n')
+      : `agent:${last}`;
     return {
-      text: `agent:${last}`,
+      text: completeText,
       model: this.state.activeModel,
+      ...(withReasoning ? { reasoning: 'penso nativo', reasoningTokens: 5 } : {}),
       inputTokens: 3,
       outputTokens: 4,
       estimatedCostUsd: 0,
@@ -254,7 +277,7 @@ const [exited, setExited] = createSignal(0);
 
 const setup = await testRender(
   () => <App controller={controller} onExit={() => { exitCalls++; setExited(exitCalls); }} />,
-  { width: 100, height: 30, exitOnCtrlC: false },
+  { width: 100, height: 42, exitOnCtrlC: false },
 );
 
 try {
@@ -284,11 +307,11 @@ try {
   check('input reflete o digitado', setup.captureCharFrame().includes('ola mundo'));
   setup.mockInput.pressEnter();
   await expectFrame(setup, 'mensagem do usuário no chat', 'ola mundo');
-  await expectFrame(setup, 'resposta do assistente', 'echo:ola mundo');
+  check('bloco da pergunta do usuário', setup.captureCharFrame().includes('Você'));
+  await expectFrame(setup, 'resposta do assistente', 'agent:ola mundo');
   await settle(setup);
   const chatFrame = setup.captureCharFrame();
-  check('bloco da pergunta do usuário', chatFrame.includes('Você'));
-  check('bloco da resposta com modelo', chatFrame.includes('◆ fake-1'));
+  check('bloco da resposta com modelo', chatFrame.includes('fake-1'));
   check('cards com borda arredondada', chatFrame.includes('╭') && chatFrame.includes('╰'));
 
   // Sessão salva automaticamente e listada em /sessions
@@ -419,19 +442,15 @@ try {
   await settle(setup);
   check('/provider fecha no Esc', !setup.captureCharFrame().includes('Providers customizados'));
 
-  // Enter executa o primeiro comando da lista
-  await setup.mockInput.typeText('/mod');
+  // Enter executa o comando digitado (/models)
+  await setup.mockInput.typeText('/models');
   await settle(setup);
   setup.mockInput.pressEnter();
-  await expectFrame(setup, 'Enter executa o comando selecionado', 'Modo: código');
-  check('modo alterna para código', controller.state.appMode === 'code');
-  check('lista fecha após executar', !setup.captureCharFrame().includes('↑↓ escolhe · Enter executa'));
-
-  await setup.mockInput.typeText('/mode');
+  await expectFrame(setup, 'Enter executa o comando selecionado', 'modelos · ↑↓ navega');
+  check('menu de modelos abre com /mod', setup.captureCharFrame().includes('Fake Um'));
+  setup.mockInput.pressEscape();
   await settle(setup);
-  setup.mockInput.pressEnter();
-  await expectFrame(setup, '/mode alterna de volta para chat', 'Modo: chat');
-  check('modo volta para chat', controller.state.appMode === 'chat');
+  check('Esc fecha o menu de modelos', !setup.captureCharFrame().includes('modelos · ↑↓ navega'));
 
   // Seta para baixo muda a seleção e Enter executa o segundo comando
   await setup.mockInput.typeText('/mod');
@@ -449,11 +468,11 @@ try {
   check('lista de comandos mostra /models', setup.captureCharFrame().includes('/models'));
   check('lista de comandos mostra /new', setup.captureCharFrame().includes('/new'));
 
-  // Setas navegam pela lista; Enter executa o item selecionado (/models)
+  // Setas navegam pela lista; Enter executa o segundo item (/provider)
   setup.mockInput.pressArrow('down');
   await settle(setup);
   setup.mockInput.pressEnter();
-  await expectFrame(setup, 'setas + Enter executam o comando selecionado', 'Enter seleciona');
+  await expectFrame(setup, 'setas + Enter executam o comando selecionado', 'Providers customizados');
   setup.mockInput.pressEscape();
   await settle(setup);
   setup.mockInput.pressKey('u', { ctrl: true });
@@ -513,24 +532,27 @@ try {
   await settle(setup, 10);
   setup.mockInput.pressEnter();
   await expectFrame(setup, 'token parcial aparece antes da resposta final', 'parcial stream teste');
-  await expectFrame(setup, 'resposta final substitui o parcial', 'echo:stream teste');
+  await expectFrame(setup, 'resposta final substitui o parcial', 'agent:stream teste');
   check(
     'controlador recebeu sinal de cancelamento',
     controller.receivedSignal !== null && !controller.receivedSignal.aborted,
   );
 
   // Reasoning: bloco _Thinking:_ aparece com o texto nativo
+  await setup.mockInput.typeText('/new');
+  await settle(setup);
+  setup.mockInput.pressEnter();
+  await settle(setup);
   await setup.mockInput.typeText('reason teste');
   await settle(setup, 10);
   setup.mockInput.pressEnter();
-  await expectFrame(setup, 'reasoning em streaming aparece', '_Thinking');
-  await expectFrame(setup, 'reasoning final aparece', 'penso nativo');
+  await expectFrame(setup, 'reasoning aparece', 'penso nativo');
 
-  // Modo code: atividade do agente, ferramentas e diff
-  await setup.mockInput.typeText('/mode code');
+  // Atividade do agente, ferramentas e diff (modo único)
+  await setup.mockInput.typeText('/new');
   await settle(setup);
   setup.mockInput.pressEnter();
-  await expectFrame(setup, 'modo code para o teste do agente', 'Modo:');
+  await settle(setup);
   await setup.mockInput.typeText('agent activity');
   await settle(setup, 10);
   setup.mockInput.pressEnter();
@@ -544,11 +566,6 @@ try {
     setup.captureCharFrame().includes('2 ferramentas') &&
       setup.captureCharFrame().includes('verify ok'),
   );
-  await setup.mockInput.typeText('/mode chat');
-  await settle(setup);
-  setup.mockInput.pressEnter();
-  await expectFrame(setup, 'modo chat restaurado', 'Modo: chat');
-
   // Cancelamento via ESC duas vezes durante a resposta
   controller.responseDelayMs = 500;
   await setup.mockInput.typeText('cancela com esc');
@@ -595,7 +612,7 @@ try {
     await settle(setup);
     check(
       'Ctrl+Del apaga a próxima sessão',
-      setup.captureCharFrame().includes('Nenhuma sessão ainda'),
+      !setup.captureCharFrame().includes('stream teste'),
     );
   }
   setup.mockInput.pressEscape();

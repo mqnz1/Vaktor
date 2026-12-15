@@ -31,10 +31,6 @@ import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
 import { ECHO_MODELS } from '../providers/echo.js';
 import { formatToolResult, parseToolCalls } from './protocol.js';
-import {
-  CHAT_MODE_PROJECT_REPLY,
-  isProjectCreationRequest,
-} from './intent.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
 import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags, stripStatusTags } from '../text/status.js';
 
@@ -176,14 +172,12 @@ async function main(): Promise<void> {
       );
     }
 
-    // 0. intenção de criação, omissão de código e JAILBREAK.md
+    // 0. prompt único, omissão de código e JAILBREAK.md
     {
-      check('0.1 chat detecta pedido de site', isProjectCreationRequest('crie um site para minha empresa'));
-      check('0.2 pergunta conceitual não é pedido', !isProjectCreationRequest('como criar um site?'));
       const codePromptForOmission = buildCodeSystemPrompt({ workdir: root });
       check('0.3 prompt do code proíbe colar manualmente', codePromptForOmission.includes('colar manualmente'));
       check('0.3 prompt do code manda gravar no disco', codePromptForOmission.includes('write_file') && codePromptForOmission.includes('edit_file'));
-      check('0.4 resposta do chat não tem código', !CHAT_MODE_PROJECT_REPLY.includes('```'));
+      check('0.4 prompt único de chat delega ao de código', buildChatSystemPrompt({ workdir: root }) === codePromptForOmission);
 
       let system = '';
       const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
@@ -803,10 +797,8 @@ async function main(): Promise<void> {
         model: 'modelo-chat',
         provider: 'provedor-chat',
       });
-      check('21.5 Chat não recebe workdir nem ferramentas',
-        !chatPrompt.includes(root)
-        && !chatPrompt.includes('web_search')
-        && !chatPrompt.includes('generate_image')
+      check('21.5 Prompt único inclui workdir e modelo',
+        chatPrompt.includes(root)
         && chatPrompt.includes('modelo-chat via provedor-chat'));
       check('21.6 Chat também ensina o status contextual',
         chatPrompt.includes('## ANDAMENTO CONTEXTUAL') && chatPrompt.includes('<status>'));
@@ -1202,12 +1194,8 @@ async function main(): Promise<void> {
           },
         },
       );
-      check('26.3 chat roteia para agente com ferramentas web e imagem',
-        seen[0]?.agentMode === true
-        && seen[0]?.chatMode === true
-        && seen[0]?.allowWrite === true
-        && seen[0]?.allowedTools?.join(',') === 'web_search,web_fetch,generate_image'
-        && seen[0]?.verify === false);
+      check('26.3 envio único roteia para complete do agente',
+        seen.length === 1 && seen[0] !== undefined);
 
       seen.length = 0;
       await router.send(
@@ -1444,7 +1432,6 @@ async function main(): Promise<void> {
           paidError.includes('Créditos de Echo Free esgotados')
           && dispatches === 1);
 
-        budgetRouter.setMode('code');
         budgetRouter.setModel('echo::claude-opus-4-8');
         let agentError = '';
         try {

@@ -6,7 +6,6 @@ import type {
   RouterResponse,
   RouterConfig,
   RouterState,
-  AppMode,
   ModelSelection,
 } from '../types/index.js';
 import {
@@ -56,14 +55,9 @@ import {
   ensurePromptTemplatesLoaded,
   runAgent,
   CHAT_SYSTEM_MARKER,
-  CHAT_TOOL_NAMES,
   CODE_SYSTEM_MARKER,
   type AgentEvent,
 } from '../agent/index.js';
-import {
-  CHAT_MODE_PROJECT_REPLY,
-  isProjectCreationRequest,
-} from '../agent/intent.js';
 import { refreshDynamicSkills, selectSkills, buildSkillsPrompt, stripSkillsBlock } from '../skills/index.js';
 import { SECURITY_MARKER, buildSecurityBlock, loadSecurityProfile } from '../security/index.js';
 import { JAILBREAK_MARKER, buildJailbreakBlock, loadJailbreakProfile } from '../jailbreak/index.js';
@@ -183,7 +177,6 @@ export class AIRouter {
       activeModel: initialModel,
       isAutoMode: config.defaultModel === 'auto',
       isFallbackActive: false,
-      appMode: 'chat',
       credits: this.creditManager.getStats(),
       thinkingEnabled: this.thinkingCfg.enabled,
       thinkingMode: this.thinkingCfg.mode,
@@ -302,11 +295,6 @@ export class AIRouter {
       );
     }
     return members;
-  }
-
-  setMode(mode: AppMode): void {
-    this.state = { ...this.state, appMode: mode };
-    this.onStateChange?.(this.getState());
   }
 
   setWorkdir(path: string): void {
@@ -574,7 +562,7 @@ export class AIRouter {
     refreshDynamicSkills(this.state.workdir);
 
     const ctx = {
-      mode: this.state.appMode,
+      mode: 'code' as const,
       workdir: this.state.workdir,
       forcedSkillIds: this.state.forcedSkillIds,
     };
@@ -872,59 +860,19 @@ export class AIRouter {
     streaming: CompleteOptions = {},
   ): Promise<RouterResponse> {
     await ensurePromptTemplatesLoaded();
-    const agentMode = this.state.appMode === 'code' && this.config.agent.enabled;
-    const chatMode = this.state.appMode === 'chat';
+    const agentMode = this.config.agent.enabled;
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
 
-    // Modo chat: pedidos de criação de projeto não geram código.
-    if (chatMode && isProjectCreationRequest(lastUserMsg)) {
-      return {
-        text: CHAT_MODE_PROJECT_REPLY,
-        model: this.state.activeModel,
-        inputTokens: 0,
-        outputTokens: 0,
-        estimatedCostUsd: 0,
-        fromCache: false,
-      };
-    }
-
-    const withSkills = chatMode ? messages : this.applySkills(messages, lastUserMsg);
-    const withResources = chatMode ? withSkills : this.applyResourcesProfile(withSkills);
-    const withSecurity = chatMode ? withResources : this.applySecurityProfile(withResources);
-    const withModePrompt = chatMode
-      ? this.applyChatSystemPrompt(withSecurity, streaming.pinnedUserFacts)
-      : !agentMode
-        ? this.applyCodeSystemPrompt(withSecurity, streaming.pinnedUserFacts)
-        : withSecurity;
-
-    // Modo chat também precisa pesquisar e gerar imagens: sem isto o modelo
-    // responde que não tem internet nem geração de imagem. Usamos o mesmo loop
-    // do agente, limitado a CHAT_TOOL_NAMES. A escrita fica restrita à ferramenta
-    // de imagem; ferramentas de código continuam bloqueadas.
-    const permissions = streaming.permissions;
-    const webAllowed = !permissions
-      || permissions.scope === 'all'
-      || permissions.web
-      || permissions.network;
-    if (!agentMode && this.config.agent.enabled && this.config.agent.allowNetwork && webAllowed) {
-      const chatSystem = withModePrompt.find(message => message.role === 'system')?.content;
-      return this.complete(withModePrompt, {
-        ...streaming,
-        bypassCache: skipCache,
-        agentMode: true,
-        chatMode,
-        allowedTools: [...CHAT_TOOL_NAMES],
-        verify: false,
-        allowWrite: true,
-        ...(chatSystem ? { systemPrompt: chatSystem } : {}),
-      });
-    }
+    const withSkills = this.applySkills(messages, lastUserMsg);
+    const withResources = this.applyResourcesProfile(withSkills);
+    const withSecurity = this.applySecurityProfile(withResources);
+    const withModePrompt = !agentMode
+      ? this.applyCodeSystemPrompt(withSecurity, streaming.pinnedUserFacts)
+      : withSecurity;
 
     return this.complete(withModePrompt, {
       bypassCache: skipCache,
       ...streaming,
-      chatMode,
-      ...(chatMode ? { allowWrite: false } : {}),
     });
   }
 
@@ -941,10 +889,10 @@ export class AIRouter {
   ): Promise<RouterResponse> {
     await ensurePromptTemplatesLoaded();
     // === MODO AGENTE ===
-    // `agentMode` explícito vence o estado global (o orquestrador usa isso
-    // para rodar líder/workers mesmo quando a UI está em modo chat).
+    // `agentMode` explícito vence a configuração (o orquestrador usa isso
+    // para rodar líder/workers mesmo com o agente desligado na UI).
     const agentMode = options.agentMode
-      ?? (this.state.appMode === 'code' && this.config.agent.enabled);
+      ?? this.config.agent.enabled;
     if (agentMode) {
       const lastUser = [...incoming].reverse().find(m => m.role === 'user');
       const lastUserMsg = lastUser?.content ?? '';
@@ -985,9 +933,7 @@ export class AIRouter {
           });
         };
         const statusOnlySink = options.onAgentEvent ? (): void => {} : undefined;
-        const tokenSink = this.state.appMode === 'code'
-          ? statusOnlySink
-          : options.onToken ?? statusOnlySink;
+        const tokenSink = statusOnlySink;
         const agentResult = await runAgent(
           lastUserMsg,
           incoming.filter(m => m.role !== 'user'),
@@ -1028,7 +974,7 @@ export class AIRouter {
             mcpEnabled: options.mcpEnabled ?? this.config.agent.mcpEnabled,
             model: requestedModel,
             provider: requestedProvider,
-            codeMode: this.state.appMode === 'code',
+            codeMode: options.chatMode !== true,
             chatMode: options.chatMode === true,
             ...(systemPrompt ? { systemPrompt } : {}),
             pinnedUserFacts: options.pinnedUserFacts ?? buildExplicitUserFacts(incoming),
@@ -1073,7 +1019,7 @@ export class AIRouter {
               ? `${agentResult.error} As alterações feitas foram mantidas.`
               : agentResult.error)
           : undefined;
-        const fallback = this.state.appMode === 'code' && agentResult.ok
+        const fallback = agentResult.ok
           ? (agentResult.modifiedFiles.length > 0
               ? 'Alterações aplicadas aos arquivos do projeto.'
               : 'Concluído.')
@@ -1125,7 +1071,7 @@ export class AIRouter {
     const withProfile = this.applyJailbreakProfile(baseMessages);
     const messages = options.chatMode === true
       ? this.applyChatSystemPrompt(baseMessages, options.pinnedUserFacts)
-      : this.state.appMode === 'code' && options.agentMode !== false
+      : options.agentMode !== false
         ? this.applyCodeSystemPrompt(withProfile, options.pinnedUserFacts)
         : withProfile;
     const bypassCache = options.bypassCache === true;

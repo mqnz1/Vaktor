@@ -136,7 +136,6 @@ export interface AppInfo {
   ready: boolean;
   engineError?: string;
   model: string;
-  mode: 'chat' | 'code';
   agentEnabled: boolean;
   cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
