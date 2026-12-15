@@ -123,6 +123,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: '/combo', desc: 'Combo ponderado (status / set)' },
   { cmd: '/orquestrator', desc: 'Orquestrador (planner + workers)' },
   { cmd: '/new', desc: 'Nova sessão com histórico limpo' },
+  { cmd: '/clear', desc: 'Limpar conversa atual e iniciar um novo chat' },
   { cmd: '/sessions', desc: 'Sessões de conversa' },
   { cmd: '/directory', desc: 'Diretório de trabalho (/directory <caminho>)', prompt: '/directory ' },
   { cmd: '/credits', desc: 'Créditos' },
@@ -313,6 +314,7 @@ interface PendingVideo {
   file: File;
   objectUrl: string;
   status: 'ready' | 'processing' | 'done' | 'error';
+  statusText?: string | undefined;
   durationSeconds?: number | undefined;
 }
 let pendingVideos: PendingVideo[] = [];
@@ -2938,7 +2940,10 @@ function resetChatView(): void {
   streaming = null;
   messages = [];
   pendingImages = [];
+  for (const video of pendingVideos) URL.revokeObjectURL(video.objectUrl);
+  pendingVideos = [];
   renderAttachments();
+  updateContextMeter({ percent: 0, tokens: 0, windowTokens: 1, usableTokens: 1, model: '' });
   busy = false;
   renderAll();
   updateSendButton();
@@ -4520,7 +4525,7 @@ function renderAttachments(): void {
     const status = document.createElement('span');
     status.className = 'video-status';
     status.dataset.state = video.status;
-    status.textContent = video.status === 'processing' ? 'Analisando vídeo' : 'Vídeo pronto';
+    status.textContent = video.statusText ?? (video.status === 'processing' ? 'Analisando vídeo' : 'Vídeo pronto');
     const remove = document.createElement('button');
     remove.className = 'attachment-remove';
     remove.type = 'button';
@@ -4656,8 +4661,12 @@ async function transcribeVideoFileAudio(file: File): Promise<string | undefined>
   }
 }
 
-async function analyzeLocalPendingVideo(video: PendingVideo): Promise<VideoAnalysis> {
+async function analyzeLocalPendingVideo(
+  video: PendingVideo,
+  onStage: (text: string) => void,
+): Promise<VideoAnalysis> {
   let analysis: VideoAnalysis = { frames: [], notes: [] };
+  onStage('Extraindo metadados...');
   const path = window.vaktor.getPathForFile?.(video.file) ?? '';
   if (path) {
     try {
@@ -4667,6 +4676,7 @@ async function analyzeLocalPendingVideo(video: PendingVideo): Promise<VideoAnaly
     }
   }
   if (analysis.frames.length === 0) {
+    onStage('Analisando quadros...');
     const captured = await captureVideoFrames(video.file);
     if (captured.frames.length > 0) {
       analysis = {
@@ -4679,6 +4689,7 @@ async function analyzeLocalPendingVideo(video: PendingVideo): Promise<VideoAnaly
     }
   }
   if (!analysis.transcript) {
+    onStage('Extraindo áudio e transcrevendo...');
     const transcript = await transcribeVideoFileAudio(video.file);
     if (transcript) analysis = { ...analysis, transcript };
     else if (!analysis.notes.some(note => note.includes('áudio'))) {
@@ -4718,10 +4729,15 @@ async function prepareVideoInputs(text: string): Promise<{
 
   for (const video of pendingVideos) {
     video.status = 'processing';
+    video.statusText = 'Extraindo metadados...';
     renderAttachments();
     try {
-      const analysis = await analyzeLocalPendingVideo(video);
+      const analysis = await analyzeLocalPendingVideo(video, text => {
+        video.statusText = text;
+        renderAttachments();
+      });
       video.status = 'done';
+      video.statusText = undefined;
       video.durationSeconds = analysis.durationSeconds;
       pushAnalysis(analysis.title ?? video.file.name, video.file.name, analysis);
     } catch {
@@ -4738,6 +4754,7 @@ async function prepareVideoInputs(text: string): Promise<{
     const url = match[0];
     if (seenUrls.has(url)) continue;
     seenUrls.add(url);
+    toast('Extraindo metadados do vídeo do YouTube...');
     try {
       const analysis = await window.vaktor.analyzeVideo({ kind: 'youtube', url });
       pushAnalysis(analysis.title ?? url, url, analysis);
@@ -5424,6 +5441,26 @@ function wireEvents(): void {
 
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey) {
+      const shortcutKey = event.key.toLowerCase();
+      if (shortcutKey === 'n') {
+        event.preventDefault();
+        newChat();
+        return;
+      }
+      if (shortcutKey === ',') {
+        event.preventDefault();
+        if (settingsOverlay.hidden) openSettings();
+        else closePanels();
+        return;
+      }
+      if (shortcutKey === 'k') {
+        event.preventDefault();
+        openModelPalette();
+        modelSearch.focus();
+        return;
+      }
+    }
     if (event.key === 'Escape') {
       if (!messageMenu.hidden) {
         event.preventDefault();

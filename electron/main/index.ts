@@ -70,7 +70,7 @@ import type {
   UiMessage,
 } from '../shared/contract.js';
 import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
-import { analyzeVideoFile, analyzeYouTubeVideo, youtubeVideoId } from './video.js';
+import { analyzeVideoFile, analyzeYouTubeVideo, cleanupStaleVideoTempDirs, youtubeVideoId } from './video.js';
 import { synthesizeSpeech } from './tts.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -98,6 +98,8 @@ try {
 } catch {
   setProviderSecretCipher(null);
 }
+// Frames temporários de análises interrompidas por fechamento do app.
+cleanupStaleVideoTempDirs();
 const configPath = settings.settingsPath;
 
 try {
@@ -592,6 +594,16 @@ async function initEngine(): Promise<void> {
   engine.setPermissions(settings.getPermissions());
   engine.setMcpClient(mcpManager?.getClient());
   const snapshot = await engine.init(configPath, workdir, configHasKey());
+  // Restaura exatamente o último modelo salvo (o snapshot pós-init pode
+  // divergir se a sincronização de catálogos resetou a escolha).
+  const savedModel = settings.getSetting('DEFAULT_MODEL')?.trim();
+  if (savedModel && savedModel !== 'auto' && snapshot.model !== savedModel) {
+    try {
+      engine.selectModel(savedModel);
+    } catch (error) {
+      settings.appendLog('error', `restaurar modelo salvo: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   engine.hydrate(currentMessages());
   cmd?.setCwd(snapshot.workdir);
   if (snapshot.engineError) settings.appendLog('error', `engine init: ${snapshot.engineError}`);
@@ -1434,6 +1446,7 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       '/combo',
       '/orquestrator',
       '/new',
+      '/clear',
       '/sessions',
       '/directory',
       '/credits',

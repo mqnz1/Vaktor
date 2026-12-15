@@ -262,6 +262,18 @@ async function analyzeYouTubeFallback(url: string, videoId: string): Promise<Vid
   return analysis;
 }
 
+export function cleanupStaleVideoTempDirs(): void {
+  try {
+    for (const entry of readdirSync(tmpdir())) {
+      if (entry.startsWith('vaktor-video-')) {
+        rmSync(join(tmpdir(), entry), { recursive: true, force: true });
+      }
+    }
+  } catch {
+    // Limpeza best-effort na inicialização.
+  }
+}
+
 export async function analyzeVideoFile(
   filePath: string,
   transcribe: TranscribeFn,

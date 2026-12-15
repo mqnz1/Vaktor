@@ -8,7 +8,7 @@
 import type { ChatMessage } from '../types/index.js';
 import { estimateContextTokens } from './budget.js';
 
-export const CONTEXT_COMPACTION_THRESHOLD = 0.82;
+export const CONTEXT_COMPACTION_THRESHOLD = 0.75;
 export const TOOL_OUTPUT_PRUNE_THRESHOLD = 0.65;
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 export const DEFAULT_KEEP_RECENT_TURNS = 3;

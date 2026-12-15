@@ -148,7 +148,7 @@ try {
     reservedOutputTokens: 100,
   });
   check('compactor estima ocupação sobre a janela total',
-    usage.thresholdTokens === 820 && usage.tokens > usage.thresholdTokens && usage.overThreshold);
+    usage.thresholdTokens === 750 && usage.tokens > usage.thresholdTokens && usage.overThreshold);
 
   const pruned = pruneOldToolOutputs(compactMessages, 3);
   check('camada 2 poda saída antiga com ferramenta e alvo', pruned.pruned >= 1

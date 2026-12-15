@@ -169,6 +169,12 @@ export class VaktorEngine {
       const config = loadConfig();
       const router = new AIRouter(config.router);
       await router.init(config.puterApiKey);
+      // A sincronização assíncrona de catálogos (init) não pode sobrescrever
+      // a escolha salva: reafirma o modelo persistido ao terminar de carregar.
+      const savedModel = config.router.defaultModel;
+      if (savedModel && savedModel !== 'auto' && router.getState().activeModel !== savedModel) {
+        router.setModel(savedModel);
+      }
       const controller = new RouterController(router);
       controller.setWorkdir(workdir);
       controller.setOnStateChange(state => {

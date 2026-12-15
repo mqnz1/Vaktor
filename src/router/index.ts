@@ -473,7 +473,7 @@ export class AIRouter {
       messages,
       windowTokens,
       reservedOutputTokens: maxTokens,
-      thresholdRatio: 0.82,
+      thresholdRatio: 0.75,
       model,
     });
     const tokens = inputTokens > 0 ? inputTokens : estimate.tokens;
@@ -493,7 +493,7 @@ export class AIRouter {
     forceSummary = false,
   ): Promise<ChatMessage[]> {
     const windowTokens = this.modelContextWindow(model);
-    const thresholdRatio = 0.82;
+    const thresholdRatio = 0.75;
     const keepRecentTurns = 3;
     const before = assessContextUsage({
       messages,
