@@ -72,6 +72,33 @@ export interface ImageAttachment {
   size?: number;
 }
 
+export interface VideoFrame {
+  timestamp: number;
+  dataUrl: string;
+}
+
+export interface VideoAnalysis {
+  title?: string | undefined;
+  durationSeconds?: number | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  fps?: number | undefined;
+  transcript?: string | undefined;
+  frames: VideoFrame[];
+  notes: string[];
+}
+
+export type VideoAnalysisRequest =
+  | { kind: 'youtube'; url: string }
+  | { kind: 'file'; path: string; name: string };
+
+export interface VideoCardInfo {
+  title: string;
+  durationSeconds?: number | undefined;
+  thumbnailDataUrl?: string | undefined;
+  statusText: string;
+}
+
 export interface UiMessage {
   id: string;
   role: UiRole;
@@ -85,6 +112,7 @@ export interface UiMessage {
   exitCode?: number;
   durationMs?: number;
   images?: ImageAttachment[];
+  videos?: VideoCardInfo[];
 }
 
 export interface CreditView {
@@ -424,6 +452,7 @@ export const IPC = {
   providersList: 'vaktor:providers-list',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
+  videoAnalyze: 'vaktor:video-analyze',
   speakText: 'vaktor:speak-text',
   openDiscord: 'vaktor:open-discord',
   permissionsGet: 'vaktor:permissions-get',
@@ -506,6 +535,8 @@ export interface VaktorApi {
   listCustomProviders(): Promise<CustomProviderView[]>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
+  analyzeVideo(request: VideoAnalysisRequest): Promise<VideoAnalysis>;
+  getPathForFile(file: unknown): string;
   speakText(request: SpeechRequest): Promise<SpeechResult>;
   openDiscord(): Promise<{ ok: boolean; error?: string }>;
   getPermissions(): Promise<PermissionState>;

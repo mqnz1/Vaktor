@@ -24,6 +24,9 @@ import type {
   SpeechResult,
   UiMessage,
   VaktorApi,
+  VideoAnalysis,
+  VideoCardInfo,
+  VideoFrame,
 } from '../shared/contract.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
 import { formatProgressStatus, readStatusTags } from '../../src/text/status.js';
@@ -304,6 +307,15 @@ let modelLoading = false;
 let editingMcpName = '';
 const approvalQueue: ApprovalRequest[] = [];
 let pendingImages: ImageAttachment[] = [];
+
+interface PendingVideo {
+  id: string;
+  file: File;
+  objectUrl: string;
+  status: 'ready' | 'processing' | 'done' | 'error';
+  durationSeconds?: number | undefined;
+}
+let pendingVideos: PendingVideo[] = [];
 let permissionsDraft: PermissionSettings | null = null;
 let permissionsState: PermissionState | null = null;
 let permissionsAllConfirmed = false;
@@ -324,6 +336,9 @@ const orchestratorLiveText = new Map<string, string>();
 let dragDepth = 0;
 
 const MAX_IMAGES = 6;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_FRAMES = 12;
+const YOUTUBE_URL_RE = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/i;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const FEEDBACK_STORAGE_KEY = 'vaktor:message-feedback';
@@ -649,6 +664,9 @@ function messageElement(message: UiMessage): HTMLElement {
     }
     if (message.images && message.images.length > 0) {
       article.append(imagesElement(message.images));
+    }
+    if (message.videos && message.videos.length > 0) {
+      for (const card of message.videos) article.append(videoCardElement(card));
     }
     return article;
   }
@@ -2665,13 +2683,14 @@ function lastAssistantAnswer(): string {
 async function submit(): Promise<void> {
   const text = composer.value.trim();
   const attachments = pendingImages.slice();
-  if (!text && attachments.length === 0) return;
+  const hasVideoInput = pendingVideos.length > 0 || YOUTUBE_URL_RE.test(text);
+  if (!text && attachments.length === 0 && !hasVideoInput) return;
   if (busy) {
     toast('Aguarde ou pare a resposta atual.');
     return;
   }
 
-  if (text.startsWith('/') && attachments.length === 0) {
+  if (text.startsWith('/') && attachments.length === 0 && !hasVideoInput) {
     // For /mode command, extract and preserve any trailing text
     if (text.trim().startsWith('/mode')) {
       const modeMatch = text.match(/^\/mode\s+(\S+)\s*(.*)/);
@@ -2699,15 +2718,22 @@ async function submit(): Promise<void> {
     return;
   }
 
+  const prepared = await prepareVideoInputs(text);
   composer.value = '';
   resizeComposer();
   pendingImages = [];
+  for (const video of pendingVideos) URL.revokeObjectURL(video.objectUrl);
+  pendingVideos = [];
   renderAttachments();
 
-  await sendPrompt(text, attachments);
+  await sendPrompt(prepared.text, [...attachments, ...prepared.frames], prepared.cards);
 }
 
-async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Promise<void> {
+async function sendPrompt(
+  text: string,
+  attachments: ImageAttachment[] = [],
+  videos: VideoCardInfo[] = [],
+): Promise<void> {
   if (busy) {
     toast('Aguarde ou pare a resposta atual.');
     return;
@@ -2725,6 +2751,7 @@ async function sendPrompt(text: string, attachments: ImageAttachment[] = []): Pr
     content: text,
     createdAt: Date.now(),
     ...(attachments.length > 0 ? { images: attachments } : {}),
+    ...(videos.length > 0 ? { videos } : {}),
   };
   addMessage(userMessage);
   playMessageSentSound();
@@ -4389,11 +4416,32 @@ async function fileToAttachment(file: File): Promise<ImageAttachment | null> {
   }
 }
 
+function isVideoFile(file: File): boolean {
+  return file.type === 'video/mp4' || file.name.toLowerCase().endsWith('.mp4');
+}
+
+function addPendingVideo(file: File): boolean {
+  if (file.size > MAX_VIDEO_BYTES) {
+    toast(`Vídeo muito grande (máx. ${Math.round(MAX_VIDEO_BYTES / 1024 / 1024)} MB).`);
+    return false;
+  }
+  if (pendingVideos.length >= 2) {
+    toast('Máximo de 2 vídeos por mensagem.');
+    return false;
+  }
+  pendingVideos.push({ id: uid(), file, objectUrl: URL.createObjectURL(file), status: 'ready' });
+  return true;
+}
+
 async function addImageFiles(files: Iterable<File>): Promise<void> {
   const list = [...files];
   if (list.length === 0) return;
   let rejected = false;
   for (const file of list) {
+    if (isVideoFile(file)) {
+      if (!addPendingVideo(file)) rejected = true;
+      continue;
+    }
     if (pendingImages.length >= MAX_IMAGES) {
       rejected = true;
       break;
@@ -4435,8 +4483,8 @@ function closeAttachmentModal(): void {
 
 function renderAttachments(): void {
   composerAttachments.replaceChildren();
-  composerAttachments.hidden = pendingImages.length === 0;
-  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0);
+  composerAttachments.hidden = pendingImages.length === 0 && pendingVideos.length === 0;
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0);
   for (const image of pendingImages) {
     const thumb = document.createElement('div');
     thumb.className = 'attachment-thumb';
@@ -4457,6 +4505,279 @@ function renderAttachments(): void {
     thumb.append(img, name, remove);
     composerAttachments.append(thumb);
   }
+  for (const video of pendingVideos) {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-thumb video-chip';
+    const preview = document.createElement('video');
+    preview.src = video.objectUrl;
+    preview.muted = true;
+    preview.playsInline = true;
+    preview.preload = 'metadata';
+    preview.className = 'attachment-video-preview';
+    const label = document.createElement('span');
+    label.className = 'attachment-name';
+    label.textContent = video.file.name;
+    const status = document.createElement('span');
+    status.className = 'video-status';
+    status.dataset.state = video.status;
+    status.textContent = video.status === 'processing' ? 'Analisando vídeo' : 'Vídeo pronto';
+    const remove = document.createElement('button');
+    remove.className = 'attachment-remove';
+    remove.type = 'button';
+    remove.dataset.removeVideo = video.id;
+    remove.setAttribute('aria-label', 'Remover vídeo');
+    remove.textContent = '×';
+    chip.append(preview, label, status, remove);
+    composerAttachments.append(chip);
+  }
+}
+
+function formatVideoDuration(seconds?: number): string | undefined {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const total = Math.round(seconds);
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
+
+function formatVideoBlock(title: string, source: string, analysis: VideoAnalysis): string {
+  const lines = [`[Vídeo: ${title} (${source})]`];
+  const meta: string[] = [];
+  if (analysis.durationSeconds) meta.push(`duração ${formatVideoDuration(analysis.durationSeconds) ?? `${Math.round(analysis.durationSeconds)}s`}`);
+  if (analysis.width && analysis.height) meta.push(`${analysis.width}x${analysis.height}`);
+  if (analysis.fps) meta.push(`${analysis.fps} fps`);
+  if (meta.length > 0) lines.push(`Metadados: ${meta.join('; ')}`);
+  if (analysis.transcript) {
+    lines.push(`Transcrição: ${analysis.transcript.replace(/\s+/g, ' ').trim().slice(0, 6000)}`);
+  }
+  if (analysis.frames.length > 0) {
+    lines.push(`Frames analisados (timestamps): ${analysis.frames.map(frame => `${frame.timestamp}s`).join(', ')}`);
+  }
+  for (const note of analysis.notes) lines.push(`Nota: ${note}`);
+  return lines.join('\n');
+}
+
+async function captureVideoFrames(file: File): Promise<{
+  frames: VideoFrame[];
+  durationSeconds?: number | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+}> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('metadata timeout')), 15000);
+      video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); };
+      video.onerror = () => { window.clearTimeout(timer); reject(new Error('video load error')); };
+    });
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    const width = video.videoWidth || 640;
+    const height = video.videoHeight || 360;
+    const count = Math.min(MAX_VIDEO_FRAMES, Math.max(1, Math.floor(duration / 2) || 1));
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 640 / Math.max(1, width));
+    canvas.width = Math.max(2, Math.round(width * scale));
+    canvas.height = Math.max(2, Math.round(height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) return { frames: [], durationSeconds: duration || undefined, width, height };
+    const frames: VideoFrame[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const timestamp = duration > 0 ? (duration * index) / Math.max(1, count - 1 || 1) : 0;
+      if (duration > 0 && index > 0) {
+        await new Promise<void>(resolve => {
+          const timer = window.setTimeout(resolve, 4000);
+          video.onseeked = () => { window.clearTimeout(timer); resolve(); };
+          video.currentTime = Math.min(timestamp, Math.max(0, duration - 0.05));
+        });
+      }
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      frames.push({ timestamp: Math.round(timestamp), dataUrl: canvas.toDataURL('image/jpeg', 0.72) });
+    }
+    return { frames, durationSeconds: duration || undefined, width, height };
+  } catch {
+    return { frames: [] };
+  } finally {
+    URL.revokeObjectURL(url);
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+function encodeWav16kMono(audio: AudioBuffer): ArrayBuffer {
+  const targetRate = 16000;
+  const source = audio.getChannelData(0);
+  const ratio = audio.sampleRate / targetRate;
+  const length = Math.max(1, Math.floor(source.length / ratio));
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset: number, text: string): void => {
+    for (let index = 0; index < text.length; index += 1) view.setUint8(offset + index, text.charCodeAt(index));
+  };
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + length * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, length * 2, true);
+  for (let index = 0; index < length; index += 1) {
+    const sample = Math.max(-1, Math.min(1, source[Math.floor(index * ratio)] ?? 0));
+    view.setInt16(44 + index * 2, Math.round(sample * 32767), true);
+  }
+  return buffer;
+}
+
+async function transcribeVideoFileAudio(file: File): Promise<string | undefined> {
+  try {
+    const bytes = await file.arrayBuffer();
+    const context = new AudioContext();
+    try {
+      const decoded = await context.decodeAudioData(bytes.slice(0));
+      if (!decoded.length) return undefined;
+      const wav = encodeWav16kMono(decoded);
+      const result = await window.vaktor.transcribeAudio({ audio: wav, mimeType: 'audio/wav', language: 'pt' });
+      return result.ok && result.text.trim() ? result.text.trim() : undefined;
+    } finally {
+      void context.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+async function analyzeLocalPendingVideo(video: PendingVideo): Promise<VideoAnalysis> {
+  let analysis: VideoAnalysis = { frames: [], notes: [] };
+  const path = window.vaktor.getPathForFile?.(video.file) ?? '';
+  if (path) {
+    try {
+      analysis = await window.vaktor.analyzeVideo({ kind: 'file', path, name: video.file.name });
+    } catch {
+      analysis = { frames: [], notes: [] };
+    }
+  }
+  if (analysis.frames.length === 0) {
+    const captured = await captureVideoFrames(video.file);
+    if (captured.frames.length > 0) {
+      analysis = {
+        ...analysis,
+        frames: captured.frames,
+        durationSeconds: analysis.durationSeconds ?? captured.durationSeconds,
+        width: analysis.width ?? captured.width,
+        height: analysis.height ?? captured.height,
+      };
+    }
+  }
+  if (!analysis.transcript) {
+    const transcript = await transcribeVideoFileAudio(video.file);
+    if (transcript) analysis = { ...analysis, transcript };
+    else if (!analysis.notes.some(note => note.includes('áudio'))) {
+      analysis.notes = [...analysis.notes, 'Transcrição indisponível: sem faixa de áudio legível ou serviço de transcrição sem chave.'];
+    }
+  }
+  return analysis;
+}
+
+async function prepareVideoInputs(text: string): Promise<{
+  text: string;
+  frames: ImageAttachment[];
+  cards: VideoCardInfo[];
+}> {
+  const blocks: string[] = [];
+  const frames: ImageAttachment[] = [];
+  const cards: VideoCardInfo[] = [];
+  const pushAnalysis = (title: string, source: string, analysis: VideoAnalysis): void => {
+    blocks.push(formatVideoBlock(title, source, analysis));
+    for (const frame of analysis.frames) {
+      frames.push({
+        id: uid(),
+        name: `frame-${title}-${frame.timestamp}s.jpg`,
+        mediaType: 'image/jpeg',
+        dataUrl: frame.dataUrl,
+      });
+    }
+    cards.push({
+      title,
+      durationSeconds: analysis.durationSeconds,
+      thumbnailDataUrl: analysis.frames[0]?.dataUrl,
+      statusText: analysis.frames.length > 0
+        ? `Analisado · ${analysis.frames.length} frames`
+        : 'Metadados extraídos',
+    });
+  };
+
+  for (const video of pendingVideos) {
+    video.status = 'processing';
+    renderAttachments();
+    try {
+      const analysis = await analyzeLocalPendingVideo(video);
+      video.status = 'done';
+      video.durationSeconds = analysis.durationSeconds;
+      pushAnalysis(analysis.title ?? video.file.name, video.file.name, analysis);
+    } catch {
+      video.status = 'error';
+      blocks.push(`[Vídeo: ${video.file.name}]\nNota: análise do vídeo falhou.`);
+      cards.push({ title: video.file.name, statusText: 'Falha na análise' });
+    }
+    renderAttachments();
+  }
+
+  const seenUrls = new Set<string>();
+  const urlPattern = new RegExp(YOUTUBE_URL_RE.source, 'gi');
+  for (const match of text.matchAll(urlPattern)) {
+    const url = match[0];
+    if (seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    try {
+      const analysis = await window.vaktor.analyzeVideo({ kind: 'youtube', url });
+      pushAnalysis(analysis.title ?? url, url, analysis);
+    } catch {
+      blocks.push(`[Vídeo do YouTube: ${url}]\nNota: análise do link falhou.`);
+      cards.push({ title: url, statusText: 'Falha na análise' });
+    }
+  }
+
+  return { text: blocks.length > 0 ? [text, ...blocks].filter(Boolean).join('\n\n') : text, frames, cards };
+}
+
+function videoCardElement(card: VideoCardInfo): HTMLElement {
+  const element = document.createElement('div');
+  element.className = 'video-card';
+  if (card.thumbnailDataUrl) {
+    const thumb = document.createElement('img');
+    thumb.src = card.thumbnailDataUrl;
+    thumb.alt = card.title;
+    thumb.className = 'video-card-thumb';
+    element.append(thumb);
+  }
+  const meta = document.createElement('div');
+  meta.className = 'video-card-meta';
+  const title = document.createElement('div');
+  title.className = 'video-card-title';
+  title.textContent = card.title;
+  const status = document.createElement('span');
+  status.className = 'video-status';
+  status.textContent = card.statusText;
+  meta.append(title, status);
+  const duration = formatVideoDuration(card.durationSeconds);
+  if (duration) {
+    const durationEl = document.createElement('span');
+    durationEl.className = 'video-card-duration';
+    durationEl.textContent = duration;
+    meta.append(durationEl);
+  }
+  element.append(meta);
+  return element;
 }
 
 function hasDraggedFiles(event: DragEvent): boolean {
@@ -4610,7 +4931,7 @@ function hideUpdateToast(): void {
 function resizeComposer(): void {
   composer.style.height = 'auto';
   composer.style.height = `${Math.min(composer.scrollHeight, 160)}px`;
-  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0);
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0);
   if (!busy && !micActive) updateSendButton();
 }
 
@@ -4783,6 +5104,15 @@ function wireEvents(): void {
     imageInput.value = '';
   });
   composerAttachments.addEventListener('click', event => {
+    const videoButton = (event.target as Element).closest<HTMLButtonElement>('[data-remove-video]');
+    if (videoButton) {
+      const removed = pendingVideos.find(video => video.id === videoButton.dataset.removeVideo);
+      if (removed) URL.revokeObjectURL(removed.objectUrl);
+      pendingVideos = pendingVideos.filter(video => video.id !== videoButton.dataset.removeVideo);
+      renderAttachments();
+      composer.focus();
+      return;
+    }
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-remove]');
     if (!button) return;
     pendingImages = pendingImages.filter(image => image.id !== button.dataset.remove);

@@ -70,6 +70,7 @@ import type {
   UiMessage,
 } from '../shared/contract.js';
 import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
+import { analyzeVideoFile, analyzeYouTubeVideo, youtubeVideoId } from './video.js';
 import { synthesizeSpeech } from './tts.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -1949,6 +1950,27 @@ function registerIpc(): void {
     const storedModel = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() ?? '';
     const model = requestModel || (storedModel.toLowerCase() === 'auto' ? '' : storedModel);
     return engine.transcribeAudio(audio, mimeType, model, language);
+  });
+
+  ipcMain.handle(IPC.videoAnalyze, async (_event, request: unknown) => {
+    if (!engine) {
+      return { frames: [], notes: ['Núcleo do Vaktor não inicializado.'] };
+    }
+    if (!request || typeof request !== 'object') {
+      return { frames: [], notes: ['Pedido de análise de vídeo inválido.'] };
+    }
+    const raw = request as { kind?: unknown; url?: unknown; path?: unknown; name?: unknown };
+    const transcribe = async (audio: Uint8Array, mimeType: string) =>
+      engine!.transcribeAudio(audio, mimeType, '', 'pt');
+    if (raw.kind === 'youtube' && typeof raw.url === 'string' && youtubeVideoId(raw.url)) {
+      return analyzeYouTubeVideo(raw.url, transcribe);
+    }
+    if (raw.kind === 'file' && typeof raw.path === 'string' && raw.path.trim()) {
+      const analysis = await analyzeVideoFile(raw.path, transcribe);
+      const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : undefined;
+      return name ? { ...analysis, title: analysis.title ?? name } : analysis;
+    }
+    return { frames: [], notes: ['Pedido de análise de vídeo inválido.'] };
   });
 
   ipcMain.handle(IPC.speakText, async (_event, request: unknown): Promise<SpeechResult> => {

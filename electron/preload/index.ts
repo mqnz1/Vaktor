@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC } from '../shared/contract.js';
 import type {
   ApiKeyEntry,
@@ -27,6 +27,7 @@ import type {
   TranscriptionResult,
   UiMessage,
   VaktorApi,
+  VideoAnalysis,
 } from '../shared/contract.js';
 
 function on<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -80,6 +81,9 @@ const api: VaktorApi = {
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
   transcribeAudio: request =>
     ipcRenderer.invoke(IPC.transcribeAudio, request) as Promise<TranscriptionResult>,
+  analyzeVideo: request =>
+    ipcRenderer.invoke(IPC.videoAnalyze, request) as Promise<VideoAnalysis>,
+  getPathForFile: file => webUtils.getPathForFile(file as File),
   speakText: request => ipcRenderer.invoke(IPC.speakText, request) as Promise<SpeechResult>,
   openDiscord: () => ipcRenderer.invoke(IPC.openDiscord) as Promise<{ ok: boolean; error?: string }>,
   getPermissions: () => ipcRenderer.invoke(IPC.permissionsGet) as Promise<PermissionState>,

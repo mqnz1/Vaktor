@@ -72,6 +72,11 @@ export function isFreeModel(model: Pick<CatalogModel, 'costPer1kTokensInput' | '
   return model.costPer1kTokensInput === 0 && model.costPer1kTokensOutput === 0;
 }
 
+/** Modelos com ":free" no identificador (ex.: vendor/modelo:free) são gratuitos. */
+export function hasFreeModelSuffix(modelId: string): boolean {
+  return modelId.toLowerCase().includes(':free');
+}
+
 export function classifyModel(model: Pick<CatalogModel, 'id' | 'name' | 'description'>): ModelCategory {
   const haystack = `${model.id} ${model.name} ${model.description ?? ''}`.toLowerCase();
   if (VISION_PATTERN.test(haystack)) return 'vision';
@@ -104,7 +109,7 @@ function priorityOf(free: boolean, tier: ModelTier, category: ModelCategory, pri
 function rank(provider: ProviderId, model: CatalogModel): RankedModel {
   const input = model.costPer1kTokensInput ?? 0;
   const output = model.costPer1kTokensOutput ?? 0;
-  const free = provider === 'echo' || isFreeModel(model);
+  const free = provider === 'echo' || isFreeModel(model) || hasFreeModelSuffix(model.id);
   const tier = normalizeTier(model.tier, input * 1000 + output * 100);
   const category = classifyModel(model);
   return {

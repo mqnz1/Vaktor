@@ -3,6 +3,7 @@
 import { ECHO_MODELS } from './echo.js';
 import { dispatchToProvider } from './adapter.js';
 import { PROVIDER_ENV_KEYS, findModelOwner, modelsOwnedBy, ownerOf } from './registry.js';
+import { hasFreeModelSuffix } from './catalog.js';
 
 let failures = 0;
 
@@ -28,6 +29,7 @@ export async function smoke(): Promise<void> {
   check('modelsOwnedBy("echo") retorna Echo models', modelsOwnedBy('echo').length === ECHO_MODELS.length
     && modelsOwnedBy('echo').every((model, index) => model === ECHO_MODELS[index]));
   check('findModelOwner resolve Echo models', findModelOwner('claude-haiku-4-5-20251001')?.provider === 'echo');
+  check('sufixo :free classifica como gratuito', hasFreeModelSuffix('vendor/modelo:free') && hasFreeModelSuffix('modelo:FREE') && !hasFreeModelSuffix('modelo-pago'));
   check('modelo desconhecido cai no Echo', ownerOf('modelo-inexistente-xyz') === 'echo');
   check('ID qualificado fixa Echo', ownerOf('echo::gpt-4o') === 'echo');
 

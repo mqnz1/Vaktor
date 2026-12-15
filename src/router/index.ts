@@ -34,7 +34,7 @@ import {
   findModelOwner,
   ownerOf,
 } from '../providers/registry.js';
-import { freeModelChain, isFreeModel, listFreeModels } from '../providers/catalog.js';
+import { freeModelChain, hasFreeModelSuffix, isFreeModel, listFreeModels } from '../providers/catalog.js';
 import {
   buildComboCandidates,
   comboLabel,
@@ -1414,7 +1414,8 @@ export class AIRouter {
 
   private isFreeModelId(model: string): boolean {
     const found = findModelOwner(model);
-    return found ? isFreeModel(found.model) : false;
+    if (hasFreeModelSuffix(model)) return true;
+    return found ? (isFreeModel(found.model) || hasFreeModelSuffix(found.model.id)) : false;
   }
 
   private getModelName(id: string): string {
