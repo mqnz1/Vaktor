@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, ClipboardItem, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
 import {
   appendConversationMessage,
   createConversation,
@@ -71,6 +71,36 @@ import type {
 } from '../shared/contract.js';
 import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js';
 import { analyzeVideoFile, analyzeYouTubeVideo, cleanupStaleVideoTempDirs, youtubeVideoId } from './video.js';
+import { ensureRuntimeInstalled } from './installerGate.js';
+import { MemoryStore, type MemoryStoreData } from './memoryStore.js';
+
+const LOCAL_MODEL_CATALOG: Array<{ id: string; name: string; sizeMb: number; highlight: string; kind: 'best' | 'fast' }> = [
+  { id: 'qwen2.5-coder:32b', name: 'Qwen2.5 Coder 32B', sizeMb: 19000, highlight: 'Código', kind: 'best' },
+  { id: 'llama3.3:70b', name: 'Llama 3.3 70B', sizeMb: 43000, highlight: 'Raciocínio', kind: 'best' },
+  { id: 'deepseek-r1:32b', name: 'DeepSeek R1 32B', sizeMb: 19000, highlight: 'Roteiros', kind: 'best' },
+  { id: 'gemma3:27b', name: 'Gemma 3 27B', sizeMb: 17000, highlight: 'Multimodal', kind: 'best' },
+  { id: 'qwen2.5-coder:7b', name: 'Qwen2.5 Coder 7B', sizeMb: 4700, highlight: 'Código rápido', kind: 'fast' },
+  { id: 'llama3.1:8b', name: 'Llama 3.1 8B', sizeMb: 4900, highlight: 'Rápido', kind: 'fast' },
+  { id: 'phi3:mini', name: 'Phi-3 Mini', sizeMb: 2300, highlight: 'Leve', kind: 'fast' },
+  { id: 'gemma3:4b', name: 'Gemma 3 4B', sizeMb: 3300, highlight: 'Rápido', kind: 'fast' },
+];
+
+async function listOllamaModels() {
+  let installed = new Set<string>();
+  try {
+    const response = await fetch('http://localhost:11434/api/tags');
+    if (response.ok) {
+      const parsed = await response.json() as { models?: Array<{ name?: string }> };
+      installed = new Set((parsed.models ?? []).map(model => model.name ?? ''));
+    }
+  } catch {
+    // Ollama indisponível: catálogo continua visível para download.
+  }
+  return LOCAL_MODEL_CATALOG.map(model => ({
+    ...model,
+    installed: installed.has(model.id),
+  }));
+}
 import { synthesizeSpeech } from './tts.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -84,6 +114,7 @@ function defaultDataDir(): string {
 }
 
 const dataDir = process.env.VAKTOR_USER_DATA?.trim() || defaultDataDir();
+const learnedMemoryStore = new MemoryStore(join(dataDir, 'memory-store.json'));
 const settings = new SettingsStore(dataDir);
 
 // Chaves do providers.json em repouso via safeStorage quando disponível;
@@ -187,6 +218,23 @@ function currentInfo(): AppInfo | null {
     admin: adminStatus,
     ...(currentConversationId ? { historyId: currentConversationId } : {}),
     ...(updateInfo && !isUpdateDismissed(updateInfo.latestVersion) ? { update: updateInfo } : {}),
+  };
+}
+
+function learnedMemoryView() {
+  const data: MemoryStoreData = learnedMemoryStore.snapshot();
+  const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+  const profile = data.projects[MemoryStore.normalizeWorkdir(workdir)];
+  return {
+    autoLearn: data.autoLearn,
+    globalRules: data.globalRules.map(item => ({ id: item.id, text: item.text })),
+    lessons: data.lessons.map(item => ({ id: item.id, text: item.text })),
+    project: {
+      commands: profile?.commands ?? [],
+      conventions: profile?.conventions ?? [],
+      resolvedIssues: profile?.resolvedIssues ?? [],
+      ...(profile?.stack ? { stack: profile.stack } : {}),
+    },
   };
 }
 
@@ -592,6 +640,7 @@ async function initEngine(): Promise<void> {
     }
   });
   engine.setPermissions(settings.getPermissions());
+  engine.setMemoryStore(learnedMemoryStore);
   engine.setMcpClient(mcpManager?.getClient());
   const snapshot = await engine.init(configPath, workdir, configHasKey());
   // Restaura exatamente o último modelo salvo (o snapshot pós-init pode
@@ -1455,6 +1504,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       '/agent',
       '/context',
       '/memory',
+      '/remember',
+      '/generate',
     ];
     const listedCommands = new Set(paletteCheck.names);
     const allCommandsListed = paletteCheck.names.length === expectedCommands.length
@@ -1752,6 +1803,85 @@ function registerIpc(): void {
     }
   });
 
+
+  ipcMain.handle(IPC.mediaSaveAs, async (_event, sourcePath: unknown, defaultName: unknown) => {
+    if (typeof sourcePath !== 'string' || !sourcePath.trim()) return { saved: false };
+    const result = await dialog.showSaveDialog({
+      defaultPath: typeof defaultName === 'string' && defaultName.trim() ? defaultName.trim() : 'vaktor-media',
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    try {
+      copyFileSync(sourcePath, result.filePath);
+      return { saved: true };
+    } catch {
+      return { saved: false };
+    }
+  });
+
+  ipcMain.handle(IPC.mediaCopyImage, async (_event, sourcePath: unknown) => {
+    if (typeof sourcePath !== 'string' || !sourcePath.trim()) return { copied: false };
+    try {
+      const image = nativeImage.createFromPath(sourcePath);
+      if (image.isEmpty()) return { copied: false };
+      const png = image.toPNG();
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png.buffer as ArrayBuffer], { type: 'image/png' }) })]);
+      return { copied: true };
+    } catch {
+      return { copied: false };
+    }
+  });
+
+  ipcMain.handle(IPC.localModelsList, () => listOllamaModels());
+
+  ipcMain.handle(IPC.localModelPull, async (event, modelId: unknown) => {
+    if (typeof modelId !== 'string' || !modelId.trim()) return listOllamaModels();
+    const id = modelId.trim();
+    try {
+      const response = await fetch('http://localhost:11434/api/pull', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: id, stream: true }),
+      });
+      if (!response.ok || !response.body) throw new Error(`Ollama ${response.status}`);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const catalog = LOCAL_MODEL_CATALOG.find(model => model.id === id);
+      const send = (status: string, downloaded = 0, total = 0): void => {
+        const bytes = total > 0 ? total : (catalog ? catalog.sizeMb * 1024 * 1024 : 0);
+        const percent = bytes > 0 ? Math.min(100, Math.round((downloaded / bytes) * 100)) : 0;
+        event.sender.send(IPC.localModelPull, { id, percent, downloadedBytes: downloaded, totalBytes: bytes, status });
+      };
+      send('pulling');
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const parsed = JSON.parse(line) as { status?: string; completed?: number; total?: number };
+            send(parsed.status ?? 'pulling', parsed.completed ?? 0, parsed.total ?? 0);
+          } catch {
+            // Linha parcial de progresso é ignorada.
+          }
+        }
+      }
+      send('success');
+    } catch {
+      event.sender.send(IPC.localModelPull, {
+        id,
+        percent: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        status: 'Ollama indisponível (localhost:11434).',
+      });
+    }
+    return listOllamaModels();
+  });
+
   ipcMain.handle(IPC.commandRun, async (_event, text: unknown): Promise<CommandResult> => {
     if (typeof text !== 'string') return { text: 'comando inválido', error: true };
     if (!engine) return { text: 'Núcleo do Vaktor não inicializado', error: true };
@@ -1931,6 +2061,35 @@ function registerIpc(): void {
     return currentInfo();
   });
 
+  ipcMain.handle(IPC.memoryGet, () => learnedMemoryView());
+  ipcMain.handle(IPC.memoryUpsert, (_event, category: unknown, text: unknown) => {
+    if ((category === 'global' || category === 'lesson') && typeof text === 'string') {
+      if (category === 'global') learnedMemoryStore.upsertGlobalRule(text);
+      else learnedMemoryStore.upsertLesson(text);
+    }
+    return learnedMemoryView();
+  });
+  ipcMain.handle(IPC.memoryUpdate, (_event, category: unknown, id: unknown, text: unknown) => {
+    if ((category === 'global' || category === 'lesson') && typeof id === 'string' && typeof text === 'string') {
+      learnedMemoryStore.updateItem(category, id, text);
+    }
+    return learnedMemoryView();
+  });
+  ipcMain.handle(IPC.memoryDelete, (_event, category: unknown, id: unknown) => {
+    if ((category === 'global' || category === 'lesson') && typeof id === 'string') {
+      learnedMemoryStore.removeItem(category, id);
+    }
+    return learnedMemoryView();
+  });
+  ipcMain.handle(IPC.memoryClear, () => {
+    learnedMemoryStore.clearAll();
+    return learnedMemoryView();
+  });
+  ipcMain.handle(IPC.memorySetAutoLearn, (_event, enabled: unknown) => {
+    learnedMemoryStore.setAutoLearn(enabled === true);
+    return learnedMemoryView();
+  });
+
   ipcMain.handle(IPC.transcribeAudio, async (_event, request: unknown): Promise<TranscriptionResult> => {
     if (!engine) {
       return { ok: false, text: '', error: 'Nucleo do Vaktor nao inicializado.' };
@@ -2086,6 +2245,16 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    cleanupStaleVideoTempDirs();
+    // Primeira execução: installer visível uma única vez (fora do smoke).
+    const installerScript = [
+      join(process.resourcesPath, 'installer.ps1'),
+      join(app.getAppPath(), 'scripts', 'installer.ps1'),
+      join(process.cwd(), 'scripts', 'installer.ps1'),
+    ].find(candidate => existsSync(candidate)) ?? '';
+    if (installerScript) {
+      await ensureRuntimeInstalled(dataDir, installerScript);
+    }
     settings.ensureLayout([
       join(process.resourcesPath, 'defaults', '.env.example'),
       join(app.getAppPath(), '.env.example'),

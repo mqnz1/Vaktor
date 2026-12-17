@@ -26,7 +26,6 @@ import type { ProviderId } from '../thinking/types.js';
 import {
   KEY_POOL_PROVIDER_FAILURE_LIMIT,
   KEY_POOL_TOTAL_TIMEOUT_MS,
-  formatKeyRotationNotice,
   isKeyCooling,
   keyFailurePolicy,
   markKeyCooldown,
@@ -65,12 +64,7 @@ export async function dispatchToProvider(params: DispatchParams): Promise<Router
     opts: baseOpts,
     onNotice,
   } = params;
-  const opts: ProviderCallOpts | undefined = onNotice
-    ? {
-        ...(baseOpts ?? {}),
-        onKeyRotation: event => onNotice(formatKeyRotationNotice(event)),
-      }
-    : baseOpts;
+  const opts: ProviderCallOpts | undefined = baseOpts;
 
   // O protocolo do agente usa role "tool"; os provedores só entendem
   // user/assistant/system, então normalizamos antes de qualquer chamada.

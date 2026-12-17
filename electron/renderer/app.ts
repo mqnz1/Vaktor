@@ -134,7 +134,9 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: '/loop', desc: 'Ciclo iterativo até verificar (/loop <tarefa>)', prompt: '/loop ' },
   { cmd: '/agent', desc: 'Agente manual (on/off)' },
   { cmd: '/context', desc: 'Mapa do repositório' },
-  { cmd: '/memory', desc: 'Memória do projeto (show/add/path)' },
+  { cmd: '/memory', desc: 'Memória projeto (show/add/path)' },
+  { cmd: '/remember', desc: 'Guarda uma regra na memória aprendida', prompt: '/remember ' },
+  { cmd: '/generate', desc: 'Abrir estúdio para gerar Images e Videos' },
 ];
 
 const api = window.vaktor;
@@ -156,6 +158,8 @@ const sendButton = byId<HTMLButtonElement>('send-button');
 const sendIcon = byId<HTMLElement>('send-icon');
 const micBars = byId<HTMLElement>('mic-bars');
 const attachmentModal = byId<HTMLElement>('attachment-modal');
+const generateOverlay = byId<HTMLElement>('generate-overlay');
+const memoryOverlay = byId<HTMLElement>('memory-overlay');
 const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
 const configButton = byId<HTMLButtonElement>('config-button');
@@ -294,7 +298,7 @@ let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
 let commandPaletteOpen = false;
 let commandPaletteIndex = 0;
-type ModelFilter = 'all' | 'free' | 'paid';
+type ModelFilter = 'all' | 'free' | 'paid' | 'local';
 let modelPaletteOpen = false;
 let modelPaletteIndex = 0;
 let modelFilter: ModelFilter = 'all';
@@ -637,9 +641,107 @@ function imagesElement(images: readonly ImageAttachment[]): HTMLElement {
     img.src = image.dataUrl;
     img.alt = image.name || 'imagem anexada';
     img.loading = 'lazy';
+    img.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      void (async () => {
+        if (image.dataUrl.startsWith('data:')) {
+          const blob = await (await fetch(image.dataUrl)).blob();
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext('2d');
+          if (context) {
+            context.drawImage(bitmap, 0, 0);
+            const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (png) {
+              const item = new ClipboardItem({ 'image/png': png });
+              await navigator.clipboard.write([item]).catch(() => undefined);
+            }
+          }
+        } else {
+          await api.copyMediaImage(image.dataUrl).catch(() => ({ copied: false }));
+        }
+      })();
+    });
     wrapper.append(img);
   }
   return wrapper;
+}
+
+function openGenerateStudio(): void {
+  closePanels(false);
+  generateOverlay.hidden = false;
+  byId<HTMLTextAreaElement>('generate-image-prompt').focus();
+}
+
+function closeGenerateStudio(): void {
+  generateOverlay.hidden = true;
+  composer.focus();
+}
+
+async function openMemoryModal(): Promise<void> {
+  closePanels(false);
+  memoryOverlay.hidden = false;
+  await refreshMemoryModal();
+  byId<HTMLElement>('memory-close').focus();
+}
+
+function closeMemoryModal(): void {
+  memoryOverlay.hidden = true;
+  composer.focus();
+}
+
+async function refreshMemoryModal(): Promise<void> {
+  const view = await api.getLearnedMemory().catch(() => null);
+  if (!view) return;
+  byId<HTMLInputElement>('memory-autolearn').checked = view.autoLearn;
+  const renderList = (elementId: string, items: Array<{ id: string; text: string }>, category: 'global' | 'lesson'): void => {
+    const list = byId<HTMLElement>(elementId);
+    list.replaceChildren();
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'settings-hint';
+      empty.textContent = 'Nenhum item.';
+      list.append(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'memory-item';
+      const text = document.createElement('span');
+      text.textContent = item.text;
+      text.style.flex = '1';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'button small';
+      edit.textContent = 'Editar';
+      edit.addEventListener('click', () => {
+        const next = window.prompt('Editar memória', item.text);
+        if (next?.trim()) void api.updateLearnedMemory(category, item.id, next).then(refreshMemoryModal);
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'button small';
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        void api.deleteLearnedMemory(category, item.id).then(refreshMemoryModal);
+      });
+      row.append(text, edit, remove);
+      list.append(row);
+    }
+  };
+  renderList('memory-global-list', view.globalRules, 'global');
+  renderList('memory-lessons-list', view.lessons, 'lesson');
+  const projectList = byId<HTMLElement>('memory-project-list');
+  projectList.replaceChildren();
+  const projectLines = [
+    view.project.stack ? `Stack: ${view.project.stack}` : '',
+    ...view.project.commands.map(command => `Comando validado: ${command}`),
+    ...view.project.conventions.map(line => line),
+    ...view.project.resolvedIssues.map(line => `Resolvido: ${line}`),
+  ].filter(Boolean);
+  projectList.textContent = projectLines.length > 0 ? projectLines.join('\n') : 'Nenhum perfil do projeto ainda.';
 }
 
 function messageElement(message: UiMessage): HTMLElement {
@@ -1581,6 +1683,19 @@ function startImageReveal(target: Streaming, outputPath: string): void {
   status.textContent = 'Getting started.';
   stage.append(image, overlay);
   card.append(stage, status);
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'media-download-btn';
+  download.textContent = '↓ Baixar';
+  download.setAttribute('aria-label', 'Baixar imagem gerada');
+  download.addEventListener('click', () => {
+    void api.saveMediaAs(outputPath, 'imagem-gerada.png').catch(() => ({ saved: false }));
+  });
+  image.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    void api.copyMediaImage(outputPath).catch(() => ({ copied: false }));
+  });
+  card.append(download);
   target.article.append(card);
   scrollToBottom();
 
@@ -2769,6 +2884,8 @@ async function runSlash(text: string): Promise<void> {
   if (result.action === 'open-settings') openSettings();
   if (result.action === 'open-history') void openHistory();
   if (result.action === 'open-models') openModelPalette(result.modelFilter);
+  if (result.action === 'open-generate') openGenerateStudio();
+  if (result.action === 'open-memory') void openMemoryModal();
   if (result.action === 'open-orchestrator') {
     openOrchestrator(result.orchestratorAssignments, result.orchestratorTask);
   }
@@ -4163,6 +4280,7 @@ function updateCognitionToggle(): void {
 }
 
 function modelMatches(): ModelOption[] {
+  if (modelFilter === 'local') return [];
   const query = modelSearch.value.trim().toLowerCase();
   return (modelOptions ?? []).filter(model => {
     if (modelFilter === 'free' && !model.free) return false;
@@ -4184,7 +4302,92 @@ function updateModelSelection(scroll = false): void {
   });
 }
 
+function formatBytesLocal(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace('.', ',')} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+async function renderLocalModels(): Promise<void> {
+  modelCount.textContent = 'Local';
+  modelList.replaceChildren();
+  const loading = document.createElement('div');
+  loading.className = 'model-empty';
+  loading.textContent = 'Carregando modelos locais...';
+  modelList.append(loading);
+  let models: Awaited<ReturnType<typeof api.listLocalModels>> = [];
+  try {
+    models = await api.listLocalModels();
+  } catch {
+    models = [];
+  }
+  if (modelFilter !== 'local' || !modelPaletteOpen) return;
+  modelList.replaceChildren();
+  const sections: Array<{ title: string; kind: 'best' | 'fast' }> = [
+    { title: 'Melhores modelos', kind: 'best' },
+    { title: 'Modelos mais rápidos', kind: 'fast' },
+  ];
+  for (const section of sections) {
+    const entries = models.filter(model => model.kind === section.kind);
+    if (entries.length === 0) continue;
+    const heading = document.createElement('div');
+    heading.className = 'model-empty';
+    heading.textContent = section.title;
+    modelList.append(heading);
+    for (const model of entries) {
+      const item = document.createElement('div');
+      item.className = 'model-item';
+      const main = document.createElement('span');
+      main.className = 'model-item-main';
+      const name = document.createElement('span');
+      name.className = 'model-item-name';
+      name.textContent = model.name;
+      const meta = document.createElement('span');
+      meta.className = 'model-item-meta';
+      meta.textContent = `${model.highlight} · ${formatBytesLocal(model.sizeMb * 1024 * 1024)}`;
+      main.append(name, meta);
+      item.append(main);
+      if (model.installed) {
+        const tag = document.createElement('span');
+        tag.className = 'model-tag free';
+        tag.textContent = 'instalado';
+        item.append(tag);
+        item.addEventListener('click', () => {
+          void api.selectModel(model.id).then(next => { if (next) applyInfo(next); }).catch(() => undefined);
+        });
+      } else {
+        const progress = document.createElement('span');
+        progress.className = 'local-model-progress';
+        const download = document.createElement('button');
+        download.type = 'button';
+        download.className = 'media-download-btn';
+        download.textContent = '↓';
+        download.setAttribute('aria-label', `Baixar ${model.name}`);
+        download.addEventListener('click', event => {
+          event.stopPropagation();
+          download.disabled = true;
+          void api.pullLocalModel(model.id, update => {
+            const total = update.totalBytes > 0 ? update.totalBytes : model.sizeMb * 1024 * 1024;
+            progress.textContent = `${update.percent}% · ${formatBytesLocal(update.downloadedBytes)} / ${formatBytesLocal(total)}`;
+          }).then(() => renderLocalModels()).catch(() => { progress.textContent = 'Ollama indisponível.'; });
+        });
+        item.append(progress, download);
+      }
+      modelList.append(item);
+    }
+  }
+  if (models.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'model-empty';
+    empty.textContent = 'Nenhum modelo local no catálogo.';
+    modelList.append(empty);
+  }
+}
+
 function renderModelPalette(): void {
+  if (modelFilter === 'local') {
+    void renderLocalModels();
+    return;
+  }
   const items = modelMatches();
   if (modelPaletteIndex >= items.length) {
     modelPaletteIndex = Math.max(0, items.length - 1);
@@ -4733,6 +4936,16 @@ function videoCardElement(card: VideoCardInfo): HTMLElement {
     meta.append(durationEl);
   }
   element.append(meta);
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'media-download-btn';
+  download.textContent = '↓';
+  download.setAttribute('aria-label', 'Baixar vídeo');
+  download.addEventListener('click', () => {
+    void api.saveMediaAs(card.title, `${card.title.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'video'}.mp4`)
+      .catch(() => ({ saved: false }));
+  });
+  element.append(download);
   return element;
 }
 
@@ -5225,6 +5438,82 @@ function wireEvents(): void {
   });
 
   configButton.addEventListener('click', openSettings);
+  byId<HTMLButtonElement>('generate-close').addEventListener('click', closeGenerateStudio);
+  generateOverlay.addEventListener('click', event => {
+    if (event.target === generateOverlay) closeGenerateStudio();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-generate-tab]').forEach(button => {
+    button.addEventListener('click', () => {
+      const tab = button.dataset.generateTab;
+      byId<HTMLElement>('generate-images-pane').hidden = tab !== 'images';
+      byId<HTMLElement>('generate-videos-pane').hidden = tab !== 'videos';
+      document.querySelectorAll<HTMLButtonElement>('[data-generate-tab]').forEach(item => {
+        item.classList.toggle('active', item === button);
+      });
+    });
+  });
+  byId<HTMLButtonElement>('generate-image-run').addEventListener('click', () => {
+    const prompt = byId<HTMLTextAreaElement>('generate-image-prompt').value.trim();
+    const format = byId<HTMLSelectElement>('generate-image-format').value;
+    const style = byId<HTMLSelectElement>('generate-image-style').value;
+    if (!prompt) return;
+    closeGenerateStudio();
+    void sendPrompt(
+      `Gere uma imagem (${format}, estilo ${style}) com o modelo atual: ${prompt}. Salve o PNG no workspace e mostre o card.`,
+    );
+  });
+  byId<HTMLButtonElement>('generate-image-enhance').addEventListener('click', () => {
+    const input = byId<HTMLTextAreaElement>('generate-image-prompt');
+    const prompt = input.value.trim();
+    if (!prompt) return;
+    void sendPrompt(`Aprimore esta descrição de imagem (devolva só o prompt aprimorado): ${prompt}`);
+  });
+  byId<HTMLButtonElement>('generate-video-script-run').addEventListener('click', () => {
+    const idea = byId<HTMLTextAreaElement>('generate-video-idea').value.trim();
+    const seconds = byId<HTMLSelectElement>('generate-video-duration').value;
+    if (!idea) return;
+    void sendPrompt(
+      `Escreva um roteiro de vídeo de ${seconds}s (${idea}). Formato: ${byId<HTMLSelectElement>('generate-video-format').value}. Devolva cenas com timestamps e narração.`,
+    ).then(() => {
+      byId<HTMLTextAreaElement>('generate-video-script').focus();
+    });
+  });
+  byId<HTMLButtonElement>('generate-video-run').addEventListener('click', () => {
+    const idea = byId<HTMLTextAreaElement>('generate-video-idea').value.trim();
+    const script = byId<HTMLTextAreaElement>('generate-video-script').value.trim();
+    const seconds = byId<HTMLSelectElement>('generate-video-duration').value;
+    const voice = byId<HTMLSelectElement>('generate-video-voice').value;
+    const format = byId<HTMLSelectElement>('generate-video-format').value;
+    if (!idea && !script) return;
+    closeGenerateStudio();
+    void sendPrompt(
+      `Gere um vídeo ${format} de ${seconds}s (voz ${voice}) com tema "${idea}". Roteiro: ${script || 'crie um roteiro adequado'}. Renderize o .mp4 no workspace com narração, legendas e masterização via ffmpeg do runtime, e mostre o card.`,
+    );
+  });
+  byId<HTMLButtonElement>('memory-close').addEventListener('click', closeMemoryModal);
+  memoryOverlay.addEventListener('click', event => {
+    if (event.target === memoryOverlay) closeMemoryModal();
+  });
+  byId<HTMLInputElement>('memory-autolearn').addEventListener('change', event => {
+    void api.setMemoryAutoLearn((event.target as HTMLInputElement).checked).then(refreshMemoryModal);
+  });
+  byId<HTMLButtonElement>('memory-global-add').addEventListener('click', () => {
+    const input = byId<HTMLInputElement>('memory-global-input');
+    const text = input.value.trim();
+    if (!text) return;
+    void api.upsertLearnedMemory('global', text).then(() => { input.value = ''; return refreshMemoryModal(); });
+  });
+  byId<HTMLButtonElement>('memory-lesson-add').addEventListener('click', () => {
+    const input = byId<HTMLInputElement>('memory-lesson-input');
+    const text = input.value.trim();
+    if (!text) return;
+    void api.upsertLearnedMemory('lesson', text).then(() => { input.value = ''; return refreshMemoryModal(); });
+  });
+  byId<HTMLButtonElement>('memory-clear').addEventListener('click', () => {
+    if (window.confirm('Limpar toda a memória aprendida?')) {
+      void api.clearLearnedMemory().then(refreshMemoryModal);
+    }
+  });
   historyButton.addEventListener('click', () => {
     if (historyPanel.hidden) void openHistory();
     else closePanels();
@@ -5384,6 +5673,16 @@ function wireEvents(): void {
       }
     }
     if (event.key === 'Escape') {
+      if (!generateOverlay.hidden) {
+        event.preventDefault();
+        closeGenerateStudio();
+        return;
+      }
+      if (!memoryOverlay.hidden) {
+        event.preventDefault();
+        closeMemoryModal();
+        return;
+      }
       if (!messageMenu.hidden) {
         event.preventDefault();
         closeMessageMenu();
@@ -5510,7 +5809,7 @@ function subscribe(): void {
   api.onError(failStreaming);
   api.onInfo(applyInfo);
   api.onApproval(enqueueApproval);
-  api.onNotice(event => showToast(event.message));
+  api.onNotice(() => undefined);
   api.onOrchestrator(handleOrchestratorEvent);
   api.onProvidersChanged(event => {
     modelOptions = null;

@@ -732,7 +732,6 @@ export class AIRouter {
         temperature,
         ...(providerOverride ? { providerOverride } : {}),
         opts: callOpts,
-        onNotice: notice => this.onNotification?.(notice, 'info'),
       });
     } catch (error) {
       // Sem credencial para o provedor, troca o erro cru (401 etc.) por uma

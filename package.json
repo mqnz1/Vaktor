@@ -29,7 +29,9 @@
     "electron:dev": "node scripts/build-electron.mjs --dev && electron .",
     "electron:smoke": "node scripts/smoke-electron.mjs",
     "electron:rebuild": "electron-builder install-app-deps",
-    "electron:dist": "npm run icon && npm run electron:build && electron-builder --win",
+    "electron:dist": "node scripts/sync-readme.mjs && npm run icon && npm run electron:build && electron-builder --win",
+    "sync-readme": "node scripts/sync-readme.mjs",
+    "precommit": "node scripts/sync-readme.mjs && git add README.md",
     "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.electron-renderer.json",
     "smoke:thinking": "tsx src/thinking/smoke.ts",
@@ -76,6 +78,10 @@
       {
         "from": "SYSP.md",
         "to": "defaults/SYSP.md"
+      },
+      {
+        "from": "scripts/installer.ps1",
+        "to": "installer.ps1"
       }
     ],
     "asar": true,

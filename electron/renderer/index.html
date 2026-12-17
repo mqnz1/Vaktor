@@ -356,6 +356,7 @@
               <button class="model-filter active" type="button" data-filter="all">Todos</button>
               <button class="model-filter" type="button" data-filter="free">Grátis</button>
               <button class="model-filter" type="button" data-filter="paid">Pagos</button>
+              <button class="model-filter" type="button" data-filter="local">Local</button>
             </div>
             <div class="model-list" id="model-list" role="listbox" aria-label="Modelos disponíveis"></div>
             <div class="model-palette-foot">↑↓ navega · Enter seleciona · Esc fecha</div>
@@ -406,6 +407,113 @@
       </div>
     </div>
 
+    <div class="generate-overlay" id="generate-overlay" hidden>
+      <div class="generate-modal" role="dialog" aria-modal="true" aria-labelledby="generate-title">
+        <div class="generate-head">
+          <span id="generate-title">Gerar</span>
+          <div class="generate-tabs" role="tablist">
+            <button class="generate-tab active" type="button" data-generate-tab="images">Images</button>
+            <button class="generate-tab" type="button" data-generate-tab="videos">Videos</button>
+          </div>
+          <button class="icon-button" id="generate-close" type="button" aria-label="Fechar">×</button>
+        </div>
+        <section class="generate-pane" id="generate-images-pane">
+          <label class="generate-label" for="generate-image-prompt">Prompt / Descrição</label>
+          <textarea id="generate-image-prompt" rows="3" placeholder="Descreva a imagem desejada..."></textarea>
+          <div class="generate-row">
+            <label>Formato
+              <select id="generate-image-format">
+                <option value="auto">Automático</option>
+                <option value="square">Quadrado 1:1</option>
+                <option value="vertical">Vertical 9:16</option>
+                <option value="horizontal">Horizontal 16:9</option>
+              </select>
+            </label>
+            <label>Estilo
+              <select id="generate-image-style">
+                <option value="auto">Automático</option>
+                <option value="cartoon">Cartoon / Cel-Shading 3D</option>
+                <option value="minimal">Minimalista / Glassmorphism</option>
+                <option value="vector">Ilustração Vetorial</option>
+              </select>
+            </label>
+          </div>
+          <div class="generate-actions">
+            <button class="button secondary" id="generate-image-enhance" type="button">Aprimorar descrição</button>
+            <button class="button primary" id="generate-image-run" type="button">Gerar imagem</button>
+          </div>
+        </section>
+        <section class="generate-pane" id="generate-videos-pane" hidden>
+          <label class="generate-label" for="generate-video-idea">Ideia / Tema</label>
+          <textarea id="generate-video-idea" rows="3" placeholder="Descreva o vídeo pretendido..."></textarea>
+          <div class="generate-row">
+            <label>Voz
+              <select id="generate-video-voice">
+                <option value="faber">Faber</option>
+                <option value="default">Português (padrão)</option>
+              </select>
+            </label>
+            <label>Duração (segundos)
+              <select id="generate-video-duration">
+                <option value="15">15 s</option>
+                <option value="30" selected>30 s</option>
+                <option value="45">45 s</option>
+                <option value="60">60 s</option>
+                <option value="90">90 s</option>
+              </select>
+            </label>
+            <label>Formato
+              <select id="generate-video-format">
+                <option value="auto">Automático</option>
+                <option value="vertical">Vertical 9:16 (1080x1920)</option>
+                <option value="horizontal">Horizontal 16:9 (1920x1080)</option>
+                <option value="square">Quadrado 1:1 (1080x1080)</option>
+              </select>
+            </label>
+          </div>
+          <label class="generate-label" for="generate-video-script">Roteiro</label>
+          <textarea id="generate-video-script" rows="6" placeholder="Clique em Gerar roteiro ou escreva o roteiro..."></textarea>
+          <div class="generate-actions">
+            <button class="button secondary" id="generate-video-script-run" type="button">Gerar roteiro</button>
+            <button class="button primary" id="generate-video-run" type="button">Gerar vídeo</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="memory-overlay" id="memory-overlay" hidden>
+      <div class="memory-modal" role="dialog" aria-modal="true" aria-labelledby="memory-title">
+        <div class="generate-head">
+          <span id="memory-title">Memória aprendida</span>
+          <label class="memory-toggle"><input type="checkbox" id="memory-autolearn" /> Aprendizagem automática</label>
+          <button class="icon-button" id="memory-close" type="button" aria-label="Fechar">×</button>
+        </div>
+        <div class="memory-sections">
+          <section>
+            <h3>Regras Globais</h3>
+            <div id="memory-global-list"></div>
+            <div class="memory-add-row">
+              <input id="memory-global-input" type="text" placeholder="Nova regra global..." />
+              <button class="button secondary" id="memory-global-add" type="button">Adicionar</button>
+            </div>
+          </section>
+          <section>
+            <h3>Memória do Projeto Atual</h3>
+            <div id="memory-project-list"></div>
+          </section>
+          <section>
+            <h3>Lições Aprendidas</h3>
+            <div id="memory-lessons-list"></div>
+            <div class="memory-add-row">
+              <input id="memory-lesson-input" type="text" placeholder="Nova lição..." />
+              <button class="button secondary" id="memory-lesson-add" type="button">Adicionar</button>
+            </div>
+          </section>
+        </div>
+        <div class="generate-actions">
+          <button class="button danger" id="memory-clear" type="button">Limpar memória</button>
+        </div>
+      </div>
+    </div>
     <div class="attachment-modal" id="attachment-modal" hidden>
       <img id="attachment-modal-img" alt="Anexo ampliado" />
     </div>

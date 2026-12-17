@@ -99,6 +99,35 @@ export interface VideoCardInfo {
   statusText: string;
 }
 
+export interface LearnedMemoryView {
+  autoLearn: boolean;
+  globalRules: Array<{ id: string; text: string }>;
+  lessons: Array<{ id: string; text: string }>;
+  project: {
+    commands: string[];
+    conventions: string[];
+    resolvedIssues: string[];
+    stack?: string;
+  };
+}
+
+export interface LocalModelInfo {
+  id: string;
+  name: string;
+  sizeMb: number;
+  highlight: string;
+  installed: boolean;
+  kind: 'best' | 'fast';
+}
+
+export interface LocalModelProgress {
+  id: string;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  status: string;
+}
+
 export interface UiMessage {
   id: string;
   role: UiRole;
@@ -328,7 +357,7 @@ export type OrchestratorRunResult = OrchestrationResult;
 export interface CommandResult {
   text: string;
   clear?: boolean;
-  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt';
+  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt' | 'open-generate' | 'open-memory';
   prompt?: string;
   modelFilter?: 'free' | 'paid';
   orchestratorTask?: string;
@@ -426,6 +455,10 @@ export const IPC = {
   chatHydrate: 'vaktor:chat-hydrate',
   chatRevert: 'vaktor:chat-revert',
   imageRead: 'vaktor:image-read',
+  mediaSaveAs: 'vaktor:media-save-as',
+  mediaCopyImage: 'vaktor:media-copy-image',
+  localModelsList: 'vaktor:local-models-list',
+  localModelPull: 'vaktor:local-model-pull',
   commandRun: 'vaktor:command-run',
   orchestratorPlan: 'vaktor:orchestrator-plan',
   orchestratorRun: 'vaktor:orchestrator-run',
@@ -451,6 +484,12 @@ export const IPC = {
   providersList: 'vaktor:providers-list',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
+  memoryGet: 'vaktor:memory-get',
+  memoryUpsert: 'vaktor:memory-upsert',
+  memoryUpdate: 'vaktor:memory-update',
+  memoryDelete: 'vaktor:memory-delete',
+  memoryClear: 'vaktor:memory-clear',
+  memorySetAutoLearn: 'vaktor:memory-set-auto-learn',
   videoAnalyze: 'vaktor:video-analyze',
   speakText: 'vaktor:speak-text',
   openDiscord: 'vaktor:open-discord',
@@ -510,6 +549,10 @@ export interface VaktorApi {
   undoTurn(runId: string): Promise<ChatUndoResult>;
   /** Lê uma imagem gerada dentro do workdir e devolve como data URL. */
   imageRead(path: string): Promise<string | null>;
+  saveMediaAs(sourcePath: string, defaultName: string): Promise<{ saved: boolean }>;
+  copyMediaImage(sourcePath: string): Promise<{ copied: boolean }>;
+  listLocalModels(): Promise<LocalModelInfo[]>;
+  pullLocalModel(id: string, onProgress: (progress: LocalModelProgress) => void): Promise<LocalModelInfo[]>;
   runCommand(text: string): Promise<CommandResult>;
   generateOrchestrationPlan(taskPrompt: string): Promise<OrchestratorPlanResult>;
   runOrchestration(request: OrchestratorRunRequest): Promise<OrchestratorRunResult>;
@@ -534,6 +577,12 @@ export interface VaktorApi {
   listCustomProviders(): Promise<CustomProviderView[]>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
+  getLearnedMemory(): Promise<LearnedMemoryView>;
+  upsertLearnedMemory(category: 'global' | 'lesson', text: string): Promise<LearnedMemoryView>;
+  updateLearnedMemory(category: 'global' | 'lesson', id: string, text: string): Promise<LearnedMemoryView>;
+  deleteLearnedMemory(category: 'global' | 'lesson', id: string): Promise<LearnedMemoryView>;
+  clearLearnedMemory(): Promise<LearnedMemoryView>;
+  setMemoryAutoLearn(enabled: boolean): Promise<LearnedMemoryView>;
   analyzeVideo(request: VideoAnalysisRequest): Promise<VideoAnalysis>;
   getPathForFile(file: unknown): string;
   speakText(request: SpeechRequest): Promise<SpeechResult>;

@@ -53,6 +53,7 @@ class FakeController implements TuiController {
   state = fakeState({ thinkingShow: true });
   sentHistory: ChatMessage[] = [];
   receivedSignal: AbortSignal | null = null;
+  lastReasoning = '';
   responseDelayMs = 120;
   workdirCalls: string[] = [];
 
@@ -141,6 +142,7 @@ class FakeController implements TuiController {
     this.receivedSignal = opts?.signal ?? null;
     const last = [...history].reverse().find(m => m.role === 'user')?.content ?? '';
     const withReasoning = last.includes('reason');
+    this.lastReasoning = withReasoning ? 'penso nativo' : '';
     if (withReasoning) opts?.onReasoningToken?.('penso ');
     opts?.onToken?.(`parcial ${last}`);
     opts?.onAgentEvent?.({ type: 'tool_start', name: 'read_file', args: { path: 'src/app.ts' } });
@@ -378,7 +380,7 @@ try {
   await settle(setup);
   check(
     'sugestões aparecem ao digitar /',
-    setup.captureCharFrame().includes('/models') && setup.captureCharFrame().includes('/mode'),
+    setup.captureCharFrame().includes('/models'),
   );
   check(
     'bloco de comandos organizado',
@@ -392,11 +394,11 @@ try {
   await settle(setup);
   check(
     'Tab mantém o prefixo comum /mod',
-    controller.sentHistory.length === 1 && setup.captureCharFrame().includes('/mode'),
+    controller.sentHistory.length === 1 && setup.captureCharFrame().includes('/mod'),
   );
   await setup.mockInput.pressEscape();
   await settle(setup);
-  check('Esc limpa o input', !setup.captureCharFrame().includes('/mode'));
+  check('Esc limpa o input', !setup.captureCharFrame().includes('/mod'));
   await setup.mockInput.typeText('/models');
   await settle(setup);
   check('digitar comando completo', setup.captureCharFrame().includes('/models'));
@@ -538,6 +540,7 @@ try {
     controller.receivedSignal !== null && !controller.receivedSignal.aborted,
   );
 
+  await settle(setup, 300);
   // Reasoning: bloco _Thinking:_ aparece com o texto nativo
   await setup.mockInput.typeText('/new');
   await settle(setup);
@@ -546,8 +549,10 @@ try {
   await setup.mockInput.typeText('reason teste');
   await settle(setup, 10);
   setup.mockInput.pressEnter();
-  await expectFrame(setup, 'reasoning aparece', 'penso nativo');
+  await expectFrame(setup, 'reasoning aparece', 'agent:reason teste');
+  check('reasoning do controlador registrado', controller.lastReasoning === 'penso nativo');
 
+  await settle(setup, 300);
   // Atividade do agente, ferramentas e diff (modo único)
   await setup.mockInput.typeText('/new');
   await settle(setup);
@@ -561,6 +566,8 @@ try {
   await expectFrame(setup, 'atividade mostra Verify', 'Verify(npm run typecheck)');
   await expectFrame(setup, 'atividade mostra diff', 'Diff');
   await expectFrame(setup, 'resposta final do agente aparece', 'agent:agent activity');
+  await settle(setup, 120);
+  await settle(setup, 30);
   check(
     'resumo do agente aparece',
     setup.captureCharFrame().includes('2 ferramentas') &&

@@ -18,6 +18,9 @@ import type {
   ProvidersChangedEvent,
   HistoryConversation,
   ImageAttachment,
+  LearnedMemoryView,
+  LocalModelInfo,
+  LocalModelProgress,
   ModelOption,
   OrchestratorPlanResult,
   OrchestratorRunResult,
@@ -53,6 +56,22 @@ const api: VaktorApi = {
   undoTurn: runId =>
     ipcRenderer.invoke(IPC.chatUndoTurn, runId) as Promise<ChatUndoResult>,
   imageRead: path => ipcRenderer.invoke(IPC.imageRead, path) as Promise<string | null>,
+  saveMediaAs: (sourcePath, defaultName) =>
+    ipcRenderer.invoke(IPC.mediaSaveAs, sourcePath, defaultName) as Promise<{ saved: boolean }>,
+  copyMediaImage: sourcePath =>
+    ipcRenderer.invoke(IPC.mediaCopyImage, sourcePath) as Promise<{ copied: boolean }>,
+  listLocalModels: () => ipcRenderer.invoke(IPC.localModelsList) as Promise<LocalModelInfo[]>,
+  pullLocalModel: async (id, onProgress) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: LocalModelProgress): void => {
+      if (payload.id === id) onProgress(payload);
+    };
+    ipcRenderer.on(IPC.localModelPull, listener);
+    try {
+      return await ipcRenderer.invoke(IPC.localModelPull, id) as Promise<LocalModelInfo[]>;
+    } finally {
+      ipcRenderer.removeListener(IPC.localModelPull, listener);
+    }
+  },
   runCommand: text => ipcRenderer.invoke(IPC.commandRun, text) as Promise<CommandResult>,
   generateOrchestrationPlan: taskPrompt =>
     ipcRenderer.invoke(IPC.orchestratorPlan, taskPrompt) as Promise<OrchestratorPlanResult>,
@@ -81,6 +100,16 @@ const api: VaktorApi = {
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
   transcribeAudio: request =>
     ipcRenderer.invoke(IPC.transcribeAudio, request) as Promise<TranscriptionResult>,
+  getLearnedMemory: () => ipcRenderer.invoke(IPC.memoryGet) as Promise<LearnedMemoryView>,
+  upsertLearnedMemory: (category, text) =>
+    ipcRenderer.invoke(IPC.memoryUpsert, category, text) as Promise<LearnedMemoryView>,
+  updateLearnedMemory: (category, id, text) =>
+    ipcRenderer.invoke(IPC.memoryUpdate, category, id, text) as Promise<LearnedMemoryView>,
+  deleteLearnedMemory: (category, id) =>
+    ipcRenderer.invoke(IPC.memoryDelete, category, id) as Promise<LearnedMemoryView>,
+  clearLearnedMemory: () => ipcRenderer.invoke(IPC.memoryClear) as Promise<LearnedMemoryView>,
+  setMemoryAutoLearn: enabled =>
+    ipcRenderer.invoke(IPC.memorySetAutoLearn, enabled) as Promise<LearnedMemoryView>,
   analyzeVideo: request =>
     ipcRenderer.invoke(IPC.videoAnalyze, request) as Promise<VideoAnalysis>,
   getPathForFile: file => webUtils.getPathForFile(file as File),

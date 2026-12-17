@@ -8,7 +8,7 @@ import { listConversations } from '../../src/database/local.js';
 import { closeBrowser } from '../../src/browser/index.js';
 import type { McpClient } from '../../src/mcp/client.js';
 import { closeGlobalSession, initGlobalSession } from '../../src/database/session.js';
-import { appendMemory, loadProjectMemory, memoryPath } from '../../src/memory/index.js';
+import { appendMemory, memoryPath } from '../../src/memory/index.js';
 import { runOrchestration } from '../../src/orchestrator/engine.js';
 import { buildOrchestrationPayload } from '../../src/orchestrator/payload.js';
 import { orchestratorStore } from '../../src/orchestrator/store.js';
@@ -34,6 +34,13 @@ import { SKILLS } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
 import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
+import {
+  buildLearnedMemoryBlock,
+  detectProjectStack,
+  extractLearnableRules,
+  MemoryStore,
+  successfulCommandLabels,
+} from './memoryStore.js';
 import { transcribeAudio as transcribeAudioFile, type TranscriptionResult } from '../../src/transcription/index.js';
 import type {
   ChatImage,
@@ -141,6 +148,7 @@ export class VaktorEngine {
     workdir: string;
     entries: Array<{ path: string; existed: boolean; content?: string }>;
   }>();
+  private memoryStore: MemoryStore | null = null;
 
   constructor(
     private readonly emit: (event: EngineEvent) => void,
@@ -343,6 +351,41 @@ export class VaktorEngine {
     this.busy = false;
   }
 
+  setMemoryStore(store: MemoryStore | null): void {
+    this.memoryStore = store;
+  }
+
+  getMemoryStore(): MemoryStore | null {
+    return this.memoryStore;
+  }
+
+  private learnFromTurn(
+    userText: string,
+    result: {
+      agent?: {
+        ok: boolean;
+        tools: Array<{ name: string; args: Record<string, unknown>; ok: boolean }>;
+      } | undefined;
+    },
+  ): void {
+    const store = this.memoryStore;
+    if (!store || !store.snapshot().autoLearn) return;
+    try {
+      for (const rule of extractLearnableRules(userText)) {
+        store.upsertGlobalRule(rule);
+      }
+      const stack = detectProjectStack(this.workdir);
+      if (stack) store.rememberStack(this.workdir, stack);
+      if (result.agent?.tools) {
+        for (const label of successfulCommandLabels(result.agent.tools)) {
+          store.rememberProjectCommand(this.workdir, label);
+        }
+      }
+    } catch {
+      // Aprendizado é silencioso: nunca bloqueia a resposta.
+    }
+  }
+
   private formatPinnedSessionMemory(): string {
     const lines = ['## Fatos e correções explícitas do usuário: âncora permanente da sessão'];
     if (this.pinnedSessionMemory.initialPrompt) {
@@ -353,6 +396,14 @@ export class VaktorEngine {
     }
     const facts = formatExplicitUserFacts(this.pinnedSessionMemory.userFacts);
     if (facts) lines.push(facts);
+    if (this.memoryStore) {
+      const learned = buildLearnedMemoryBlock(
+        this.memoryStore.snapshot(),
+        this.workdir,
+        this.pinnedSessionMemory.latestPrompt,
+      );
+      if (learned) lines.push(learned);
+    }
     return lines.join('\n');
   }
 
@@ -444,6 +495,7 @@ export class VaktorEngine {
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
       });
 
+      this.learnFromTurn(text, result);
       if (result.agent?.turnSnapshot && result.agent.turnSnapshot.length > 0) {
         this.turnSnapshots.set(runId, {
           workdir: this.getWorkdir(),
@@ -980,6 +1032,10 @@ export class VaktorEngine {
       };
     }
 
+    if (command === '/generate' || command === '/gerar') {
+      return { text: 'Abrindo estúdio de geração...', action: 'open-generate' };
+    }
+
     if (command === '/memory' || command === '/memoria' || command === '/memória') {
       const workdir = controller.getState().workdir;
       const sub = restTokens[0]?.toLowerCase() ?? '';
@@ -991,12 +1047,14 @@ export class VaktorEngine {
         const saved = appendMemory(workdir, 'Decisões', content);
         return { text: saved ? `Memória atualizada: ${path}` : 'Entrada idêntica ignorada.' };
       }
-      const content = loadProjectMemory(workdir, 4000);
-      return {
-        text: content
-          ? `Memória (${path}):\n${content}`
-          : `Memória vazia (${path}). Use /memory add <texto> para registrar.`,
-      };
+      return { text: 'Abrindo memória aprendida...', action: 'open-memory' };
+    }
+
+    if (command === '/remember' || command === '/learn' || command === '/lembrar') {
+      const content = restTokens.join(' ').trim();
+      if (!content) return { text: 'Uso: /remember <regra>', error: true };
+      this.memoryStore?.upsertGlobalRule(content);
+      return { text: 'Regra guardada na memória.' };
     }
 
     return {

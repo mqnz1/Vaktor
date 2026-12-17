@@ -61,3 +61,14 @@ npm run electron:dist
 ```
 
 Os executáveis são gerados em `release\electron\`. Certificados de assinatura, tokens de publicação e qualquer servidor privado de update devem vir somente de variáveis de ambiente externas no momento da release (por exemplo, `CSC_LINK` e `CSC_KEY_PASSWORD`); o build local funciona sem elas, apenas sem assinatura.
+
+<!-- VAKTOR:AUTO_CHANGELOG:START -->
+
+Atualizado em 2026-12-17T02:29:49.827Z (HEAD fbe9019, 18 alteracoes na arvore).
+
+- Vaktor Installer enxuto de primeira execucao (5 etapas, runtime em %LOCALAPPDATA%\Vaktor).
+- Aprendizado continuo com /memory, /remember e memoria por projeto.
+- Interface sem logs visiveis; geracao via /generate (Images/Videos) e aba Local de modelos.
+- Otimizacoes de empacotamento (asar) e sincronizacao automatica deste README no build e no commit.
+
+<!-- VAKTOR:AUTO_CHANGELOG:END -->
