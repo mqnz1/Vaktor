@@ -64,7 +64,7 @@ Os executáveis são gerados em `release\electron\`. Certificados de assinatura,
 
 <!-- VAKTOR:AUTO_CHANGELOG:START -->
 
-Atualizado em 2026-12-17T02:29:49.827Z (HEAD fbe9019, 18 alteracoes na arvore).
+Atualizado em 2026-12-17T02:30:16.473Z (HEAD 26a1040, 1 alteracoes na arvore).
 
 - Vaktor Installer enxuto de primeira execucao (5 etapas, runtime em %LOCALAPPDATA%\Vaktor).
 - Aprendizado continuo com /memory, /remember e memoria por projeto.
