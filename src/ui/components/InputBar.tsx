@@ -73,7 +73,7 @@ export function InputBar({
 
     // Ctrl+V — paste from clipboard
     if (key.ctrl && (input === '\x16' || input === 'v' || input === 'V')) {
-      exec('powershell -noProfile -command Get-Clipboard', { encoding: 'utf8' }, (err, stdout) => {
+      exec('powershell -noProfile -nonInteractive -command Get-Clipboard', { encoding: 'utf8', windowsHide: true, timeout: 5000 }, (err, stdout) => {
         if (!err && stdout) {
           const text = stdout.replace(/\r\n/g, ' ').replace(/\n/g, ' ').replace(/\r/g, '').trim();
           if (text) {

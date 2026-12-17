@@ -1099,7 +1099,7 @@ export async function runAgent(
         name: call.name,
         args: call.args,
         ok: result.ok,
-        preview: result.output.trim().slice(0, 6000),
+        preview: result.output.trim().slice(0, 2000),
         ...(result.meta ? { meta: result.meta } : {}),
       });
       messages.push({

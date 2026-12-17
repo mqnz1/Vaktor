@@ -357,7 +357,7 @@ export type OrchestratorRunResult = OrchestrationResult;
 export interface CommandResult {
   text: string;
   clear?: boolean;
-  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt' | 'open-generate' | 'open-memory';
+  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt' | 'open-memory';
   prompt?: string;
   modelFilter?: 'free' | 'paid';
   orchestratorTask?: string;

@@ -40,6 +40,10 @@ function ok(output: string, meta?: ToolResult['meta']): ToolResult {
   return meta ? { ok: true, output, meta } : { ok: true, output };
 }
 
+function normalizeLfForWrite(content: string): string {
+  return content.replace(/\\r\\n?/g, '\\n');
+}
+
 export function truncateOutput(text: string, max: number, mode: 'start' | 'end' = 'end'): string {
   if (text.length <= max) return text;
   const removed = text.length - max;
@@ -443,7 +447,7 @@ export const writeFileTool: ToolSpec = {
       if (!approved) return fail(`escrita recusada pelo usuário: ${rel}`);
 
       mkdirSync(dirname(absolute), { recursive: true });
-      writeFileSync(absolute, content, 'utf8');
+      writeFileSync(absolute, normalizeLfForWrite(content), 'utf8');
       ctx.readPaths.add(absolute);
 
       return ok(`${kind === 'create' ? 'criado' : 'sobrescrito'}: ${rel}`, {
@@ -507,7 +511,7 @@ export const applyPatchTool: ToolSpec = {
       const approved = await confirmWrite(ctx, rel, 'patch', change.diff);
       if (!approved) return fail(`edição recusada pelo usuário: ${rel}`);
 
-      writeFileSync(absolute, newText, 'utf8');
+      writeFileSync(absolute, normalizeLfForWrite(newText), 'utf8');
       return ok(`editado: ${rel}`, {
         bytes: Buffer.byteLength(newText, 'utf8'),
         path: rel,

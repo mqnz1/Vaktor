@@ -7,15 +7,11 @@ import type { ChatMessage, CompleteOptions, RouterResponse } from '../types/inde
 import type { AgentEvent, AgentOptions, VerifyResult } from './types.js';
 import type { ToolContext } from '../tools/types.js';
 import {
-  generateImageTool,
   setHeadlessRenderer,
   setHttpFetch,
-  setImageGenerator,
   webFetchTool,
   webSearchTool,
 } from './tools/index.js';
-import { classifyCognition } from './cognition.js';
-import { permissionDeniedReason } from '../tools/permissions.js';
 import { buildExplicitUserFacts } from '../context/compactor.js';
 import { runAgent } from './loop.js';
 import {
@@ -1153,7 +1149,7 @@ async function main(): Promise<void> {
         chatMode: true,
         maxIterations: 5,
         maxToolCalls: 10,
-        allowedTools: ['web_search', 'web_fetch', 'generate_image'],
+        allowedTools: ['web_search', 'web_fetch'],
         permissions: {
           scope: 'project',
           files: true,
@@ -1166,7 +1162,6 @@ async function main(): Promise<void> {
       check('26.2 prompt do chat não injeta contexto local',
         chatPrompt.includes('Você é o Vaktor, assistente de desktop.')
         && chatPrompt.includes('web_search')
-        && chatPrompt.includes('generate_image')
         && !chatPrompt.includes(root)
         && !chatPrompt.includes('AMBIENTE LOCAL E PERMISSÕES')
         && !chatPrompt.includes('REPO MAP')
@@ -1213,159 +1208,6 @@ async function main(): Promise<void> {
         },
       );
       check('26.4 chat sem permissão web não ativa agente', seen[0]?.agentMode !== true);
-    }
-
-    // 27. generate_image: configuração, escrita no workdir e permissões.
-    {
-      const imageCtx: ToolContext = {
-        workdir: root,
-        allowWrite: true,
-        autoApprove: true,
-        maxFileBytes: 1024,
-        maxOutputChars: 20_000,
-        commandTimeoutMs: 1000,
-        allowedCommands: [],
-        allowNetwork: true,
-        allowInstall: false,
-        allowGitWrite: false,
-        allowedDomains: [],
-        readPaths: new Set<string>(),
-      };
-      setImageGenerator(async () => ({
-        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
-        contentType: 'image/png',
-        width: 1536,
-        height: 1024,
-      }));
-
-      const generated = await generateImageTool.run(
-        { prompt: 'um logotipo geométrico', aspectRatio: '16:9', outputPath: 'generated/teste.png' },
-        imageCtx,
-      );
-      const saved = join(root, 'generated', 'teste.png');
-      check('27.1 gera e salva imagem no workdir',
-        generated.ok
-        && generated.output.includes('generated/teste.png')
-        && generated.output.includes('1536x1024')
-        && readFileSync(saved).length > 0);
-
-      setImageGenerator(null);
-      const savedEnv = {
-        url: process.env['IMAGE_API_URL'],
-        key: process.env['IMAGE_API_KEY'],
-        providerUrl: process.env['VAKTOR_IMAGE_API_URL'],
-        generationUrl: process.env['IMAGE_GENERATION_API_URL'],
-        model: process.env['IMAGE_MODEL'],
-        provider: process.env['IMAGE_PROVIDER'],
-      };
-      delete process.env['IMAGE_API_URL'];
-      delete process.env['IMAGE_API_KEY'];
-      delete process.env['VAKTOR_IMAGE_API_URL'];
-      delete process.env['IMAGE_GENERATION_API_URL'];
-      delete process.env['IMAGE_MODEL'];
-      delete process.env['IMAGE_PROVIDER'];
-      const originalFetch = globalThis.fetch;
-      let pollinationsUrl = '';
-      globalThis.fetch = (async (input: unknown) => {
-        pollinationsUrl = String(input);
-        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
-          status: 200,
-          headers: { 'content-type': 'image/jpeg' },
-        });
-      }) as unknown as typeof fetch;
-      const fallback = await generateImageTool.run(
-        { prompt: 'teste', outputPath: 'generated/fallback.jpg' },
-        imageCtx,
-      );
-      globalThis.fetch = originalFetch;
-      check('27.2 usa Pollinations gratuito sem configuração',
-        fallback.ok
-        && fallback.output.includes('Pollinations')
-        && pollinationsUrl.startsWith('https://image.pollinations.ai/prompt/')
-        && readFileSync(join(root, 'generated', 'fallback.jpg')).length > 0);
-      if (savedEnv.url !== undefined) process.env['IMAGE_API_URL'] = savedEnv.url;
-      if (savedEnv.key !== undefined) process.env['IMAGE_API_KEY'] = savedEnv.key;
-      if (savedEnv.providerUrl !== undefined) process.env['VAKTOR_IMAGE_API_URL'] = savedEnv.providerUrl;
-      if (savedEnv.generationUrl !== undefined) process.env['IMAGE_GENERATION_API_URL'] = savedEnv.generationUrl;
-      if (savedEnv.model !== undefined) process.env['IMAGE_MODEL'] = savedEnv.model;
-      if (savedEnv.provider !== undefined) process.env['IMAGE_PROVIDER'] = savedEnv.provider;
-
-      const blocked = await generateImageTool.run(
-        { prompt: 'teste' },
-        { ...imageCtx, allowWrite: false },
-      );
-      check('27.3 geração respeita permissão de arquivos',
-        !blocked.ok && blocked.output.includes('Arquivos'));
-
-      check('27.4 generate_image exige arquivos e rede',
-        permissionDeniedReason('generate_image', {
-          scope: 'project', files: false, terminal: true, web: true, network: true, admin: false,
-        }) !== null
-        && permissionDeniedReason('generate_image', {
-          scope: 'project', files: true, terminal: true, web: false, network: false, admin: false,
-        }) !== null
-        && permissionDeniedReason('generate_image', {
-          scope: 'project', files: true, terminal: true, web: true, network: true, admin: false,
-        }) === null);
-
-      const promptText = buildAgentSystemPrompt({
-        workdir: root,
-        maxIterations: 5,
-        maxToolCalls: 10,
-        permissions: {
-          scope: 'project', files: true, terminal: true, web: true, network: true, admin: false,
-        },
-      });
-      check('27.5 prompt anuncia ferramentas e não usa blocos antigos',
-        promptText.includes('generate_image')
-        && promptText.includes('<tool_call>')
-        && !promptText.includes('PLAN -> SCRATCHPAD -> EXECUTE -> CRITIC -> VERIFY'));
-      check('27.6 /brain ativa caminho profundo',
-        classifyCognition('/brain deep', 'auto') === 'deep');
-
-      setImageGenerator(async () => ({
-        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
-        contentType: 'image/png',
-        width: 1024,
-        height: 1024,
-      }));
-      let chatImageCalls = 0;
-      const chatImageEvents: AgentEvent[] = [];
-      const chatImage = await runAgent(
-        'gere uma imagem de teste',
-        [],
-        async () => {
-          chatImageCalls += 1;
-          return chatImageCalls === 1
-            ? response(toolCall('generate_image', {
-                prompt: 'teste',
-                outputPath: 'generated/chat.png',
-              }))
-            : response('imagem pronta');
-        },
-        baseOptions(root, event => chatImageEvents.push(event), {
-          allowNetwork: true,
-          codeMode: false,
-          chatMode: true,
-          cognition: 'off',
-          allowedTools: ['web_search', 'web_fetch', 'generate_image'],
-          permissions: {
-            scope: 'project',
-            files: true,
-            terminal: true,
-            web: true,
-            network: true,
-            admin: false,
-          },
-        }),
-      );
-      check('27.7 chat permite generate_image e salva no workdir',
-        chatImage.ok
-        && chatImage.tools.some(tool => tool.name === 'generate_image' && tool.ok)
-        && readFileSync(join(root, 'generated', 'chat.png')).length > 0
-        && chatImageEvents.some(event =>
-          event.type === 'tool_end' && event.name === 'generate_image' && event.ok));
-      setImageGenerator(null);
     }
 
     // 28. Orçamento esgotado não pode bloquear modelos grátis.

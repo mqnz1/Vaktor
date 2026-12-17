@@ -136,7 +136,6 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: '/context', desc: 'Mapa do repositório' },
   { cmd: '/memory', desc: 'Memória projeto (show/add/path)' },
   { cmd: '/remember', desc: 'Guarda uma regra na memória aprendida', prompt: '/remember ' },
-  { cmd: '/generate', desc: 'Abrir estúdio para gerar Images e Videos' },
 ];
 
 const api = window.vaktor;
@@ -158,7 +157,6 @@ const sendButton = byId<HTMLButtonElement>('send-button');
 const sendIcon = byId<HTMLElement>('send-icon');
 const micBars = byId<HTMLElement>('mic-bars');
 const attachmentModal = byId<HTMLElement>('attachment-modal');
-const generateOverlay = byId<HTMLElement>('generate-overlay');
 const memoryOverlay = byId<HTMLElement>('memory-overlay');
 const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
@@ -668,18 +666,6 @@ function imagesElement(images: readonly ImageAttachment[]): HTMLElement {
   }
   return wrapper;
 }
-
-function openGenerateStudio(): void {
-  closePanels(false);
-  generateOverlay.hidden = false;
-  byId<HTMLTextAreaElement>('generate-image-prompt').focus();
-}
-
-function closeGenerateStudio(): void {
-  generateOverlay.hidden = true;
-  composer.focus();
-}
-
 async function openMemoryModal(): Promise<void> {
   closePanels(false);
   memoryOverlay.hidden = false;
@@ -1103,8 +1089,6 @@ function toolActivityLabel(name: string, args: Record<string, unknown>): string 
       return 'Abrindo página';
     case 'browser_act':
       return 'Interagindo com a página';
-    case 'generate_image':
-      return 'Gerando imagem';
     default:
       return `Executando ${name}`;
   }
@@ -1254,7 +1238,7 @@ function renderToolActivity(target: Streaming, final = false): void {
       if (activity.output) {
         const output = document.createElement('pre');
         output.className = 'agent-step-log-content';
-        output.textContent = redactSecretText(activity.output);
+        output.textContent = redactSecretText(activity.output.length > 4000 ? activity.output.slice(0, 4000) + '\\n[... saída truncada ...]' : activity.output);
         log.append(output);
       } else if (activity.status === 'running') {
         const pending = document.createElement('div');
@@ -1298,7 +1282,7 @@ function renderToolActivity(target: Streaming, final = false): void {
         const summary = document.createElement('summary');
         summary.textContent = 'ver diff';
         const diff = document.createElement('pre');
-        diff.textContent = redactSecretText(file.diff);
+        diff.textContent = redactSecretText(file.diff.length > 4000 ? file.diff.slice(0, 4000) + '\\n[... diff truncado ...]' : file.diff);
         details.append(summary, diff);
         item.append(details);
       }
@@ -1667,77 +1651,6 @@ function renderActions(target: Streaming): void {
   }
 }
 
-function startImageReveal(target: Streaming, outputPath: string): void {
-  if (target.article.querySelector(`[data-image-path="${CSS.escape(outputPath)}"]`)) return;
-  const card = document.createElement('div');
-  card.className = 'image-generation-card';
-  card.dataset.imagePath = outputPath;
-  const stage = document.createElement('div');
-  stage.className = 'image-generation-stage';
-  const image = document.createElement('img');
-  image.alt = 'Imagem gerada';
-  const overlay = document.createElement('div');
-  overlay.className = 'image-generation-overlay';
-  const status = document.createElement('p');
-  status.className = 'image-generation-status';
-  status.textContent = 'Getting started.';
-  stage.append(image, overlay);
-  card.append(stage, status);
-  const download = document.createElement('button');
-  download.type = 'button';
-  download.className = 'media-download-btn';
-  download.textContent = '↓ Baixar';
-  download.setAttribute('aria-label', 'Baixar imagem gerada');
-  download.addEventListener('click', () => {
-    void api.saveMediaAs(outputPath, 'imagem-gerada.png').catch(() => ({ saved: false }));
-  });
-  image.addEventListener('contextmenu', event => {
-    event.preventDefault();
-    void api.copyMediaImage(outputPath).catch(() => ({ copied: false }));
-  });
-  card.append(download);
-  target.article.append(card);
-  scrollToBottom();
-
-  const applyProgress = (progress: number): void => {
-    overlay.style.clipPath =
-      `polygon(0 ${progress}%, 100% ${progress}%, 100% 100%, 0 100%)`;
-    overlay.style.webkitMaskImage = progress <= 0
-      ? 'linear-gradient(to bottom, black -5%, black 100%)'
-      : `linear-gradient(to bottom, transparent ${Math.max(0, progress - 5)}%, transparent ${progress}%, black ${progress + 5}%)`;
-    overlay.style.maskImage = overlay.style.webkitMaskImage;
-  };
-  applyProgress(0);
-
-  const finish = (): void => {
-    clearInterval(timer);
-    applyProgress(100);
-    status.textContent = 'Image created.';
-    card.classList.add('completed');
-    overlay.style.opacity = '0';
-  };
-
-  let timer = 0;
-  window.setTimeout(() => {
-    if (!card.isConnected) return;
-    status.textContent = 'Creating image. May take a moment.';
-    void api.imageRead(outputPath).then(dataUrl => {
-      if (dataUrl && card.isConnected) image.src = dataUrl;
-    }).catch(() => undefined);
-
-    const started = performance.now();
-    timer = window.setInterval(() => {
-      if (!card.isConnected) {
-        clearInterval(timer);
-        return;
-      }
-      const progress = Math.min(100, ((performance.now() - started) / 30000) * 100);
-      applyProgress(progress);
-      if (progress >= 100 || (image.complete && image.naturalWidth > 0)) finish();
-    }, 16);
-  }, 3000);
-}
-
 function startStatusWave(statusEl: HTMLElement): void {
   const dots = Array.from(statusEl.querySelectorAll<HTMLElement>('.wave-dot'));
   const supported = Boolean(
@@ -2080,12 +1993,6 @@ function handleAgent(event: ChatAgentEvent): void {
 
   if (tool.type === 'tool_end') {
     finishActivity(target, tool.name, tool.args, tool.ok ? 'ok' : 'error', tool.preview);
-    if (tool.name === 'generate_image' && tool.ok) {
-      const fromArgs = typeof tool.args.outputPath === 'string' ? tool.args.outputPath : '';
-      const fromPreview = tool.preview.match(/caminho:\s*([^\s]+)/i)?.[1] ?? '';
-      const path = fromArgs || fromPreview;
-      if (path) startImageReveal(target, path);
-    }
     const meta = tool.meta;
     if (
       tool.ok
@@ -2884,7 +2791,6 @@ async function runSlash(text: string): Promise<void> {
   if (result.action === 'open-settings') openSettings();
   if (result.action === 'open-history') void openHistory();
   if (result.action === 'open-models') openModelPalette(result.modelFilter);
-  if (result.action === 'open-generate') openGenerateStudio();
   if (result.action === 'open-memory') void openMemoryModal();
   if (result.action === 'open-orchestrator') {
     openOrchestrator(result.orchestratorAssignments, result.orchestratorTask);
@@ -5438,58 +5344,6 @@ function wireEvents(): void {
   });
 
   configButton.addEventListener('click', openSettings);
-  byId<HTMLButtonElement>('generate-close').addEventListener('click', closeGenerateStudio);
-  generateOverlay.addEventListener('click', event => {
-    if (event.target === generateOverlay) closeGenerateStudio();
-  });
-  document.querySelectorAll<HTMLButtonElement>('[data-generate-tab]').forEach(button => {
-    button.addEventListener('click', () => {
-      const tab = button.dataset.generateTab;
-      byId<HTMLElement>('generate-images-pane').hidden = tab !== 'images';
-      byId<HTMLElement>('generate-videos-pane').hidden = tab !== 'videos';
-      document.querySelectorAll<HTMLButtonElement>('[data-generate-tab]').forEach(item => {
-        item.classList.toggle('active', item === button);
-      });
-    });
-  });
-  byId<HTMLButtonElement>('generate-image-run').addEventListener('click', () => {
-    const prompt = byId<HTMLTextAreaElement>('generate-image-prompt').value.trim();
-    const format = byId<HTMLSelectElement>('generate-image-format').value;
-    const style = byId<HTMLSelectElement>('generate-image-style').value;
-    if (!prompt) return;
-    closeGenerateStudio();
-    void sendPrompt(
-      `Gere uma imagem (${format}, estilo ${style}) com o modelo atual: ${prompt}. Salve o PNG no workspace e mostre o card.`,
-    );
-  });
-  byId<HTMLButtonElement>('generate-image-enhance').addEventListener('click', () => {
-    const input = byId<HTMLTextAreaElement>('generate-image-prompt');
-    const prompt = input.value.trim();
-    if (!prompt) return;
-    void sendPrompt(`Aprimore esta descrição de imagem (devolva só o prompt aprimorado): ${prompt}`);
-  });
-  byId<HTMLButtonElement>('generate-video-script-run').addEventListener('click', () => {
-    const idea = byId<HTMLTextAreaElement>('generate-video-idea').value.trim();
-    const seconds = byId<HTMLSelectElement>('generate-video-duration').value;
-    if (!idea) return;
-    void sendPrompt(
-      `Escreva um roteiro de vídeo de ${seconds}s (${idea}). Formato: ${byId<HTMLSelectElement>('generate-video-format').value}. Devolva cenas com timestamps e narração.`,
-    ).then(() => {
-      byId<HTMLTextAreaElement>('generate-video-script').focus();
-    });
-  });
-  byId<HTMLButtonElement>('generate-video-run').addEventListener('click', () => {
-    const idea = byId<HTMLTextAreaElement>('generate-video-idea').value.trim();
-    const script = byId<HTMLTextAreaElement>('generate-video-script').value.trim();
-    const seconds = byId<HTMLSelectElement>('generate-video-duration').value;
-    const voice = byId<HTMLSelectElement>('generate-video-voice').value;
-    const format = byId<HTMLSelectElement>('generate-video-format').value;
-    if (!idea && !script) return;
-    closeGenerateStudio();
-    void sendPrompt(
-      `Gere um vídeo ${format} de ${seconds}s (voz ${voice}) com tema "${idea}". Roteiro: ${script || 'crie um roteiro adequado'}. Renderize o .mp4 no workspace com narração, legendas e masterização via ffmpeg do runtime, e mostre o card.`,
-    );
-  });
   byId<HTMLButtonElement>('memory-close').addEventListener('click', closeMemoryModal);
   memoryOverlay.addEventListener('click', event => {
     if (event.target === memoryOverlay) closeMemoryModal();
@@ -5673,11 +5527,6 @@ function wireEvents(): void {
       }
     }
     if (event.key === 'Escape') {
-      if (!generateOverlay.hidden) {
-        event.preventDefault();
-        closeGenerateStudio();
-        return;
-      }
       if (!memoryOverlay.hidden) {
         event.preventDefault();
         closeMemoryModal();

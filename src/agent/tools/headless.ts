@@ -97,7 +97,7 @@ function renderWithBrowserCli(url: string, signal?: AbortSignal): Promise<string
         '--dump-dom',
         url,
       ],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+      { windowsHide: true, cwd: process.cwd(), stdio: ['ignore', 'pipe', 'ignore'] },
     );
 
     const onAbort = (): void => {

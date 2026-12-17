@@ -151,10 +151,6 @@ function deriveFact(trace: Pick<ToolTrace, 'name' | 'args' | 'ok'>, output: stri
   if (trace.name === 'web_fetch') {
     return `lido ${target || 'página'}`;
   }
-  if (trace.name === 'generate_image') {
-    const path = typeof trace.args['outputPath'] === 'string' ? trace.args['outputPath'] : '';
-    return trace.ok ? `imagem gerada: ${path || 'arquivo no workdir'}` : 'geração de imagem falhou';
-  }
   if (trace.name === 'run_command') {
     const line = usefulLine(output);
     return line ? `comando ${target || ''}: ${line}` : `comando ${target || 'executado'}`;

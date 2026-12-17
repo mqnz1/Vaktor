@@ -94,7 +94,7 @@ export function playSound(cue: SoundCue): void {
       const child = spawn(
         'afplay',
         ['-v', '0.22', join('/System/Library/Sounds', MAC_CUES[cue])],
-        { stdio: 'ignore' },
+        { stdio: 'ignore', windowsHide: true },
       );
       child.on('error', terminalBell);
       child.unref();
@@ -104,7 +104,7 @@ export function playSound(cue: SoundCue): void {
     const child = spawn(
       'paplay',
       ['--volume=16000', join('/usr/share/sounds/freedesktop/stereo', LINUX_CUES[cue])],
-      { stdio: 'ignore' },
+      { stdio: 'ignore', windowsHide: true },
     );
     child.on('error', terminalBell);
     child.unref();

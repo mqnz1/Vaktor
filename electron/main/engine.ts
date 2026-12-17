@@ -1032,10 +1032,6 @@ export class VaktorEngine {
       };
     }
 
-    if (command === '/generate' || command === '/gerar') {
-      return { text: 'Abrindo estúdio de geração...', action: 'open-generate' };
-    }
-
     if (command === '/memory' || command === '/memoria' || command === '/memória') {
       const workdir = controller.getState().workdir;
       const sub = restTokens[0]?.toLowerCase() ?? '';

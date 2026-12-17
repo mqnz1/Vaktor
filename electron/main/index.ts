@@ -1505,7 +1505,6 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       '/context',
       '/memory',
       '/remember',
-      '/generate',
     ];
     const listedCommands = new Set(paletteCheck.names);
     const allCommandsListed = paletteCheck.names.length === expectedCommands.length
@@ -1667,7 +1666,7 @@ async function openDiscord(): Promise<{ ok: boolean; error?: string }> {
     const edge = candidates.find(candidate => existsSync(candidate));
     if (edge) {
       try {
-        const child = spawn(edge, [url], { detached: true, stdio: 'ignore', windowsHide: false });
+        const child = spawn(edge, [url], { detached: true, stdio: 'ignore', windowsHide: true, cwd: process.cwd() });
         child.unref();
         return { ok: true };
       } catch {
@@ -2041,7 +2040,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.providersOpen, async (): Promise<{ path: string }> => {
     const path = ensureCustomProvidersTemplate();
     if (process.platform === 'win32') {
-      const child = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: false });
+      const child = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: true, cwd: process.cwd() });
       child.unref();
     } else {
       const error = await shell.openPath(path);

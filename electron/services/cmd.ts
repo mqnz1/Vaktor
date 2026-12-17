@@ -8,6 +8,14 @@ import type { SettingsStore } from './settings.js';
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
+const MAX_CMD_OUTPUT_CHARS = 12000;
+
+function capOutput(value: string): string {
+  if (value.length <= MAX_CMD_OUTPUT_CHARS) return value;
+  const removed = value.length - MAX_CMD_OUTPUT_CHARS;
+  return value.slice(0, MAX_CMD_OUTPUT_CHARS) + '\n[... saida truncada: ' + removed + ' caracteres omitidos ...]';
+}
+
 function cleanOutput(value: string): string {
   return value
     .replace(ANSI, '')
@@ -210,7 +218,7 @@ export class CmdRunner {
         const decoded = decodeOutput(chunks);
         const result: CmdResult = {
           ok: !timedOut && !canceled && exitCode === 0,
-          output: cleanOutput(decoded) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
+          output: capOutput(cleanOutput(decoded)) || (timedOut ? 'Tempo limite excedido.' : canceled ? 'Cancelado.' : '(sem saída)'),
           exitCode,
           cwd: this.cwd,
           durationMs: Date.now() - started,

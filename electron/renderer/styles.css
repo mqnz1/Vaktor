@@ -3857,109 +3857,17 @@ select.settings-value {
 
 .attachment-thumb { cursor: zoom-in; }
 
-.generate-overlay,
-.memory-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 170;
-  display: grid;
-  place-items: center;
-  background: rgba(5, 5, 7, 0.68);
-  backdrop-filter: blur(10px);
-}
-
-.generate-overlay[hidden],
+.memory-overlay { position: fixed; inset: 0; z-index: 170; display: grid; place-items: center; background: rgba(5,5,7,0.68); backdrop-filter: blur(10px); }
 .memory-overlay[hidden] { display: none; }
-
-.generate-modal,
-.memory-modal {
-  width: min(640px, 92vw);
-  max-height: 86vh;
-  overflow: auto;
-  padding: 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(18, 18, 22, 0.88);
-  backdrop-filter: blur(14px);
-  color: var(--text);
-}
-
-.generate-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.generate-tabs { display: flex; gap: 6px; }
-
-.generate-tab {
-  padding: 4px 12px;
-  border-radius: 999px;
-  border: 1px solid #2c2c31;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.generate-tab.active {
-  color: var(--text);
-  border-color: #4a4a52;
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.generate-pane textarea,
-.generate-pane select,
-.memory-add-row input {
-  width: 100%;
-  margin: 4px 0 10px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid #2c2c31;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text);
-}
-
-.generate-label { font-size: 12px; color: var(--muted); }
-
-.generate-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.generate-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 10px;
-}
-
+.memory-modal { width: min(640px,92vw); max-height: 86vh; overflow: auto; padding: 16px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.1); background: rgba(18,18,22,0.88); backdrop-filter: blur(14px); color: var(--text); }
+.generate-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.generate-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.memory-add-row input { flex: 1; padding: 8px 10px; border-radius: 10px; border: 1px solid #2c2c31; background: rgba(255,255,255,0.04); color: var(--text); }
 .memory-sections section { margin-bottom: 16px; }
-
-.memory-item {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.memory-add-row { display: flex; gap: 8px; align-items: center; }
-
+.memory-item { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.memory-add-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .memory-toggle { font-size: 12px; color: var(--muted); }
-
-.media-download-btn {
-  margin-left: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-  cursor: pointer;
-}
-
+.media-download-btn { margin-left: 8px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.06); color: var(--text); cursor: pointer; }
 .local-model-progress { font-size: 11px; color: var(--muted); margin-left: 8px; }
 
 /* Seletor de modelo: morphing e indicador deslizante */
@@ -3994,66 +3902,6 @@ select.settings-value {
 .model-option.selected::before {
   opacity: 1;
   transform: translateY(0) scaleX(1);
-}
-
-/* Revelação progressiva de imagem gerada */
-.image-generation-card {
-  max-width: 28rem;
-  overflow: hidden;
-  margin-top: 10px;
-  border: 1px solid #2a2a30;
-  border-radius: 12px;
-  background: #111114;
-}
-
-.image-generation-stage {
-  position: relative;
-  overflow: hidden;
-}
-
-.image-generation-stage img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.image-generation-overlay {
-  position: absolute;
-  top: -25%;
-  left: 0;
-  width: 100%;
-  height: 125%;
-  pointer-events: none;
-  background: rgba(10, 10, 12, 0.55);
-  -webkit-backdrop-filter: blur(24px);
-  backdrop-filter: blur(24px);
-  transition: opacity 300ms ease;
-}
-
-.image-generation-status {
-  margin: 0;
-  padding: 8px 12px;
-  background: linear-gradient(110deg, #404040 0%, #404040 35%, #ffffff 50%, #404040 65%, #404040 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-size: 11px;
-  animation: imageStatusShine 3s linear infinite;
-}
-
-.image-generation-card.completed .image-generation-status {
-  background-position: 0 0;
-  animation: none;
-}
-
-.image-generation-card.completed .image-generation-overlay {
-  opacity: 0;
-}
-
-@keyframes imageStatusShine {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
 }
 
 /* Visualizador de microfone em 5 barras */

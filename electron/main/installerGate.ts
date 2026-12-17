@@ -30,8 +30,8 @@ export function ensureRuntimeInstalled(dataDir: string, installerScript: string)
   if (!existsSync(installerScript)) return Promise.resolve(false);
   return new Promise(resolve => {
     const child = spawn('powershell.exe', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installerScript,
-    ], { windowsHide: false });
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installerScript,
+    ], { windowsHide: true, cwd: dataDir, timeout: 600_000 });
     child.on('error', () => resolve(false));
     child.on('close', code => {
       if (code !== 0) {

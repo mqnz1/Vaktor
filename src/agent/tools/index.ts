@@ -4,25 +4,22 @@
 // preservando os nomes do protocolo de tool calls.
 // =============================================================
 import type { ToolSpec } from '../../tools/types.js';
-import { generateImageTool } from './image.js';
 import { webFetchTool } from './web-fetch.js';
 import { webSearchTool } from './web-search.js';
 
 export { webFetchTool } from './web-fetch.js';
 export { webSearchTool } from './web-search.js';
-export { generateImageTool, resolveImageConfig, setImageGenerator } from './image.js';
-export type { GeneratedImage, ImageGenerationConfig, ImageGenerator } from './image.js';
 export type { WebSearchResult } from './web-search.js';
 export { decodeSearchUrl, htmlToMarkdown, htmlToPlainText } from './html.js';
 export { isBlockedWebHost, setHttpFetch, validateHttpUrl } from './http.js';
 export { setHeadlessRenderer } from './headless.js';
 
 export const AGENT_WEB_TOOLS: readonly ToolSpec[] = [webFetchTool, webSearchTool];
-export const AGENT_NATIVE_TOOLS: readonly ToolSpec[] = [...AGENT_WEB_TOOLS, generateImageTool];
+export const AGENT_NATIVE_TOOLS: readonly ToolSpec[] = [...AGENT_WEB_TOOLS];
 
 // Ferramentas liberadas no Modo Chat: pesquisa e geração de imagens.
 // Escrita de código continua restrita ao Modo Code.
-export const CHAT_TOOL_NAMES = ['web_search', 'web_fetch', 'generate_image'] as const;
+export const CHAT_TOOL_NAMES = ['web_search', 'web_fetch'] as const;
 
 export function isChatTool(name: string): boolean {
   return (CHAT_TOOL_NAMES as readonly string[]).includes(name);

@@ -251,6 +251,7 @@ function run(
       stdio: 'ignore',
       shell,
       windowsHide: true,
+      timeout: 600_000,
     });
     child.on('error', () => resolvePromise(-1));
     child.on('close', code => resolvePromise(code ?? -1));
