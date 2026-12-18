@@ -407,7 +407,57 @@
       </div>
     </div>
 
-    <div class="memory-overlay" id="memory-overlay" hidden>
+    <div class="skills-overlay" id="skills-overlay" hidden>
+      <div class="skills-modal" role="dialog" aria-modal="true" aria-labelledby="skills-title">
+        <div class="generate-head">
+          <span id="skills-title">Skills</span>
+          <label class="memory-toggle"><input type="checkbox" id="skills-enabled" /> Skills ligadas</label>
+          <button class="icon-button" id="skills-close" type="button" aria-label="Fechar">×</button>
+        </div>
+        <section>
+          <h3>Predefinidas</h3>
+          <div id="skills-builtin-list"></div>
+        </section>
+        <section>
+          <h3>Globais</h3>
+          <div id="skills-global-list"></div>
+        </section>
+        <section>
+          <h3>Projeto atual</h3>
+          <div id="skills-project-list"></div>
+        </section>
+        <section>
+          <h3>Nova skill</h3>
+          <input id="skill-new-name" type="text" placeholder="Nome da skill" />
+          <input id="skill-new-description" type="text" placeholder="Descrição curta" />
+          <textarea id="skill-new-prompt" rows="4" placeholder="Instruções da skill (prompt)..."></textarea>
+          <div class="generate-row">
+            <label>Escopo
+              <select id="skill-new-scope">
+                <option value="project">Projeto atual (.vaktor-skills)</option>
+                <option value="global">Global (%LOCALAPPDATA%\Vaktor\skills)</option>
+              </select>
+            </label>
+          </div>
+          <div class="generate-actions">
+            <button class="button secondary" id="skill-create-run" type="button">Criar skill</button>
+          </div>
+        </section>
+        <section class="skill-import">
+          <h3>Importar pacote .zip</h3>
+          <div class="memory-add-row">
+            <input id="skill-zip-path" type="text" placeholder="Caminho do .zip ou arraste para cá..." />
+            <select id="skill-zip-scope">
+              <option value="project">Projeto atual</option>
+              <option value="global">Global</option>
+            </select>
+            <button class="button secondary" id="skill-zip-import" type="button">Importar</button>
+            <button class="button secondary" id="skill-zip-pick" type="button">Selecionar...</button>
+          </div>
+          <input id="skill-zip-file" type="file" accept=".zip" hidden />
+        </section>
+      </div>
+    </div>    <div class="memory-overlay" id="memory-overlay" hidden>
       <div class="memory-modal" role="dialog" aria-modal="true" aria-labelledby="memory-title">
         <div class="generate-head">
           <span id="memory-title">Memória aprendida</span>

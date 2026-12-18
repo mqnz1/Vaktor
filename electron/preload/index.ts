@@ -19,6 +19,7 @@ import type {
   HistoryConversation,
   ImageAttachment,
   LearnedMemoryView,
+  SkillsView,
   LocalModelInfo,
   LocalModelProgress,
   ModelOption,
@@ -110,6 +111,14 @@ const api: VaktorApi = {
   clearLearnedMemory: () => ipcRenderer.invoke(IPC.memoryClear) as Promise<LearnedMemoryView>,
   setMemoryAutoLearn: enabled =>
     ipcRenderer.invoke(IPC.memorySetAutoLearn, enabled) as Promise<LearnedMemoryView>,
+  listSkills: () => ipcRenderer.invoke(IPC.skillsList) as Promise<SkillsView>,
+  createSkill: input => ipcRenderer.invoke(IPC.skillCreate, input) as Promise<SkillsView>,
+  toggleSkill: (id, scope, enabled) =>
+    ipcRenderer.invoke(IPC.skillToggle, id, scope, enabled) as Promise<SkillsView>,
+  importSkillZip: (zipPath, scope) =>
+    ipcRenderer.invoke(IPC.skillImportZip, zipPath, scope) as Promise<SkillsView>,
+  setSkillsEnabled: enabled =>
+    ipcRenderer.invoke(IPC.skillsSetEnabled, enabled) as Promise<SkillsView>,
   analyzeVideo: request =>
     ipcRenderer.invoke(IPC.videoAnalyze, request) as Promise<VideoAnalysis>,
   getPathForFile: file => webUtils.getPathForFile(file as File),

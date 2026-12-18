@@ -30,7 +30,7 @@ import {
 } from '../../src/providers/custom.js';
 import { parseComboMembersInput } from '../../src/router/combo.js';
 import { AIRouter } from '../../src/router/index.js';
-import { SKILLS } from '../../src/skills/index.js';
+import { SKILLS, refreshDynamicSkills } from '../../src/skills/index.js';
 import { formatThinkingStatus, parseThinkingCommand } from '../../src/thinking/index.js';
 import { RouterController } from '../../src/tui/controller.js';
 import { sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
@@ -149,6 +149,8 @@ export class VaktorEngine {
     entries: Array<{ path: string; existed: boolean; content?: string }>;
   }>();
   private memoryStore: MemoryStore | null = null;
+  private skillsDataDir = '';
+  private disabledSkillIds = new Set<string>();
 
   constructor(
     private readonly emit: (event: EngineEvent) => void,
@@ -357,6 +359,33 @@ export class VaktorEngine {
 
   getMemoryStore(): MemoryStore | null {
     return this.memoryStore;
+  }
+
+  setSkillsEnabled(on: boolean): void {
+    this.controller?.setSkillsEnabled(on);
+  }
+
+  setSkillsDataDir(dataDir: string): void {
+    this.skillsDataDir = dataDir;
+    this.controller?.setSkillsDataDir?.(dataDir);
+  }
+
+  getSkillsDataDir(): string {
+    return this.skillsDataDir;
+  }
+
+  toggleDisabledSkill(id: string, enabled: boolean): void {
+    if (enabled) this.disabledSkillIds.delete(id);
+    else this.disabledSkillIds.add(id);
+  }
+
+  refreshSkillsView(workdir: string): typeof SKILLS {
+    refreshDynamicSkills(workdir);
+    return SKILLS;
+  }
+
+  getDisabledSkillIds(): string[] {
+    return [...this.disabledSkillIds];
   }
 
   private learnFromTurn(
@@ -829,6 +858,15 @@ export class VaktorEngine {
     }
 
     if (command === '/skills' || command === '/habilidades') {
+      const sub0 = restTokens[0]?.toLowerCase();
+      if (sub0 === 'on' || sub0 === 'off') {
+        controller.setSkillsEnabled(sub0 === 'on');
+        return { text: 'Skills: ' + (sub0 === 'on' ? 'ligadas' : 'desligadas') };
+      }
+      if (!restTokens[0]) {
+        return { text: 'Abrindo skills...', action: 'open-skills' };
+      }
+
       const sub = restTokens[0]?.toLowerCase();
       const state = controller.getState();
       if (sub === 'on' || sub === 'off') {

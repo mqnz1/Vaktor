@@ -58,7 +58,7 @@ import {
   CODE_SYSTEM_MARKER,
   type AgentEvent,
 } from '../agent/index.js';
-import { refreshDynamicSkills, selectSkills, buildSkillsPrompt, stripSkillsBlock } from '../skills/index.js';
+import { refreshDynamicSkills, selectSkills, buildSkillsPrompt, setSkillsDataDir, stripSkillsBlock } from '../skills/index.js';
 import { SECURITY_MARKER, buildSecurityBlock, loadSecurityProfile } from '../security/index.js';
 import { JAILBREAK_MARKER, buildJailbreakBlock, loadJailbreakProfile } from '../jailbreak/index.js';
 import { withRuntimeContext } from '../context/runtime.js';
@@ -346,6 +346,10 @@ export class AIRouter {
     this.onStateChange?.(this.getState());
   }
 
+  setSkillsDataDir(dataDir: string): void {
+    setSkillsDataDir(dataDir);
+  }
+
   forceSkill(id: string | null): void {
     this.state = { ...this.state, forcedSkillIds: id ? [id] : [] };
     this.onStateChange?.(this.getState());
@@ -565,6 +569,7 @@ export class AIRouter {
       mode: 'code' as const,
       workdir: this.state.workdir,
       forcedSkillIds: this.state.forcedSkillIds,
+      disabledSkillIds: this.state.disabledSkillIds ?? [],
     };
 
     const matches = selectSkills(input, ctx, { maxSkills: this.config.skillsMaxPerRequest });

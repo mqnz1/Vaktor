@@ -158,6 +158,7 @@ const sendIcon = byId<HTMLElement>('send-icon');
 const micBars = byId<HTMLElement>('mic-bars');
 const attachmentModal = byId<HTMLElement>('attachment-modal');
 const memoryOverlay = byId<HTMLElement>('memory-overlay');
+const skillsOverlay = byId<HTMLElement>('skills-overlay');
 const attachmentModalImg = byId<HTMLImageElement>('attachment-modal-img');
 const statusDot = byId<HTMLElement>('status-dot');
 const configButton = byId<HTMLButtonElement>('config-button');
@@ -665,6 +666,52 @@ function imagesElement(images: readonly ImageAttachment[]): HTMLElement {
     wrapper.append(img);
   }
   return wrapper;
+}
+function openSkillsModal(): void {
+  closePanels(false);
+  skillsOverlay.hidden = false;
+  void refreshSkillsModal();
+  byId<HTMLElement>('skills-close').focus();
+}
+
+function closeSkillsModal(): void {
+  skillsOverlay.hidden = true;
+  composer.focus();
+}
+
+async function refreshSkillsModal(): Promise<void> {
+  const view = await api.listSkills().catch(() => null);
+  if (!view) return;
+  byId<HTMLInputElement>('skills-enabled').checked = view.enabled;
+  const renderSection = (elementId: string, items: Array<{ id: string; name: string; description: string; scope: 'builtin' | 'global' | 'project'; enabled: boolean }>): void => {
+    const list = byId<HTMLElement>(elementId);
+    list.replaceChildren();
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'settings-hint';
+      empty.textContent = 'Nenhuma skill.';
+      list.append(empty);
+      return;
+    }
+    for (const skill of items) {
+      const row = document.createElement('div');
+      row.className = 'memory-item';
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.checked = skill.enabled;
+      toggle.addEventListener('change', () => {
+        void api.toggleSkill(skill.id, skill.scope, toggle.checked).then(refreshSkillsModal);
+      });
+      const text = document.createElement('span');
+      text.style.flex = '1';
+      text.textContent = `${skill.name} (${skill.id}) — ${skill.description}`;
+      row.append(toggle, text);
+      list.append(row);
+    }
+  };
+  renderSection('skills-builtin-list', view.builtin);
+  renderSection('skills-global-list', view.global);
+  renderSection('skills-project-list', view.project);
 }
 async function openMemoryModal(): Promise<void> {
   closePanels(false);
@@ -2792,6 +2839,7 @@ async function runSlash(text: string): Promise<void> {
   if (result.action === 'open-history') void openHistory();
   if (result.action === 'open-models') openModelPalette(result.modelFilter);
   if (result.action === 'open-memory') void openMemoryModal();
+  if (result.action === 'open-skills') openSkillsModal();
   if (result.action === 'open-orchestrator') {
     openOrchestrator(result.orchestratorAssignments, result.orchestratorTask);
   }
@@ -4042,14 +4090,19 @@ function resolveApproval(approved: boolean): void {
   if (next) setTimeout(() => enqueueApproval(next), 80);
 }
 
+let lastToastMessage = '';
+
 function showToast(message: string): void {
-  toastEl.textContent = message;
-  toastEl.classList.add('visible');
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.classList.remove('visible');
     toastTimer = null;
-  }, 2600);
+    lastToastMessage = '';
+  }, 5000);
+  if (message === lastToastMessage && toastEl.classList.contains('visible')) return;
+  lastToastMessage = message;
+  toastEl.textContent = message;
+  toastEl.classList.add('visible');
 }
 
 function toast(message: string): void {
@@ -5344,6 +5397,48 @@ function wireEvents(): void {
   });
 
   configButton.addEventListener('click', openSettings);
+  byId<HTMLButtonElement>('skills-close').addEventListener('click', closeSkillsModal);
+  skillsOverlay.addEventListener('click', event => {
+    if (event.target === skillsOverlay) closeSkillsModal();
+  });
+  byId<HTMLInputElement>('skills-enabled').addEventListener('change', event => {
+    void api.setSkillsEnabled((event.target as HTMLInputElement).checked).then(refreshSkillsModal);
+  });
+  byId<HTMLButtonElement>('skill-create-run').addEventListener('click', () => {
+    const name = byId<HTMLInputElement>('skill-new-name').value.trim();
+    const description = byId<HTMLInputElement>('skill-new-description').value.trim();
+    const prompt = byId<HTMLTextAreaElement>('skill-new-prompt').value.trim();
+    const scope = byId<HTMLSelectElement>('skill-new-scope').value === 'global' ? 'global' : 'project';
+    if (!name || !prompt) return;
+    void api.createSkill({ name, description, prompt, scope }).then(refreshSkillsModal);
+  });
+  byId<HTMLButtonElement>('skill-zip-pick').addEventListener('click', () => {
+    byId<HTMLInputElement>('skill-zip-file').click();
+  });
+  byId<HTMLInputElement>('skill-zip-file').addEventListener('change', event => {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    const viaApi = window.vaktor as unknown as { getPathForFile?: (f: File) => string };
+    const path = viaApi.getPathForFile?.(file) ?? '';
+    if (path) byId<HTMLInputElement>('skill-zip-path').value = path;
+  });
+  byId<HTMLButtonElement>('skill-zip-import').addEventListener('click', () => {
+    const zipPath = byId<HTMLInputElement>('skill-zip-path').value.trim();
+    const scope = byId<HTMLSelectElement>('skill-zip-scope').value === 'global' ? 'global' : 'project';
+    if (!zipPath) return;
+    void api.importSkillZip(zipPath, scope).then(refreshSkillsModal).catch(error => {
+      toast(error instanceof Error ? error.message : String(error));
+    });
+  });
+  skillsOverlay.addEventListener('drop', event => {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    const viaApi = window.vaktor as unknown as { getPathForFile?: (f: File) => string };
+    const path = viaApi.getPathForFile?.(file) ?? '';
+    if (path) byId<HTMLInputElement>('skill-zip-path').value = path;
+  });
   byId<HTMLButtonElement>('memory-close').addEventListener('click', closeMemoryModal);
   memoryOverlay.addEventListener('click', event => {
     if (event.target === memoryOverlay) closeMemoryModal();
@@ -5527,6 +5622,11 @@ function wireEvents(): void {
       }
     }
     if (event.key === 'Escape') {
+      if (!skillsOverlay.hidden) {
+        event.preventDefault();
+        closeSkillsModal();
+        return;
+      }
       if (!memoryOverlay.hidden) {
         event.preventDefault();
         closeMemoryModal();

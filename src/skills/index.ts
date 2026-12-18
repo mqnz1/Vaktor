@@ -11,7 +11,7 @@ import { architecture } from './builtin/architecture.js';
 import { git } from './builtin/git.js';
 import { daily } from './builtin/daily.js';
 import { writing } from './builtin/writing.js';
-import { loadDynamicSkills } from './dynamic.js';
+import { loadDynamicSkills, loadSkillsForScope } from './dynamic.js';
 
 export type { BuildOptions, SelectOptions, Skill, SkillCategory, SkillContext, SkillExample, SkillMatch } from './types.js';
 
@@ -42,9 +42,15 @@ const BASE_SKILLS: readonly Skill[] = [
 let DYNAMIC_SKILLS: Skill[] = [];
 export let SKILLS: readonly Skill[] = [...BASE_SKILLS];
 
+let DATA_DIR_FOR_SKILLS = '';
+
+export function setSkillsDataDir(dataDir: string): void {
+  DATA_DIR_FOR_SKILLS = dataDir;
+}
+
 export function refreshDynamicSkills(workdir: string): void {
   try {
-    const dynamic = loadDynamicSkills(workdir);
+    const dynamic = DATA_DIR_FOR_SKILLS ? loadSkillsForScope(workdir, DATA_DIR_FOR_SKILLS) : loadDynamicSkills(workdir);
     DYNAMIC_SKILLS = dynamic;
     SKILLS = [...BASE_SKILLS, ...dynamic];
   } catch {

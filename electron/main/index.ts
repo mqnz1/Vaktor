@@ -73,6 +73,9 @@ import { VaktorEngine, type EngineEvent, type EngineSnapshot } from './engine.js
 import { analyzeVideoFile, analyzeYouTubeVideo, cleanupStaleVideoTempDirs, youtubeVideoId } from './video.js';
 import { ensureRuntimeInstalled } from './installerGate.js';
 import { MemoryStore, type MemoryStoreData } from './memoryStore.js';
+import { importSkillZip } from './skillZip.js';
+import { SKILLS, refreshDynamicSkills } from '../../src/skills/index.js';
+import { globalSkillsDir, loadSkillPackages, projectSkillsDir, writeSkillPackage, type SkillScope } from '../../src/skills/dynamic.js';
 
 const LOCAL_MODEL_CATALOG: Array<{ id: string; name: string; sizeMb: number; highlight: string; kind: 'best' | 'fast' }> = [
   { id: 'qwen2.5-coder:32b', name: 'Qwen2.5 Coder 32B', sizeMb: 19000, highlight: 'Código', kind: 'best' },
@@ -221,6 +224,26 @@ function currentInfo(): AppInfo | null {
   };
 }
 
+function skillsView() {
+  const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+  const refreshed = engine ? engine.refreshSkillsView(workdir) : SKILLS;
+  const disabled = new Set(engine?.getDisabledSkillIds() ?? []);
+  const toView = (skill: (typeof refreshed)[number], scope: 'builtin' | SkillScope, path?: string) => ({
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    category: skill.category,
+    scope,
+    enabled: !disabled.has(skill.id),
+    ...(path ? { path } : {}),
+  });
+  const builtinIds = new Set(['core', 'codegen', 'debug', 'review', 'refactor', 'tests', 'architecture', 'git', 'daily', 'writing']);
+  const builtin = refreshed.filter(skill => builtinIds.has(skill.id)).map(skill => toView(skill, 'builtin'));
+  const globalSkills = loadSkillPackages(globalSkillsDir(dataDir)).map(skill => toView(skill, 'global', globalSkillsDir(dataDir)));
+  const projectSkills = loadSkillPackages(projectSkillsDir(workdir)).map(skill => toView(skill, 'project', projectSkillsDir(workdir)));
+  const enabled = engine ? engine.snapshot().agentEnabled : true;
+  return { enabled, builtin, global: globalSkills, project: projectSkills };
+}
 function learnedMemoryView() {
   const data: MemoryStoreData = learnedMemoryStore.snapshot();
   const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
@@ -641,6 +664,7 @@ async function initEngine(): Promise<void> {
   });
   engine.setPermissions(settings.getPermissions());
   engine.setMemoryStore(learnedMemoryStore);
+  engine.setSkillsDataDir(dataDir);
   engine.setMcpClient(mcpManager?.getClient());
   const snapshot = await engine.init(configPath, workdir, configHasKey());
   // Restaura exatamente o último modelo salvo (o snapshot pós-init pode
@@ -2089,6 +2113,39 @@ function registerIpc(): void {
     return learnedMemoryView();
   });
 
+  ipcMain.handle(IPC.skillsList, () => skillsView());
+  ipcMain.handle(IPC.skillCreate, (_event, input: unknown) => {
+    const raw = (input && typeof input === 'object' ? input : {}) as { name?: unknown; description?: unknown; prompt?: unknown; scope?: unknown };
+    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
+    const scope: SkillScope = raw.scope === 'global' ? 'global' : 'project';
+    if (!name || !prompt) throw new Error('Nome e prompt da skill são obrigatórios.');
+    const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+    const baseDir = scope === 'global' ? globalSkillsDir(dataDir) : projectSkillsDir(workdir);
+    writeSkillPackage(baseDir, { id: name, name, description: description || name, prompt });
+    refreshDynamicSkills(workdir);
+    return skillsView();
+  });
+  ipcMain.handle(IPC.skillToggle, (_event, id: unknown, scope: unknown, enabled: unknown) => {
+    if (typeof id === 'string' && (scope === 'builtin' || scope === 'global' || scope === 'project')) {
+      engine?.toggleDisabledSkill(id, enabled === true);
+    }
+    return skillsView();
+  });
+  ipcMain.handle(IPC.skillsSetEnabled, (_event, enabled: unknown) => {
+    engine?.setSkillsEnabled(enabled === true);
+    return skillsView();
+  });
+  ipcMain.handle(IPC.skillImportZip, async (_event, zipPath: unknown, scope: unknown) => {
+    if (typeof zipPath !== 'string' || !zipPath.trim()) throw new Error('Selecione um arquivo .zip válido.');
+    const chosenScope: SkillScope = scope === 'global' ? 'global' : 'project';
+    const workdir = engine?.getWorkdir() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
+    const baseDir = chosenScope === 'global' ? globalSkillsDir(dataDir) : projectSkillsDir(workdir);
+    await importSkillZip(zipPath, baseDir);
+    refreshDynamicSkills(workdir);
+    return skillsView();
+  });
   ipcMain.handle(IPC.transcribeAudio, async (_event, request: unknown): Promise<TranscriptionResult> => {
     if (!engine) {
       return { ok: false, text: '', error: 'Nucleo do Vaktor nao inicializado.' };

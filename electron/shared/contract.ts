@@ -128,6 +128,24 @@ export interface LocalModelProgress {
   status: string;
 }
 
+export type SkillScope = 'global' | 'project';
+
+export interface SkillView {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  scope: 'builtin' | SkillScope;
+  enabled: boolean;
+  path?: string;
+}
+
+export interface SkillsView {
+  enabled: boolean;
+  builtin: SkillView[];
+  global: SkillView[];
+  project: SkillView[];
+}
 export interface UiMessage {
   id: string;
   role: UiRole;
@@ -357,7 +375,7 @@ export type OrchestratorRunResult = OrchestrationResult;
 export interface CommandResult {
   text: string;
   clear?: boolean;
-  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt' | 'open-memory';
+  action?: 'open-settings' | 'open-history' | 'open-models' | 'open-orchestrator' | 'send-prompt' | 'open-memory' | 'open-skills';
   prompt?: string;
   modelFilter?: 'free' | 'paid';
   orchestratorTask?: string;
@@ -490,6 +508,11 @@ export const IPC = {
   memoryDelete: 'vaktor:memory-delete',
   memoryClear: 'vaktor:memory-clear',
   memorySetAutoLearn: 'vaktor:memory-set-auto-learn',
+  skillsList: 'vaktor:skills-list',
+  skillCreate: 'vaktor:skill-create',
+  skillToggle: 'vaktor:skill-toggle',
+  skillImportZip: 'vaktor:skill-import-zip',
+  skillsSetEnabled: 'vaktor:skills-set-enabled',
   videoAnalyze: 'vaktor:video-analyze',
   speakText: 'vaktor:speak-text',
   openDiscord: 'vaktor:open-discord',
@@ -583,6 +606,11 @@ export interface VaktorApi {
   deleteLearnedMemory(category: 'global' | 'lesson', id: string): Promise<LearnedMemoryView>;
   clearLearnedMemory(): Promise<LearnedMemoryView>;
   setMemoryAutoLearn(enabled: boolean): Promise<LearnedMemoryView>;
+  listSkills(): Promise<SkillsView>;
+  createSkill(input: { name: string; description: string; prompt: string; scope: SkillScope }): Promise<SkillsView>;
+  toggleSkill(id: string, scope: 'builtin' | SkillScope, enabled: boolean): Promise<SkillsView>;
+  importSkillZip(zipPath: string, scope: SkillScope): Promise<SkillsView>;
+  setSkillsEnabled(enabled: boolean): Promise<SkillsView>;
   analyzeVideo(request: VideoAnalysisRequest): Promise<VideoAnalysis>;
   getPathForFile(file: unknown): string;
   speakText(request: SpeechRequest): Promise<SpeechResult>;

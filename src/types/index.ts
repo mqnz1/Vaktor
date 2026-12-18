@@ -164,6 +164,7 @@ export interface RouterState {
   activeSkills: string[];
   skillsEnabled: boolean;
   forcedSkillIds: string[];
+  disabledSkillIds?: string[];
   agentEnabled: boolean;
   securityEnabled: boolean;
   /** Combo ativo (roteamento ponderado + fallback). */

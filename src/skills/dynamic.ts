@@ -130,3 +130,79 @@ export function writeDynamicSkill(workdir: string, input: DynamicSkillInput): st
   writeFileSync(path, body, 'utf8');
   return path;
 }
+
+export type SkillScope = 'global' | 'project';
+
+export function globalSkillsDir(dataDir: string): string {
+  return join(dataDir, 'skills');
+}
+
+export function projectSkillsDir(workdir: string): string {
+  return join(workdir, '.vaktor-skills');
+}
+
+export function skillPackageDir(baseDir: string, id: string): string {
+  const clean = id.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'skill';
+  return join(baseDir, clean);
+}
+
+export function writeSkillPackage(baseDir: string, input: DynamicSkillInput): { dir: string; skillMd: string; id: string } {
+  const id = input.id.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 60) || 'skill';
+  const dir = skillPackageDir(baseDir, id);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(dir, 'engine'), { recursive: true });
+  mkdirSync(join(dir, 'tools'), { recursive: true });
+  mkdirSync(join(dir, 'example'), { recursive: true });
+  mkdirSync(join(dir, 'vendor'), { recursive: true });
+  const body = [
+    '---',
+    `id: ${id}`,
+    `name: ${input.name.replace(/\n/g, ' ').trim()}`,
+    `description: ${input.description.replace(/\n/g, ' ').trim()}`,
+    `category: ${input.category ?? 'code'}`,
+    `appliesTo: ${(input.appliesTo ?? ['chat', 'code']).join(', ')}`,
+    `triggers: ${(input.triggers ?? []).join(', ')}`,
+    `priority: ${input.priority ?? 60}`,
+    ...(input.constraints && input.constraints.length > 0
+      ? [`constraints: ${input.constraints.join(', ')}`]
+      : []),
+    '---',
+    '',
+    input.prompt.trim(),
+    '',
+  ].join('\n');
+  const skillMd = join(dir, 'SKILL.md');
+  writeFileSync(skillMd, body, 'utf8');
+  return { dir, skillMd, id };
+}
+
+export function loadSkillPackages(baseDir: string): Skill[] {
+  if (!existsSync(baseDir)) return [];
+  const skills: Skill[] = [];
+  try {
+    for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(baseDir, entry.name, 'SKILL.md');
+      if (!existsSync(candidate)) continue;
+      try {
+        const skill = parseSkill(candidate, readFileSync(candidate, 'utf8'));
+        if (skill) skills.push(skill);
+      } catch {
+        // pacote invalido nao derruba o carregamento
+      }
+    }
+  } catch {
+    return [];
+  }
+  return skills;
+}
+
+export function loadSkillsForScope(workdir: string, dataDir: string): Skill[] {
+  const byId = new Map<string, Skill>();
+  for (const skill of loadDynamicSkills(workdir)) byId.set(skill.id, skill);
+  for (const skill of loadSkillPackages(projectSkillsDir(workdir))) byId.set(skill.id, skill);
+  for (const skill of loadSkillPackages(globalSkillsDir(dataDir))) {
+    if (!byId.has(skill.id)) byId.set(skill.id, skill);
+  }
+  return [...byId.values()];
+}

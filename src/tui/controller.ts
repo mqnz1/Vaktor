@@ -81,6 +81,7 @@ export interface TuiController {
   setOnNotification(cb: (message: string, type: 'info' | 'warning') => void): void;
   setAgentEnabled?(on: boolean): void;
   setSkillsEnabled?(on: boolean): void;
+  setSkillsDataDir?(dataDir: string): void;
   setThinkingMode?(mode: ThinkingMode): void;
   toggleThinking?(): void;
   setThinkingShow?(on: boolean): void;
@@ -197,6 +198,10 @@ export class RouterController implements TuiController {
 
   setSkillsEnabled(on: boolean): void {
     this.router.setSkillsEnabled(on);
+  }
+
+  setSkillsDataDir(dataDir: string): void {
+    this.router.setSkillsDataDir(dataDir);
   }
 
   setThinkingMode(mode: ThinkingMode): void {
