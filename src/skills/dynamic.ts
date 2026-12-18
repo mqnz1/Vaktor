@@ -138,7 +138,7 @@ export function globalSkillsDir(dataDir: string): string {
 }
 
 export function projectSkillsDir(workdir: string): string {
-  return join(workdir, '.vaktor-skills');
+  return join(workdir, '.vaktor', 'skills');
 }
 
 export function skillPackageDir(baseDir: string, id: string): string {

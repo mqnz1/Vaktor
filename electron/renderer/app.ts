@@ -676,6 +676,7 @@ function openSkillsModal(): void {
 
 function closeSkillsModal(): void {
   skillsOverlay.hidden = true;
+  dismissToastNow();
   composer.focus();
 }
 
@@ -722,6 +723,7 @@ async function openMemoryModal(): Promise<void> {
 
 function closeMemoryModal(): void {
   memoryOverlay.hidden = true;
+  dismissToastNow();
   composer.focus();
 }
 
@@ -4091,6 +4093,14 @@ function resolveApproval(approved: boolean): void {
 }
 
 let lastToastMessage = '';
+
+function dismissToastNow(): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = null;
+  lastToastMessage = '';
+  toastEl.classList.remove('visible');
+  toastEl.textContent = '';
+}
 
 function showToast(message: string): void {
   if (toastTimer) clearTimeout(toastTimer);
