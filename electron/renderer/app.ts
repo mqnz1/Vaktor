@@ -5420,6 +5420,9 @@ function wireEvents(): void {
     const prompt = byId<HTMLTextAreaElement>('skill-new-prompt').value.trim();
     const scope = byId<HTMLSelectElement>('skill-new-scope').value === 'global' ? 'global' : 'project';
     if (!name || !prompt) return;
+    const zipError = byId<HTMLElement>('skill-zip-error');
+    zipError.hidden = true;
+    zipError.textContent = '';
     void api.createSkill({ name, description, prompt, scope }).then(refreshSkillsModal);
   });
   byId<HTMLButtonElement>('skill-zip-pick').addEventListener('click', () => {
@@ -5436,8 +5439,12 @@ function wireEvents(): void {
     const zipPath = byId<HTMLInputElement>('skill-zip-path').value.trim();
     const scope = byId<HTMLSelectElement>('skill-zip-scope').value === 'global' ? 'global' : 'project';
     if (!zipPath) return;
+    const zipError = byId<HTMLElement>('skill-zip-error');
+    zipError.hidden = true;
+    zipError.textContent = '';
     void api.importSkillZip(zipPath, scope).then(refreshSkillsModal).catch(error => {
-      toast(error instanceof Error ? error.message : String(error));
+      zipError.textContent = error instanceof Error ? error.message : String(error);
+      zipError.hidden = false;
     });
   });
   skillsOverlay.addEventListener('drop', event => {
@@ -5551,8 +5558,12 @@ function wireEvents(): void {
     }
   });
   document.addEventListener('click', event => {
-    if (settingsMicPopover.hidden) return;
     const target = event.target as Node;
+    if (commandPaletteOpen && !commandPalette.contains(target) && target !== commandToggle && !commandToggle.contains(target)) {
+      setCommandPalette(false);
+      composer.focus();
+    }
+    if (settingsMicPopover.hidden) return;
     if (!settingsMicWrap.contains(target)) setMicPopover(false);
   });
 

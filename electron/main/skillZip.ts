@@ -2,9 +2,11 @@
 // Importacao segura de pacotes de skills em .zip (EOCD parser
 // proprio + zlib nativo do Node). Sem dependencias externas:
 // funciona no bundle do Electron sem require de modulos ausentes.
-// Valida path traversal (zip-slip) e limites de tamanho/arquivos.
+// Busca skill.md case-insensitive em qualquer profundidade
+// (ignorando __MACOSX/ e .DS_Store) e normaliza o pacote para
+// <destino>/<nome-da-skill>/SKILL.md. Valida zip-slip e limites.
 // =============================================================
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
@@ -28,6 +30,22 @@ function safeJoin(baseDir: string, entryPath: string): string | null {
 export function skillIdFromZipName(zipPath: string): string {
   const stem = basename(zipPath).replace(/\.zip$/i, '');
   return stem.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'skill-importada';
+}
+
+function sanitizeSkillId(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+}
+
+function isIgnoredEntry(entryPath: string): boolean {
+  const parts = entryPath.replace(/\\/g, '/').split('/');
+  if (parts.includes('__MACOSX')) return true;
+  const base = parts[parts.length - 1] ?? '';
+  return base === '.DS_Store';
+}
+
+function entryBasename(entryPath: string): string {
+  const parts = entryPath.replace(/\\/g, '/').split('/');
+  return parts[parts.length - 1] ?? '';
 }
 
 interface ZipEntry {
@@ -104,24 +122,63 @@ function extractEntry(input: Uint8Array, entry: ZipEntry): Buffer {
   throw new Error(`Metodo de compressao nao suportado no .zip: ${entry.method}`);
 }
 
+function frontmatterId(markdown: string): string | null {
+  const match = /^---[\s\S]*?^id:\s*(.+)$/m.exec(markdown);
+  if (!match?.[1]) return null;
+  return sanitizeSkillId(match[1].replace(/^["']|["']$/g, '')) || null;
+}
+
+const MISSING_SKILL_MESSAGE =
+  'Nenhum SKILL.md encontrado no pacote. Estrutura esperada: uma pasta da skill contendo SKILL.md ' +
+  '(na raiz do pacote ou em subpasta, ex.: nome-da-skill/SKILL.md), acompanhado de CREDITOS.md, ' +
+  'README.md e das pastas engine/, example/, tools/ e vendor/ quando aplicável.';
+
 /**
- * Extrai um .zip de skill para destDir/<skillId> com validacao de caminho.
- * Retorna o diretorio da skill importada.
+ * Extrai um .zip de skill para destDir/<nome-da-skill>/ com validacao de
+ * caminho, normalizando o SKILL.md (qualquer caixa/profundidade) para a
+ * raiz do pacote instalado. Lanca erro preciso se nao houver skill.md.
  */
 export async function importSkillZip(zipPath: string, destDir: string): Promise<{ dir: string; id: string }> {
   if (!existsSync(zipPath)) throw new Error('Arquivo .zip nao encontrado.');
-  const id = skillIdFromZipName(zipPath);
-  const targetRoot = resolve(destDir, id);
-  mkdirSync(targetRoot, { recursive: true });
-
   const buffer = new Uint8Array(readFileSync(zipPath));
   if (buffer.length > MAX_TOTAL_BYTES * 2) throw new Error('Pacote .zip excede o limite de tamanho.');
   const entries = parseCentralDirectory(buffer);
   if (entries.length > MAX_FILES) throw new Error('Pacote .zip excede o limite de arquivos.');
 
+  // Busca case-insensitive e recursiva controlada pelo skill.md.
+  const skillEntries = entries.filter(entry =>
+    !entry.isDirectory
+    && !isIgnoredEntry(entry.name)
+    && entryBasename(entry.name).toLowerCase() === 'skill.md',
+  );
+  if (skillEntries.length === 0) throw new Error(MISSING_SKILL_MESSAGE);
+  skillEntries.sort((a, b) => {
+    const depthA = a.name.split('/').length;
+    const depthB = b.name.split('/').length;
+    return depthA - depthB || a.name.length - b.name.length;
+  });
+  const skillEntry = skillEntries[0]!;
+  const normalizedSkillPath = skillEntry.name.replace(/\\/g, '/');
+  const slash = normalizedSkillPath.lastIndexOf('/');
+  const packagePrefix = slash >= 0 ? normalizedSkillPath.slice(0, slash + 1) : '';
+  const folderName = packagePrefix ? packagePrefix.replace(/\/$/, '').split('/').pop() ?? '' : '';
+
+  const skillMarkdown = extractEntry(buffer, skillEntry).toString('utf8');
+  const id = frontmatterId(skillMarkdown) || sanitizeSkillId(folderName) || skillIdFromZipName(zipPath);
+  const targetRoot = resolve(destDir, id);
+  mkdirSync(targetRoot, { recursive: true });
+
   let totalBytes = 0;
   for (const entry of entries) {
-    const target = safeJoin(targetRoot, entry.name);
+    if (isIgnoredEntry(entry.name)) continue;
+    const normalized = entry.name.replace(/\\/g, '/');
+    const relative = packagePrefix && normalized.startsWith(packagePrefix)
+      ? normalized.slice(packagePrefix.length)
+      : normalized;
+    if (!relative) continue;
+    const isSkillFile = relative.toLowerCase() === 'skill.md';
+    const destinationRel = isSkillFile ? 'SKILL.md' : relative;
+    const target = safeJoin(targetRoot, destinationRel);
     if (!target) continue;
     if (entry.isDirectory) {
       mkdirSync(target, { recursive: true });
@@ -133,46 +190,15 @@ export async function importSkillZip(zipPath: string, destDir: string): Promise<
     totalBytes += entry.uncompressedSize;
     if (totalBytes > MAX_TOTAL_BYTES) throw new Error('Pacote .zip excede o limite de tamanho.');
     mkdirSync(dirname(target), { recursive: true });
-    const data = extractEntry(buffer, entry);
+    const data = entry === skillEntry ? extractEntry(buffer, entry) : extractEntry(buffer, entry);
     if (data.length > MAX_FILE_BYTES) throw new Error('Pacote .zip excede o limite de tamanho por arquivo.');
     writeFileSync(target, data as Uint8Array);
   }
 
-  const skillMdAt = (dir: string): string | null => {
-    const direct = join(dir, 'SKILL.md');
-    if (existsSync(direct)) return direct;
-    try {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) {
-          const nested = join(dir, entry.name, 'SKILL.md');
-          if (existsSync(nested)) return nested;
-        }
-      }
-    } catch {
-      // sem subpastas
-    }
-    return null;
-  };
-  const skillMd = skillMdAt(targetRoot);
-  if (!skillMd) {
-    const fallback = join(targetRoot, 'SKILL.md');
-    const readme = join(targetRoot, 'README.md');
-    const readmeText = existsSync(readme) ? readFileSync(readme, 'utf8').slice(0, 4000) : '';
-    writeFileSync(fallback, [
-      '---',
-      `id: ${id}`,
-      `name: ${id}`,
-      'description: Skill importada de pacote .zip.',
-      'category: code',
-      'appliesTo: chat, code',
-      `triggers: ${id}`,
-      'priority: 50',
-      '---',
-      '',
-      readmeText || `Skill ${id} importada de ${basename(zipPath)}.`,
-      '',
-    ].join('\n'), 'utf8');
-    return { dir: targetRoot, id };
+  // Garante SKILL.md na raiz mesmo se o pacote trouxer outra caixa de nome.
+  const installedSkill = join(targetRoot, 'SKILL.md');
+  if (!existsSync(installedSkill)) {
+    writeFileSync(installedSkill, extractEntry(buffer, skillEntry) as Uint8Array);
   }
-  return { dir: dirname(skillMd), id };
+  return { dir: targetRoot, id };
 }

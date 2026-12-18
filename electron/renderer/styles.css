@@ -934,10 +934,11 @@ html[data-platform="win32"] .titlebar {
   flex-direction: column;
   max-height: min(400px, 56vh);
   overflow: hidden;
-  border: 1px solid #30363d;
-  border-radius: 12px;
-  background: #121212;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  background: rgba(16, 16, 20, 0.82);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   font-family: var(--mono);
   animation: paletteIn 130ms ease both;
 }
@@ -974,9 +975,10 @@ html[data-platform="win32"] .titlebar {
   align-items: flex-start;
   gap: 10px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
+  transition: background 120ms ease;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -990,8 +992,9 @@ html[data-platform="win32"] .titlebar {
 }
 
 .command-item .command-name {
-  flex: 0 0 98px;
+  flex: 0 0 108px;
   color: #e6edf3;
+  font-weight: 600;
   font-size: 10.5px;
   line-height: 1.45;
   white-space: nowrap;
@@ -1003,8 +1006,9 @@ html[data-platform="win32"] .titlebar {
   color: #8b949e;
   font-size: 10.5px;
   line-height: 1.45;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-item.selected .command-name {
@@ -3874,6 +3878,8 @@ select.settings-value {
 .skills-modal section { margin-bottom: 16px; }
 .skills-modal input[type="text"], .skills-modal textarea, .skills-modal select { width: 100%; margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid #2c2c31; background: rgba(255,255,255,0.04); color: var(--text); }
 .skill-import { border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px; }
+.skill-error { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,120,120,0.35); background: rgba(255,80,80,0.08); color: #ffb4b4; font-size: 12px; line-height: 1.45; }
+.skill-error[hidden] { display: none; }
 .local-model-progress { font-size: 11px; color: var(--muted); margin-left: 8px; }
 
 /* Seletor de modelo: morphing e indicador deslizante */

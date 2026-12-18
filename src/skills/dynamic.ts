@@ -182,8 +182,10 @@ export function loadSkillPackages(baseDir: string): Skill[] {
   try {
     for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      const candidate = join(baseDir, entry.name, 'SKILL.md');
-      if (!existsSync(candidate)) continue;
+      const dirPath = join(baseDir, entry.name);
+      const skillFile = readdirSync(dirPath).find(file => file.toLowerCase() === 'skill.md');
+      if (!skillFile) continue;
+      const candidate = join(dirPath, skillFile);
       try {
         const skill = parseSkill(candidate, readFileSync(candidate, 'utf8'));
         if (skill) skills.push(skill);
