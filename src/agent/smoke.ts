@@ -1666,6 +1666,42 @@ async function main(): Promise<void> {
         else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
       }
     }
+
+    // 35. pool grande: 101 chaves gm_live_ em custom:p2 salvam e persistem
+    {
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-pool101-test.json');
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'P2',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_seedkey000',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        const keys101 = Array.from({ length: 101 }, (_item, index) =>
+          `gm_live_key${String(index).padStart(4, '0')}abcdef`);
+        const pooled101 = updateCustomProviderPool(saved.id, keys101);
+        check('35.1 pool com 101 chaves gm_live_ e aceito',
+          pooled101.apiKeys.length === 101 && pooled101.apiKey === keys101[0]);
+        const stored101 = loadCustomProviders().find(item => item.id === saved.id);
+        check('35.2 pool de 101 chaves persiste no providers.json',
+          stored101 !== undefined
+          && stored101.apiKeys.length === 101
+          && stored101.apiKey === keys101[0]
+          && stored101.name === 'P2');
+        const externalId = stored101?.externalId;
+        check('35.3 provedor resolvido tambem pelo id externo numerico',
+          externalId !== undefined
+          && updateCustomProviderPool(String(externalId), keys101).apiKeys.length === 101);
+      } finally {
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

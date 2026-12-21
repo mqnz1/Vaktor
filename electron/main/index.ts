@@ -2194,16 +2194,17 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.providerPoolUpdate, (_event, ref: unknown, apiKeys: unknown) => {
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
     if (
-      typeof ref !== 'string'
+      !refText
       || !Array.isArray(apiKeys)
-      || apiKeys.length > 50
+      || apiKeys.length > 1000
       || !apiKeys.every(item => typeof item === 'string' && item.length <= 512)
     ) {
       return { ok: false, error: 'Requisição inválida.' };
     }
     try {
-      updateCustomProviderPool(ref, apiKeys as string[]);
+      updateCustomProviderPool(refText, apiKeys as string[]);
       sendInfo();
       return { ok: true };
     } catch (error) {
