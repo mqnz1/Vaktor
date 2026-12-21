@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +111,13 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const isSmoke = process.env.VAKTOR_ELECTRON_SMOKE === '1';
 const isDev = !app.isPackaged;
 
+function safeUserDataPath(): string {
+  try {
+    return app.getPath('userData');
+  } catch {
+    return dataDir;
+  }
+}
 function defaultDataDir(): string {
   const local = process.env.LOCALAPPDATA?.trim();
   if (process.platform === 'win32' && local) return join(local, 'Vaktor');
@@ -2063,67 +2070,109 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.providersOpen, async (): Promise<{ ok: boolean; path: string; error?: string }> => {
-    // Caminho gravavel fora do asar: settings.providersPath fica em
-    // %LOCALAPPDATA%\Vaktor\providers.json (ou VAKTOR_USER_DATA no smoke).
+    // Canal exato: vaktor:providers-open (IPC.providersOpen).
+    // Caminho gravável fora do asar, derivado de dataDir/userData.
     const filePath = settings.providersPath;
+    const parentDir = dirname(filePath);
+    const diagnostic = (message: string): void => {
+      try {
+        appendFileSync(join(dataDir, 'logs', 'providers-open.log'), `[${new Date().toISOString()}] ${message}\n`, 'utf8');
+      } catch {
+        // Diagnóstico é best-effort; o erro inline no modal é o canal principal.
+      }
+    };
+    diagnostic(`providersOpen path=${filePath} dataDir=${dataDir} userData=${safeUserDataPath()}`);
     try {
-      mkdirSync(dirname(filePath), { recursive: true });
-    } catch {
-      // A tentativa de escrita abaixo confirma a gravabilidade.
+      mkdirSync(parentDir, { recursive: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      diagnostic(`mkdir falhou parent=${parentDir}: ${message}`);
+      return { ok: false, path: filePath, error: `Não foi possível criar a pasta do providers.json (${parentDir}): ${message}` };
     }
     try {
       ensureCustomProvidersTemplate();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, path: filePath, error: `Nao foi possivel criar o providers.json: ${message}` };
+      diagnostic(`ensureCustomProvidersTemplate falhou: ${message}`);
+      return { ok: false, path: filePath, error: `Não foi possível criar o providers.json: ${message}` };
     }
     if (!existsSync(filePath)) {
       try {
         writeFileSync(filePath, `${JSON.stringify({ providers: [] }, null, 2)}\n`, 'utf8');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, path: filePath, error: `Nao foi possivel gravar o providers.json: ${message}` };
+        diagnostic(`writeFileSync falhou: ${message}`);
+        return { ok: false, path: filePath, error: `Não foi possível gravar o providers.json: ${message}` };
       }
     }
-    const opened = await (async (): Promise<boolean> => {
-      if (process.platform === 'win32') {
-        try {
-          const child = spawn('notepad.exe', [filePath], {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-            cwd: dirname(filePath),
-          });
-          child.on('error', () => undefined);
-          child.unref();
-          return true;
-        } catch {
-          const openError = await shell.openPath(filePath).catch(() => 'erro ao abrir');
-          if (!openError) return true;
-          try {
-            shell.showItemInFolder(filePath);
-            return true;
-          } catch {
-            return false;
-          }
-        }
+    diagnostic(`providers.json pronto: ${filePath}`);
+
+    const tryNotepad = (): Promise<boolean> => new Promise(resolveAttempt => {
+      if (process.platform !== 'win32') {
+        resolveAttempt(false);
+        return;
       }
-      const openError = await shell.openPath(filePath).catch(() => 'erro ao abrir');
-      if (!openError) return true;
+      const notepadPath = 'C:\\Windows\\System32\\notepad.exe';
+      let settled = false;
+      const finish = (value: boolean): void => {
+        if (settled) return;
+        settled = true;
+        resolveAttempt(value);
+      };
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(notepadPath, [filePath], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+          cwd: parentDir,
+        });
+      } catch (error) {
+        diagnostic(`spawn notepad lancou: ${error instanceof Error ? error.message : String(error)}`);
+        finish(false);
+        return;
+      }
+      child.on('error', error => {
+        diagnostic(`spawn notepad error: ${error instanceof Error ? error.message : String(error)}`);
+        finish(false);
+      });
+      child.on('spawn', () => {
+        diagnostic(`notepad spawned pid=${child.pid ?? '?'} path=${filePath}`);
+        try { child.unref(); } catch { /* ignore */ }
+        finish(true);
+      });
+      setTimeout(() => finish(false), 1500).unref?.();
+    });
+
+    let opened = false;
+    if (process.platform === 'win32') {
+      opened = await tryNotepad();
+      if (!opened) diagnostic('notepad falhou; tentando shell.openPath');
+    }
+    if (!opened) {
+      const openError = await shell.openPath(filePath).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+      if (!openError) {
+        opened = true;
+        diagnostic(`shell.openPath abriu: ${filePath}`);
+      } else {
+        diagnostic(`shell.openPath falhou: ${openError}`);
+      }
+    }
+    if (!opened) {
       try {
         shell.showItemInFolder(filePath);
-        return true;
-      } catch {
-        return false;
+        opened = true;
+        diagnostic(`showItemInFolder: ${filePath}`);
+      } catch (error) {
+        diagnostic(`showItemInFolder falhou: ${error instanceof Error ? error.message : String(error)}`);
       }
-    })();
+    }
     scheduleProvidersReload();
     if (!opened) {
-      return { ok: false, path: filePath, error: `Nao foi possivel abrir o arquivo: ${filePath}` };
+      return { ok: false, path: filePath, error: `Não foi possível abrir o arquivo. Caminho completo: ${filePath}` };
     }
     return { ok: true, path: filePath };
   });
-
   ipcMain.handle(IPC.providersList, (): CustomProviderView[] =>
     loadCustomProviders().map(customProviderView));
 
