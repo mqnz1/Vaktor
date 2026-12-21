@@ -422,6 +422,48 @@ export function deleteCustomProvider(id: `custom:${string}`): void {
   syncCustomProviderRegistry();
 }
 
+function findCustomProviderByRef(
+  providers: readonly CustomProviderConfig[],
+  ref: string,
+): CustomProviderConfig | undefined {
+  return providers.find(item => item.id === ref)
+    ?? providers.find(item => item.externalId !== undefined && String(item.externalId) === ref);
+}
+
+/**
+ * Atualiza somente a apiKey do provedor (ref = id `custom:...` ou id
+ * externo numérico do providers.json). Preserva todos os demais campos
+ * e grava pelo caminho atômico de saveCustomProviders (temp + rename).
+ */
+export function updateCustomProviderApiKey(ref: string, apiKey: string): CustomProviderConfig {
+  const key = apiKey.trim();
+  if (!key || /\s/.test(key) || key.length < 8) {
+    throw new Error('Chave inválida: informe a nova API key do provedor.');
+  }
+  const providers = loadCustomProviders();
+  const existing = findCustomProviderByRef(providers, ref);
+  if (!existing) throw new Error('Provedor personalizado não encontrado.');
+  const updated: CustomProviderConfig = {
+    ...existing,
+    apiKey: key,
+    apiKeys: [key],
+    updatedAt: Date.now(),
+  };
+  saveCustomProviders(providers.map(item => (item.id === existing.id ? updated : item)));
+  syncCustomProviderRegistry();
+  return updated;
+}
+
+/** Remove o provedor pela ref (id `custom:...` ou id externo numérico). */
+export function deleteCustomProviderByRef(ref: string): boolean {
+  const providers = loadCustomProviders();
+  const existing = findCustomProviderByRef(providers, ref);
+  if (!existing) return false;
+  saveCustomProviders(providers.filter(item => item.id !== existing.id));
+  syncCustomProviderRegistry();
+  return true;
+}
+
 async function fetchModelIds(
   url: string,
   headers: Record<string, string>,

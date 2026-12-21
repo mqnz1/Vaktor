@@ -516,6 +516,8 @@ export const IPC = {
   apiKeysRestoreDefault: 'vaktor:api-keys-restore-default',
   providersOpen: 'vaktor:providers-open',
   providersList: 'vaktor:providers-list',
+  providerKeyUpdate: 'vaktor:provider-key-update',
+  providerRemove: 'vaktor:provider-remove',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
   memoryGet: 'vaktor:memory-get',
@@ -615,6 +617,8 @@ export interface VaktorApi {
   restoreDefaultApiKeys(): Promise<AppInfo>;
   openProvidersFile(): Promise<{ ok: boolean; path: string; error?: string }>;
   listCustomProviders(): Promise<CustomProviderView[]>;
+  updateCustomProviderKey(id: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
+  removeCustomProvider(id: string): Promise<{ ok: boolean; error?: string }>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
   getLearnedMemory(): Promise<LearnedMemoryView>;

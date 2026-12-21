@@ -1538,13 +1538,66 @@ html[data-platform="win32"] .titlebar {
 
 .custom-provider-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 8px;
   border: 1px solid #232329;
   border-radius: 10px;
   padding: 9px 11px;
   background: rgba(255, 255, 255, 0.02);
+}
+
+.custom-provider-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.custom-provider-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.custom-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.custom-provider-confirm-label {
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.custom-provider-mini {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.custom-provider-editor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-provider-key-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid #232329;
+  border-radius: 8px;
+  color: #ededed;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 6px 9px;
+  outline: none;
+}
+
+.custom-provider-key-error {
+  color: #f47067;
+  font-size: 11px;
 }
 
 .custom-provider-main {

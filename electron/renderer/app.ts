@@ -294,6 +294,8 @@ let currentApproval: ApprovalRequest | null = null;
 let messageMenuTarget: UiMessage | null = null;
 let apiEntries: ApiKeyEntry[] = [];
 let customProviders: CustomProviderView[] = [];
+let editingCustomProviderId: string | null = null;
+let confirmingCustomProviderId: string | null = null;
 let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
 let commandPaletteOpen = false;
@@ -3207,6 +3209,8 @@ function renderCustomProviders(): void {
   for (const provider of customProviders) {
     const row = document.createElement('div');
     row.className = 'custom-provider-row';
+    const top = document.createElement('div');
+    top.className = 'custom-provider-top';
     const main = document.createElement('div');
     main.className = 'custom-provider-main';
     const name = document.createElement('span');
@@ -3217,12 +3221,137 @@ function renderCustomProviders(): void {
     const idLabel = provider.externalId !== undefined ? `#${provider.externalId}` : provider.id;
     meta.textContent = `${idLabel} · ${provider.providerApi}`;
     main.append(name, meta);
+
+    const side = document.createElement('div');
+    side.className = 'custom-provider-side';
     const status = document.createElement('span');
     status.className = 'custom-provider-status';
     status.textContent = provider.hasApiKey
       ? `${provider.modelCount} modelos${provider.keyCount > 1 ? ` · ${provider.keyCount} chaves` : ''}`
       : 'sem chave';
-    row.append(main, status);
+    side.append(status);
+
+    if (confirmingCustomProviderId === provider.id) {
+      const ask = document.createElement('span');
+      ask.className = 'custom-provider-confirm-label';
+      ask.textContent = 'Remover?';
+      const confirmRemove = document.createElement('button');
+      confirmRemove.type = 'button';
+      confirmRemove.className = 'button danger custom-provider-mini';
+      confirmRemove.textContent = 'Confirmar';
+      confirmRemove.addEventListener('click', () => void (async () => {
+        try {
+          const result = await api.removeCustomProvider(provider.id);
+          if (!result.ok) {
+            toast(result.error ?? 'Não foi possível remover o provedor.');
+            return;
+          }
+          confirmingCustomProviderId = null;
+          customProviders = customProviders.filter(item => item.id !== provider.id);
+          showToast('Provedor removido.');
+          void reloadApiEditorLists();
+        } catch (error) {
+          toast(error instanceof Error ? error.message : String(error));
+        }
+      })());
+      const cancelRemove = document.createElement('button');
+      cancelRemove.type = 'button';
+      cancelRemove.className = 'button custom-provider-mini';
+      cancelRemove.textContent = 'Cancelar';
+      cancelRemove.addEventListener('click', () => {
+        confirmingCustomProviderId = null;
+        renderCustomProviders();
+      });
+      side.append(ask, confirmRemove, cancelRemove);
+    } else {
+      const actions = document.createElement('div');
+      actions.className = 'custom-provider-actions';
+      const keyButton = document.createElement('button');
+      keyButton.className = 'icon-button custom-provider-key';
+      keyButton.type = 'button';
+      keyButton.title = `Editar chave (${provider.name})`;
+      keyButton.setAttribute('aria-label', `Editar chave (${provider.name})`);
+      keyButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="15" r="3"/><path d="m10.5 12.5 7-7M15 5l3 3M13 7l2 2"/></svg>';
+      keyButton.addEventListener('click', () => {
+        editingCustomProviderId = provider.id;
+        confirmingCustomProviderId = null;
+        renderCustomProviders();
+        customProviderList.querySelector<HTMLInputElement>('.custom-provider-key-input')?.focus({ preventScroll: true });
+      });
+      const removeButton = document.createElement('button');
+      removeButton.className = 'icon-button custom-provider-remove';
+      removeButton.type = 'button';
+      removeButton.title = `Remover provedor (${provider.name})`;
+      removeButton.setAttribute('aria-label', `Remover provedor (${provider.name})`);
+      removeButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>';
+      removeButton.addEventListener('click', () => {
+        confirmingCustomProviderId = provider.id;
+        editingCustomProviderId = null;
+        renderCustomProviders();
+      });
+      actions.append(keyButton, removeButton);
+      side.append(actions);
+    }
+    top.append(main, side);
+    row.append(top);
+
+    if (editingCustomProviderId === provider.id) {
+      const editor = document.createElement('div');
+      editor.className = 'custom-provider-editor';
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.className = 'custom-provider-key-input';
+      input.placeholder = provider.hasApiKey ? '••••••••' : 'Nova chave';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      const errorEl = document.createElement('span');
+      errorEl.className = 'custom-provider-key-error';
+      errorEl.hidden = true;
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'button custom-provider-mini';
+      save.textContent = 'Salvar';
+      const submitKey = () => void (async () => {
+        const value = input.value.trim();
+        if (!value) {
+          errorEl.textContent = 'Informe a nova chave.';
+          errorEl.hidden = false;
+          return;
+        }
+        try {
+          const result = await api.updateCustomProviderKey(provider.id, value);
+          if (!result.ok) {
+            errorEl.textContent = result.error ?? 'Não foi possível salvar a chave.';
+            errorEl.hidden = false;
+            return;
+          }
+          editingCustomProviderId = null;
+          input.value = '';
+          showToast('Chave atualizada.');
+          void reloadApiEditorLists();
+        } catch (error) {
+          errorEl.textContent = error instanceof Error ? error.message : String(error);
+          errorEl.hidden = false;
+        }
+      })();
+      save.addEventListener('click', submitKey);
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          submitKey();
+        }
+      });
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'button custom-provider-mini';
+      cancel.textContent = 'Cancelar';
+      cancel.addEventListener('click', () => {
+        editingCustomProviderId = null;
+        renderCustomProviders();
+      });
+      editor.append(input, save, cancel, errorEl);
+      row.append(editor);
+    }
     customProviderList.append(row);
   }
 }

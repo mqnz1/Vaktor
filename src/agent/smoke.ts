@@ -32,6 +32,12 @@ import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags, stripS
 import { formatProviderHttpError } from '../providers/extract.js';
 import { classifyAgentError } from './errors.js';
 import { readStream, toOpenAiMessages } from '../providers/openaiCompat.js';
+import {
+  deleteCustomProviderByRef,
+  loadCustomProviders,
+  saveCustomProvider,
+  updateCustomProviderApiKey,
+} from '../providers/custom.js';
 
 let failures = 0;
 
@@ -1536,6 +1542,56 @@ async function main(): Promise<void> {
       check('32.13 persona adaptativa presente no prompt',
         casualPrompt.includes('Adapte o comportamento à intenção')
         && casualPrompt.includes('sem abrir ferramentas de workspace'));
+    }
+
+    // 33. provedores personalizados: editar chave e remover por id preservando campos
+    {
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-test.json');
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'Teste Custom',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_oldoldold123',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+            headers: { 'x-test': '1' },
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        check('33.1 salva provedor personalizado',
+          loadCustomProviders().some(item => item.id === saved.id));
+        const updated = updateCustomProviderApiKey(saved.id, 'gm_live_newnewnew456');
+        check('33.2 atualiza chave preservando demais campos',
+          updated.apiKey === 'gm_live_newnewnew456'
+          && updated.name === 'Teste Custom'
+          && updated.chatApi === 'https://example.invalid/v1/chat/completions'
+          && updated.models.join(',') === 'modelo-a'
+          && updated.headers['x-test'] === '1');
+        const stored = loadCustomProviders().find(item => item.id === saved.id);
+        if (stored?.externalId !== undefined) {
+          const byExternal = updateCustomProviderApiKey(String(stored.externalId), 'gm_live_extref789');
+          check('33.3 resolve tambem pelo id externo numerico', byExternal.apiKey === 'gm_live_extref789');
+        } else {
+          check('33.3 resolve tambem pelo id externo numerico', false);
+        }
+        let shortKeyRejected = false;
+        try {
+          updateCustomProviderApiKey(saved.id, 'curta');
+        } catch {
+          shortKeyRejected = true;
+        }
+        check('33.4 chave curta recusada', shortKeyRejected);
+        check('33.5 remove provedor por id',
+          deleteCustomProviderByRef(saved.id) === true
+          && !loadCustomProviders().some(item => item.id === saved.id));
+        check('33.6 remover inexistente retorna false',
+          deleteCustomProviderByRef(saved.id) === false);
+      } finally {
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

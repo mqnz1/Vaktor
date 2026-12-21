@@ -27,11 +27,13 @@ import {
 } from '../../src/update/index.js';
 import {
   customProvidersFile,
+  deleteCustomProviderByRef,
   ensureCustomProvidersTemplate,
   loadCustomProviders,
   readCustomProvidersFile,
   refreshCustomProviderModels,
   syncCustomProviderRegistry,
+  updateCustomProviderApiKey,
   type CustomProviderConfig,
 } from '../../src/providers/custom.js';
 import { setProviderSecretCipher } from '../../src/providers/secretCipher.js';
@@ -2175,6 +2177,34 @@ function registerIpc(): void {
   });
   ipcMain.handle(IPC.providersList, (): CustomProviderView[] =>
     loadCustomProviders().map(customProviderView));
+
+  ipcMain.handle(IPC.providerKeyUpdate, (_event, ref: unknown, apiKey: unknown) => {
+    if (typeof ref !== 'string' || typeof apiKey !== 'string') {
+      return { ok: false, error: 'Requisição inválida.' };
+    }
+    try {
+      updateCustomProviderApiKey(ref, apiKey);
+      sendInfo();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+    }
+  });
+
+  ipcMain.handle(IPC.providerRemove, (_event, ref: unknown) => {
+    if (typeof ref !== 'string') {
+      return { ok: false, error: 'Requisição inválida.' };
+    }
+    try {
+      if (!deleteCustomProviderByRef(ref)) {
+        return { ok: false, error: 'Provedor personalizado não encontrado.' };
+      }
+      sendInfo();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+    }
+  });
 
   ipcMain.handle(IPC.voiceModelSet, (_event, value: unknown) => {
     const requested = typeof value === 'string' ? value.trim().slice(0, 80) : '';
