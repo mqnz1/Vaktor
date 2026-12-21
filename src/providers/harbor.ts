@@ -11,7 +11,7 @@
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { openAiContent } from '../vision/multimodal.js';
-import { redactSecrets } from './extract.js';
+import { formatProviderHttpError } from './extract.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
@@ -77,8 +77,15 @@ export async function sendToHarbor(
     .map(m => m.content)
     .join('\n\n');
   const conversation = messages
-    .filter(m => m.role === 'user' || m.role === 'assistant')
-    .map(m => ({ role: m.role as 'user' | 'assistant', content: openAiContent(m) }));
+    .filter(m => m.role === 'user' || m.role === 'assistant' || m.role === 'tool')
+    .map(m => (m.role === 'tool'
+      ? {
+          role: 'tool' as const,
+          content: m.content,
+          ...(m.toolCallId ? { tool_call_id: m.toolCallId } : {}),
+          ...(m.name ? { name: m.name } : {}),
+        }
+      : { role: m.role as 'user' | 'assistant', content: openAiContent(m) }));
 
   const res = await fetch(`${HARBOR_BASE_URL}/chat/completions`, {
     method: 'POST',
@@ -97,14 +104,27 @@ export async function sendToHarbor(
 
   if (!res.ok) {
     const error = await res.text().catch(() => '');
-    throw new Error(`Token Harbor error: ${res.status} - ${redactSecrets(error).slice(0, 400)}`);
+    throw new Error(formatProviderHttpError('Token Harbor', res.status, error));
   }
 
   const data = asRecord(await res.json());
   const choices = Array.isArray(data['choices']) ? data['choices'] : [];
   const message = asRecord(asRecord(choices[0])['message']);
   const content = typeof message['content'] === 'string' ? message['content'] : '';
-  const reasoning = typeof message['reasoning_content'] === 'string' ? message['reasoning_content'] : undefined;
+  const reasoningText = typeof message['reasoning_content'] === 'string'
+    ? message['reasoning_content']
+    : typeof message['reasoning'] === 'string' ? message['reasoning'] : '';
+  const reasoningDetails = Array.isArray(message['reasoning_details'])
+    ? (message['reasoning_details'] as unknown[])
+      .map(item => {
+        const detail = asRecord(item);
+        const text = detail['text'] ?? detail['summary'] ?? detail['content'];
+        return typeof text === 'string' ? text : '';
+      })
+      .filter(Boolean)
+      .join('\n')
+    : '';
+  const reasoning = (reasoningText || reasoningDetails) || undefined;
   const usage = asRecord(data['usage']);
   const inputTokens = Number(usage['prompt_tokens']) || estimateTokens(systemPrompt + JSON.stringify(conversation));
   const outputTokens = Number(usage['completion_tokens']) || estimateTokens(content);

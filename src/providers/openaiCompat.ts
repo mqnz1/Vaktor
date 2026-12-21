@@ -8,7 +8,7 @@
 import type { ChatMessage, ModelInfo, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { openAiContent } from '../vision/multimodal.js';
-import { parseRetryAfter, redactSecrets } from './extract.js';
+import { formatProviderHttpError, parseRetryAfter, redactSecrets } from './extract.js';
 import { fetchWithTimeouts, type ProviderCallOpts } from './http.js';
 import { stripHtml } from './keyPool.js';
 
@@ -56,6 +56,28 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
+}
+
+/**
+ * Converte o histórico para o formato OpenAI, preservando resultados de
+ * ferramentas (`role: "tool"` com `tool_call_id`/`name`) — sem isso o
+ * provedor nunca recebe a saída das tools executadas pelo loop.
+ */
+export function toOpenAiMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      out.push({
+        role: 'tool',
+        content: message.content,
+        ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
+        ...(message.name ? { name: message.name } : {}),
+      });
+    } else if (message.role === 'user' || message.role === 'assistant') {
+      out.push({ role: message.role, content: openAiContent(message) });
+    }
+  }
+  return out;
 }
 
 function contentText(value: unknown): string {
@@ -113,7 +135,7 @@ function deltaReasoningText(delta: Record<string, unknown>): string {
   return parts.join('');
 }
 
-async function readStream(
+export async function readStream(
   res: Response,
   onToken: ((chunk: string) => void) | undefined,
   onReasoningToken: ((chunk: string) => void) | undefined,
@@ -133,8 +155,10 @@ async function readStream(
 
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    if (done && buffer.trim().length === 0) break;
+    const finished = done;
+    if (done) buffer += '\n';
+    if (!done) buffer += decoder.decode(value, { stream: true });
 
     let newlineAt = buffer.indexOf('\n');
     while (newlineAt >= 0) {
@@ -200,6 +224,7 @@ async function readStream(
         // Fragmento incompleto: o buffer continua no próximo read.
       }
     }
+    if (finished) break;
   }
 
   return { content, reasoning, usage };
@@ -220,12 +245,7 @@ export async function sendOpenAiCompatible(
     .filter(message => message.role === 'system')
     .map(message => message.content)
     .join('\n\n');
-  const conversation = messages
-    .filter(message => message.role === 'user' || message.role === 'assistant')
-    .map(message => ({
-      role: message.role as 'user' | 'assistant',
-      content: openAiContent(message),
-    }));
+  const conversation = toOpenAiMessages(messages);
 
   const requestedMax = config.maxTokensCap
     ? Math.min(maxTokens, config.maxTokensCap)
@@ -260,7 +280,6 @@ export async function sendOpenAiCompatible(
         ? { reasoning: { effort: opts.variant ?? opts.effort } }
         : { reasoning_effort: opts.variant ?? opts.effort }
       : {}),
-    tool_choice: 'auto',
     ...(config.extraBody ?? {}),
     ...(wantsStream ? { stream: true, stream_options: { include_usage: true } } : {}),
   };
@@ -284,24 +303,9 @@ export async function sendOpenAiCompatible(
 
     if (!response.ok) {
       const error = await response.text().catch(() => '');
-      const detail = redactSecrets(error).slice(0, 400);
-      const lowered = detail.toLowerCase();
       const retryAfterMs = parseRetryAfter(response.headers?.get('retry-after') ?? null) ?? undefined;
-      if (
-        response.status === 402
-        || /billing_error|insufficient_quota|credit balance|insufficient credits|payment required/.test(lowered)
-      ) {
-        throw new OpenAiCompatError(
-          `${config.providerName} sem creditos ou cobranca recusada (HTTP ${response.status}). `
-          + `Troque de modelo/provedor ou adicione creditos. Detalhe: ${detail}`,
-          {
-            status: response.status,
-            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-          },
-        );
-      }
       throw new OpenAiCompatError(
-        `${config.providerName} API error: ${response.status} - ${detail}`,
+        formatProviderHttpError(config.providerName, response.status, error),
         {
           status: response.status,
           ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),

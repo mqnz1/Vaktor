@@ -778,7 +778,11 @@ export async function runAgent(
     if (parsed.calls.length === 0) {
       emit({ type: 'status', text: 'Consolidando a resposta' });
       let finalText = (parsed.rest || assistantText).trim();
-      if (!finalText) finalText = 'Não consegui produzir uma resposta final.';
+      if (!finalText) {
+        finalText = response.reasoning?.trim()
+          ? 'O provedor retornou apenas raciocínio (reasoning), sem conteúdo final utilizável. Tente novamente ou troque de modelo.'
+          : 'O provedor retornou resposta vazia (HTTP 200 sem content). Tente novamente em instantes ou troque de modelo/provedor.';
+      }
 
       if (shouldAutoContinueCodeTurn(finalText)) {
         autoContinueAttempts += 1;

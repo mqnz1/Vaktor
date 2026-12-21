@@ -20,7 +20,7 @@ import {
   type CatalogModel,
 } from './registry.js';
 import { sendOpenAiCompatible } from './openaiCompat.js';
-import { redactSecrets } from './extract.js';
+import { formatProviderHttpError, redactSecrets } from './extract.js';
 import { decryptProviderSecret, encryptProviderSecret } from './secretCipher.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
 
@@ -618,8 +618,10 @@ async function readAnthropicStream(
 
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    if (done && buffer.trim().length === 0) break;
+    const finished = done;
+    if (done) buffer += '\n';
+    if (!done) buffer += decoder.decode(value, { stream: true });
     let newlineAt = buffer.indexOf('\n');
     while (newlineAt >= 0) {
       const line = buffer.slice(0, newlineAt).trim();
@@ -650,6 +652,7 @@ async function readAnthropicStream(
         // Fragmento incompleto: continua no próximo read.
       }
     }
+    if (finished) break;
   }
   return { text, inputTokens, outputTokens };
 }
@@ -693,9 +696,7 @@ async function sendToAnthropic(
     });
     if (!response.ok) {
       const error = await response.text().catch(() => '');
-      throw new Error(
-        `${provider.name} API error: ${response.status} - ${redactSecrets(error).slice(0, 400)}`,
-      );
+      throw new Error(formatProviderHttpError(provider.name, response.status, error));
     }
 
     let text = '';

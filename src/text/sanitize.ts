@@ -147,5 +147,7 @@ export function redactSecretText(text: string): string {
     .replace(/\bgithub_pat_[A-Za-z0-9_]{8,}/g, '***')
     .replace(/\bAIza[0-9A-Za-z_-]{8,}/g, '***')
     .replace(/\becho_[A-Za-z0-9_-]{8,}/g, 'echo_***')
+    .replace(/\bgm_live_[A-Za-z0-9_-]{6,}/g, 'gm_live_***')
+    .replace(/\bthk_live_[A-Za-z0-9_-]{6,}/g, 'thk_live_***')
     .replace(/\bAKIA[A-Z0-9]{16}\b/g, '***');
 }

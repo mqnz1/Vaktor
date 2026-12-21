@@ -1,3 +1,5 @@
+import { redactSecrets } from '../providers/extract.js';
+
 export type AgentErrorCode =
   | 'api_error'
   | 'rate_limit'
@@ -26,10 +28,15 @@ export class AgentApiError extends Error {
 
 export function classifyAgentError(error: unknown, provider?: string): AgentApiError {
   if (error instanceof AgentApiError) return error;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = redactSecrets(error instanceof Error ? error.message : String(error));
   const lower = message.toLowerCase();
-  const statusMatch = message.match(/\b(401|403|404|408|409|429|500|502|503|504)\b/);
-  const status = statusMatch ? Number(statusMatch[1]) : undefined;
+  const typedStatus = (error as { status?: unknown } | null)?.status;
+  const statusFromProperty = typeof typedStatus === 'number'
+    && Number.isInteger(typedStatus) && typedStatus >= 400 && typedStatus <= 599
+    ? typedStatus
+    : undefined;
+  const statusMatch = message.match(/\b(401|402|403|404|408|409|413|429|500|502|503|504)\b/);
+  const status = statusFromProperty ?? (statusMatch ? Number(statusMatch[1]) : undefined);
 
   if (error instanceof Error && error.name === 'AbortError') {
     return new AgentApiError('Execução cancelada.', 'aborted', { ...(provider ? { provider } : {}) });
@@ -44,13 +51,13 @@ export function classifyAgentError(error: unknown, provider?: string): AgentApiE
       ...(provider ? { provider } : {}),
     });
   }
-  if (status === 429 || /rate limit|too many requests|quota|insufficient_user_quota|payment required|402/i.test(lower)) {
+  if (status === 402 || status === 429 || /rate limit|too many requests|quota|insufficient_user_quota|payment required|insufficient.*balance|saldo ou créditos insuficientes/i.test(lower)) {
     return new AgentApiError(message, 'quota_exceeded', {
       ...(status !== undefined ? { status } : {}),
       ...(provider ? { provider } : {}),
     });
   }
-  if (status === 408 || status === 500 || status === 502 || status === 503 || status === 504) {
+  if (status === 404 || status === 408 || status === 413 || status === 500 || status === 502 || status === 503 || status === 504) {
     return new AgentApiError(message, 'api_error', {
       ...(status !== undefined ? { status } : {}),
       ...(provider ? { provider } : {}),

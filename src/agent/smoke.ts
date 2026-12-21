@@ -29,6 +29,9 @@ import { ECHO_MODELS } from '../providers/echo.js';
 import { dsmlCallToOpenAi, formatToolResult, parseToolCalls } from './protocol.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
 import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags, stripStatusTags } from '../text/status.js';
+import { formatProviderHttpError } from '../providers/extract.js';
+import { classifyAgentError } from './errors.js';
+import { readStream, toOpenAiMessages } from '../providers/openaiCompat.js';
 
 let failures = 0;
 
@@ -1458,6 +1461,81 @@ async function main(): Promise<void> {
       });
       check('31.3 modelo pago incrementa percentUsed',
         paidManager.getStats().percentUsed === 1);
+    }
+
+    // 32. auditoria geral: erros HTTP reais, mascara, 200 sem content, persona casual
+    {
+      const fakeKey = 'gm_live_fakefakefakefake123456';
+      check('32.1 HTTP 401 mapeado',
+        formatProviderHttpError('GenMagic', 401, '{"error":{"message":"invalid key"}}')
+          .includes('Chave de API inválida ou revogada (HTTP 401)'));
+      check('32.2 HTTP 402 mapeado',
+        formatProviderHttpError('GenMagic', 402, '{"error":{"message":"no balance"}}')
+          .includes('Saldo ou créditos insuficientes (HTTP 402)'));
+      check('32.3 HTTP 404 mapeado',
+        formatProviderHttpError('GenMagic', 404, '{"error":{"message":"missing"}}')
+          .includes('Modelo ou endpoint não encontrado (HTTP 404)'));
+      check('32.4 HTTP 429 mapeado',
+        formatProviderHttpError('GenMagic', 429, '{"error":{"message":"slow down"}}')
+          .includes('Limite de requisições/rate limit atingido (HTTP 429)'));
+      const htmlError = formatProviderHttpError('GenMagic', 500, `<html><body>${'erro '.repeat(100)}</body></html>`);
+      check('32.5 HTTP 500 detalhe curto sem HTML',
+        htmlError.includes('Erro do provedor (HTTP 500)') && !htmlError.includes('<html>') && htmlError.length <= 220);
+      const maskedError = formatProviderHttpError('GenMagic', 401, `{"error":{"message":"bad ${fakeKey} Bearer abcdefghijklmnop"}}`);
+      check('32.6 mascara chaves no erro',
+        !maskedError.includes(fakeKey) && !maskedError.includes('abcdefghijklmnop') && maskedError.includes('Bearer ***'));
+      const classified = classifyAgentError(Object.assign(new Error(`falhou ${fakeKey}`), { status: 402 }));
+      check('32.7 classify usa status tipado e redige',
+        classified.code === 'quota_exceeded' && classified.status === 402 && !classified.message.includes(fakeKey));
+      const openAiMessages = toOpenAiMessages([
+        { role: 'system', content: 'sys', timestamp: 1 },
+        { role: 'user', content: 'q', timestamp: 2 },
+        { role: 'assistant', content: 'a', timestamp: 3 },
+        { role: 'tool', content: 'resultado', timestamp: 4, toolCallId: 'call_1', name: 'read_file' },
+      ]);
+      const toolMessage = openAiMessages.find(message => message['role'] === 'tool');
+      check('32.8 historico preserva tool_call_id e name',
+        toolMessage?.['tool_call_id'] === 'call_1'
+        && toolMessage?.['name'] === 'read_file'
+        && !openAiMessages.some(message => message['role'] === 'system'));
+      const encoder = new TextEncoder();
+      const queue = [
+        encoder.encode('data: {"choices":[{"delta":{"content":"par"}}]}\n'),
+        encoder.encode('data: {"choices":[{"delta":{"content":"cial"}}]}'),
+      ];
+      const fakeStreamResponse = {
+        body: {
+          getReader: () => ({
+            read: async () => (queue.length > 0
+              ? { done: false, value: queue.shift() }
+              : { done: true, value: undefined }),
+          }),
+        },
+      };
+      const streamed = await readStream(fakeStreamResponse as unknown as Response, undefined, undefined);
+      check('32.9 stream processa ultima linha sem newline no EOF', streamed.content === 'parcial');
+      const reasoningOnly = async (): Promise<RouterResponse> => ({ ...response(''), reasoning: 'pensando em voz alta' });
+      const reasoningResult = await runAgent('oi', [], reasoningOnly, baseOptions(root, () => undefined));
+      check('32.10 200 so com reasoning tem mensagem propria',
+        reasoningResult.text.includes('apenas raciocínio'));
+      const empty200 = async (): Promise<RouterResponse> => response('');
+      const emptyResult = await runAgent('oi', [], empty200, baseOptions(root, () => undefined));
+      check('32.11 200 vazio diferenciado do fallback generico',
+        emptyResult.text.includes('resposta vazia') && !emptyResult.text.includes('Não consegui produzir'));
+      const casualEvents: AgentEvent[] = [];
+      const casual = async (): Promise<RouterResponse> => response('Tudo bem! Uma piada curta: o programador foi ao medico porque nao parava de dar exception.');
+      const casualResult = await runAgent(
+        'oi, tudo bem? me conta uma piada curta',
+        [],
+        casual,
+        baseOptions(root, event => casualEvents.push(event)),
+      );
+      check('32.12 prompt casual nao dispara tools',
+        casualResult.tools.length === 0 && !casualEvents.some(event => event.type === 'tool_start'));
+      const casualPrompt = buildChatSystemPrompt({ workdir: root });
+      check('32.13 persona adaptativa presente no prompt',
+        casualPrompt.includes('Adapte o comportamento à intenção')
+        && casualPrompt.includes('sem abrir ferramentas de workspace'));
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

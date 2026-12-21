@@ -91,7 +91,7 @@ export class EchoError extends Error {
 
 // ── Redação de segredos ───────────────────────────────────────────────────────
 
-const TOKEN_PATTERN = /\b(?:echo_|sk-|sk_|thk_|nvapi-|gsk_|oc_sk_|aak_)[A-Za-z0-9_-]{6,}/g;
+const TOKEN_PATTERN = /\b(?:echo_|sk-|sk_|thk_|gm_live_|nvapi-|gsk_|oc_sk_|aak_)[A-Za-z0-9_-]{6,}/g;
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const HEADER_PATTERN = /\b(x-api-key|api-key|x-goog-api-key)("?\s*[:=]\s*"?)([A-Za-z0-9._~+/=-]{8,})/gi;
 // Chaves de API do Google/Gemini começam com AIza (formato oficial: 39 chars)
@@ -112,6 +112,44 @@ export function redactSecrets(text: string): string {
     .replace(GOOGLE_KEY_PATTERN, (match: string) => maskSecret(match))
     .replace(TOKEN_PATTERN, (match: string) => maskSecret(match))
     .replace(HEADER_PATTERN, (_match: string, name: string, sep: string) => `${name}${sep}***`);
+}
+
+function providerErrorDetail(body: string): string {
+  const raw = redactSecrets(body ?? '');
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const errRecord = parsed['error'] && typeof parsed['error'] === 'object'
+      ? (parsed['error'] as Record<string, unknown>)
+      : undefined;
+    const message = errRecord?.['message'] ?? errRecord?.['detail'] ?? parsed['message'] ?? parsed['detail'];
+    if (typeof message === 'string' && message.trim().length > 0) {
+      return message.replace(/\s+/g, ' ').trim().slice(0, 160);
+    }
+  } catch {
+    // Corpo não-JSON (texto puro ou HTML de gateway): cai para o texto limpo.
+  }
+  return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+/**
+ * Mensagem curta em português para erro HTTP de provedor: status real +
+ * motivo resumido (máx. 160 chars), sempre com segredos mascarados.
+ */
+export function formatProviderHttpError(providerName: string, status: number, body: string): string {
+  const detail = providerErrorDetail(body);
+  const suffix = detail.length > 0 ? `: ${detail}` : '';
+  switch (status) {
+    case 401:
+      return `${providerName}: Chave de API inválida ou revogada (HTTP 401)${suffix}`;
+    case 402:
+      return `${providerName}: Saldo ou créditos insuficientes (HTTP 402)${suffix}`;
+    case 404:
+      return `${providerName}: Modelo ou endpoint não encontrado (HTTP 404)${suffix}`;
+    case 429:
+      return `${providerName}: Limite de requisições/rate limit atingido (HTTP 429)${suffix}`;
+    default:
+      return `${providerName}: Erro do provedor (HTTP ${status})${suffix}`;
+  }
 }
 
 // ── Credencial ────────────────────────────────────────────────────────────────
