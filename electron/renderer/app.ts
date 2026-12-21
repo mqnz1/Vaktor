@@ -302,7 +302,6 @@ let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
 let apiPoolCustomProvider: CustomProviderView | null = null;
 let apiPoolTesting = false;
-let apiPoolTestedKeys: string[] = [];
 let apiPoolTestValidIndexes: number[] = [];
 let commandPaletteOpen = false;
 let commandPaletteIndex = 0;
@@ -3438,10 +3437,9 @@ function openCustomProviderPool(provider: CustomProviderView, trigger: HTMLEleme
   apiPoolTitle.textContent = `Pool Keys (${provider.name})`;
   apiPoolTextarea.value = [...(provider.apiKeys ?? [])].join('\n');
   updateApiPoolCount();
-  apiPoolTestedKeys = [];
   apiPoolTestValidIndexes = [];
   apiPoolTest.hidden = false;
-  apiPoolRemoveInvalid.hidden = true;
+  apiPoolRemoveInvalid.hidden = false;
   apiPoolTestStatus.hidden = true;
   apiPoolOverlay.hidden = false;
   requestAnimationFrame(() => {
@@ -4051,6 +4049,25 @@ function normalizeApiPool(value: string): string {
     if (key && !keys.includes(key)) keys.push(key);
   }
   return keys.join(',');
+}
+
+function readApiPoolKeys(): string[] {
+  const keys: string[] = [];
+  for (const part of apiPoolTextarea.value.split(/[,;\r\n]+/)) {
+    const key = part.trim();
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  return keys;
+}
+
+function apiPoolCreditTestModel(provider: CustomProviderView): string {
+  const prefix = `${provider.id}::`;
+  if (info?.model.startsWith(prefix)) {
+    const active = info.model.slice(prefix.length).trim();
+    if (active) return active;
+  }
+  const paid = provider.models.find(model => !/:free$/i.test(model));
+  return paid ?? provider.models[0] ?? '';
 }
 
 function updateApiPoolCount(): void {
@@ -5729,63 +5746,75 @@ function wireEvents(): void {
   apiPoolTextarea.addEventListener('input', () => {
     updateApiPoolCount();
     if (!apiPoolTesting) {
-      apiPoolTestedKeys = [];
       apiPoolTestValidIndexes = [];
-      apiPoolRemoveInvalid.hidden = true;
       apiPoolTestStatus.hidden = true;
     }
   });
+  const runApiPoolTest = async (provider: CustomProviderView, keys: string[]): Promise<boolean> => {
+    const model = apiPoolCreditTestModel(provider);
+    apiPoolTesting = true;
+    apiPoolTest.disabled = true;
+    apiPoolSave.disabled = true;
+    apiPoolRemoveInvalid.disabled = true;
+    apiPoolTestStatus.hidden = false;
+    apiPoolTestStatus.textContent = model
+      ? `Testando ${keys.length} chave(s) com ${model} (1 token por chave)...`
+      : `Testando ${keys.length} chave(s)...`;
+    try {
+      const result = await api.testCustomProviderPool(provider.id, keys, model ? { model } : undefined);
+      if (apiPoolCustomProvider?.id !== provider.id) return false;
+      if (!result.ok) {
+        apiPoolTestStatus.textContent = result.error ?? 'Falha ao testar o pool.';
+        return false;
+      }
+      apiPoolTestValidIndexes = result.validIndexes;
+      const codes = [...new Set(result.invalid.map(item => (item.status === 0 ? 'timeout/rede' : String(item.status))))].join('/');
+      const creditNote = result.invalid.some(item => item.status === 402) ? ' · 402 = sem crédito' : '';
+      apiPoolTestStatus.textContent = `${result.validIndexes.length} válidas · ${result.invalid.length} inválidas (${codes || 'sem erros'})${creditNote}`;
+      return true;
+    } catch (error) {
+      if (apiPoolCustomProvider?.id === provider.id) {
+        apiPoolTestStatus.textContent = error instanceof Error ? error.message : String(error);
+      }
+      return false;
+    } finally {
+      apiPoolTesting = false;
+      if (apiPoolCustomProvider?.id === provider.id) {
+        apiPoolTest.disabled = false;
+        apiPoolSave.disabled = false;
+        apiPoolRemoveInvalid.disabled = false;
+      }
+    }
+  };
   apiPoolTest.addEventListener('click', () => {
     const provider = apiPoolCustomProvider;
     if (!provider || apiPoolTesting) return;
-    const keys: string[] = [];
-    for (const part of apiPoolTextarea.value.split(/[,;\r\n]+/)) {
-      const key = part.trim();
-      if (key && !keys.includes(key)) keys.push(key);
-    }
+    const keys = readApiPoolKeys();
     if (keys.length === 0) {
       toast('Cole ao menos uma chave para testar.');
       return;
     }
-    apiPoolTesting = true;
-    apiPoolTest.disabled = true;
-    apiPoolSave.disabled = true;
-    apiPoolRemoveInvalid.hidden = true;
-    apiPoolTestStatus.hidden = false;
-    apiPoolTestStatus.textContent = `Testando ${keys.length} chave(s)...`;
-    void (async () => {
-      try {
-        const result = await api.testCustomProviderPool(provider.id, keys);
-        if (apiPoolCustomProvider?.id !== provider.id) return;
-        if (!result.ok) {
-          apiPoolTestStatus.textContent = result.error ?? 'Falha ao testar o pool.';
-          return;
-        }
-        apiPoolTestedKeys = keys;
-        apiPoolTestValidIndexes = result.validIndexes;
-        const codes = [...new Set(result.invalid.map(item => (item.status === 0 ? 'timeout/rede' : String(item.status))))].join('/');
-        apiPoolTestStatus.textContent = `${result.validIndexes.length} válidas · ${result.invalid.length} inválidas (${codes || 'sem erros'})`;
-        apiPoolRemoveInvalid.hidden = result.invalid.length === 0;
-      } catch (error) {
-        if (apiPoolCustomProvider?.id === provider.id) {
-          apiPoolTestStatus.textContent = error instanceof Error ? error.message : String(error);
-        }
-      } finally {
-        apiPoolTesting = false;
-        if (apiPoolCustomProvider?.id === provider.id) {
-          apiPoolTest.disabled = false;
-          apiPoolSave.disabled = false;
-        }
-      }
-    })();
+    void runApiPoolTest(provider, keys);
   });
   apiPoolRemoveInvalid.addEventListener('click', () => {
-    const valid = new Set(apiPoolTestValidIndexes);
-    apiPoolTextarea.value = apiPoolTestedKeys.filter((_key, index) => valid.has(index)).join('\n');
-    updateApiPoolCount();
-    apiPoolRemoveInvalid.hidden = true;
-    apiPoolTestStatus.hidden = false;
-    apiPoolTestStatus.textContent = `${valid.size} válidas mantidas no texto (revise e clique em Salvar pool)`;
+    const provider = apiPoolCustomProvider;
+    if (!provider || apiPoolTesting) return;
+    const keys = readApiPoolKeys();
+    if (keys.length === 0) {
+      toast('Cole ao menos uma chave para testar.');
+      return;
+    }
+    void (async () => {
+      const ok = await runApiPoolTest(provider, keys);
+      if (!ok || apiPoolCustomProvider?.id !== provider.id) return;
+      const valid = new Set(apiPoolTestValidIndexes);
+      const removed = keys.length - valid.size;
+      apiPoolTextarea.value = keys.filter((_key, index) => valid.has(index)).join('\n');
+      updateApiPoolCount();
+      apiPoolTestValidIndexes = [];
+      apiPoolTestStatus.hidden = false;
+      apiPoolTestStatus.textContent = `${valid.size} válidas mantidas · ${removed} removida(s) (sem crédito/inválidas). Revise e clique em Salvar pool.`;
+    })();
   });
   apiPoolClose.addEventListener('click', closeApiPool);
   apiPoolCancel.addEventListener('click', closeApiPool);
@@ -5796,11 +5825,7 @@ function wireEvents(): void {
     if (apiPoolCustomProvider) {
       void (async () => {
         const provider = apiPoolCustomProvider;
-        const keys: string[] = [];
-        for (const part of apiPoolTextarea.value.split(/[,;\r\n]+/)) {
-          const key = part.trim();
-          if (key && !keys.includes(key)) keys.push(key);
-        }
+        const keys = readApiPoolKeys();
         if (keys.length === 0) {
           toast('Informe ao menos uma chave no pool.');
           return;

@@ -623,7 +623,7 @@ export interface VaktorApi {
   listCustomProviders(): Promise<CustomProviderView[]>;
   updateCustomProviderKey(id: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
   updateCustomProviderPool(id: string, apiKeys: string[]): Promise<{ ok: boolean; error?: string }>;
-  testCustomProviderPool(id: string, apiKeys: string[]): Promise<{
+  testCustomProviderPool(id: string, apiKeys: string[], options?: { model?: string }): Promise<{
     ok: boolean;
     validIndexes: number[];
     invalid: Array<{ index: number; status: number }>;

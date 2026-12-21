@@ -103,8 +103,8 @@ const api: VaktorApi = {
     ipcRenderer.invoke(IPC.providerKeyUpdate, id, apiKey) as Promise<{ ok: boolean; error?: string }>,
   updateCustomProviderPool: (id, apiKeys) =>
     ipcRenderer.invoke(IPC.providerPoolUpdate, id, apiKeys) as Promise<{ ok: boolean; error?: string }>,
-  testCustomProviderPool: (id, apiKeys) =>
-    ipcRenderer.invoke(IPC.providerPoolTest, id, apiKeys) as Promise<{
+  testCustomProviderPool: (id, apiKeys, options) =>
+    ipcRenderer.invoke(IPC.providerPoolTest, id, apiKeys, options) as Promise<{
       ok: boolean;
       validIndexes: number[];
       invalid: Array<{ index: number; status: number }>;

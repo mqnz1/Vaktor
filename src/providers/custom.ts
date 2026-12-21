@@ -493,17 +493,17 @@ export interface CustomProviderPoolTestResult {
   invalid: Array<{ index: number; status: number }>;
 }
 
-/**
- * Valida cada chave do pool com `GET /models` (sem gastar créditos de chat),
- * concorrência 5 e timeout de 5s por chave. O retorno usa apenas índices e
- * status HTTP — nenhuma chave é incluída no resultado.
- */
-export async function testCustomProviderPoolKeys(
-  baseUrl: string,
+export interface CustomProviderPoolTestOptions {
+  /** Modelo de chat para testar crédito real (1 token por chave). */
+  model?: string;
+  /** Endpoint de chat; padrão: baseUrl/chat/completions. */
+  chatUrl?: string;
+}
+
+async function runPoolKeyTest(
   keys: readonly string[],
+  request: (key: string) => Promise<Response>,
 ): Promise<CustomProviderPoolTestResult> {
-  const root = baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-  const url = `${root}/models`;
   const statuses = new Array<number>(keys.length).fill(0);
   let nextIndex = 0;
   const worker = async (): Promise<void> => {
@@ -512,10 +512,7 @@ export async function testCustomProviderPoolKeys(
       nextIndex += 1;
       if (index >= keys.length) return;
       try {
-        const response = await fetch(url, {
-          headers: { Authorization: `Bearer ${keys[index]}` },
-          signal: AbortSignal.timeout(5_000),
-        });
+        const response = await request(keys[index]!);
         statuses[index] = response.status;
         await response.body?.cancel().catch(() => undefined);
       } catch {
@@ -532,6 +529,43 @@ export async function testCustomProviderPoolKeys(
     else invalid.push({ index, status });
   });
   return { validIndexes, invalid };
+}
+
+/**
+ * Valida cada chave do pool com `GET /models` (sem gastar créditos de chat),
+ * concorrência 5 e timeout de 5s por chave. Quando `options.model` é informado,
+ * faz um chat mínimo (`max_tokens: 1`) para detectar chaves sem crédito (402)
+ * além de auth inválida. O retorno usa apenas índices e status HTTP — nenhuma
+ * chave é incluída no resultado.
+ */
+export async function testCustomProviderPoolKeys(
+  baseUrl: string,
+  keys: readonly string[],
+  options: CustomProviderPoolTestOptions = {},
+): Promise<CustomProviderPoolTestResult> {
+  const root = baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  const model = options.model?.trim();
+  if (model) {
+    const chatUrl = options.chatUrl?.trim() || `${root}/chat/completions`;
+    return runPoolKeyTest(keys, key => fetch(chatUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+      }),
+      signal: AbortSignal.timeout(8_000),
+    }));
+  }
+  const url = `${root}/models`;
+  return runPoolKeyTest(keys, key => fetch(url, {
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(5_000),
+  }));
 }
 
 /** Remove o provedor pela ref (id `custom:...` ou id externo numérico). */

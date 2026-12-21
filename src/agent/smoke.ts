@@ -1799,6 +1799,44 @@ async function main(): Promise<void> {
           && testResult.invalid.map(item => item.status).join(',') === '401,429,0');
         check('36.6 resultado do teste nao expoe nenhuma chave',
           !testKeys.some(key => JSON.stringify(testResult).includes(key)));
+
+        let capturedChatBody = '';
+        let chatRequests = 0;
+        let modelsRequests = 0;
+        globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+          const url = String(input);
+          const auth = authOf(init);
+          if (url.endsWith('/models')) {
+            modelsRequests += 1;
+            return new Response('{"data":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          chatRequests += 1;
+          capturedChatBody = String(init?.body ?? '');
+          if (auth.includes('creditok')) {
+            return new Response('{"choices":[{"message":{"content":"ok"}}]}', { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (auth.includes('nocredit')) {
+            return new Response('{"error":{"message":"insufficient credits"}}', { status: 402, headers: { 'content-type': 'application/json' } });
+          }
+          if (auth.includes('bad401')) {
+            return new Response('{"error":{"message":"bad"}}', { status: 401, headers: { 'content-type': 'application/json' } });
+          }
+          throw new TypeError('network down');
+        }) as typeof fetch;
+        const creditKeys = ['gm_live_creditok001', 'gm_live_nocredit001', 'gm_live_bad401001', 'gm_live_creditneterr'];
+        const creditResult = await testCustomProviderPoolKeys('https://example.invalid/v1', creditKeys, {
+          model: 'modelo-pago',
+          chatUrl: 'https://example.invalid/v1/chat/completions',
+        });
+        check('36.7 teste com modelo pago detecta sem credito (402) e auth invalida',
+          creditResult.validIndexes.join(',') === '0'
+          && creditResult.invalid.map(item => `${item.index}:${item.status}`).join(',') === '1:402,2:401,3:0');
+        check('36.8 teste de credito usa chat minimo (1 token) e nao consulta /models',
+          chatRequests === 4
+          && modelsRequests === 0
+          && capturedChatBody.includes('"model":"modelo-pago"')
+          && capturedChatBody.includes('"max_tokens":1')
+          && !creditKeys.some(key => JSON.stringify(creditResult).includes(key)));
       } finally {
         globalThis.fetch = originalFetch;
         if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];

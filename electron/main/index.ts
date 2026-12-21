@@ -2213,7 +2213,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle(IPC.providerPoolTest, async (_event, ref: unknown, apiKeys: unknown) => {
+  ipcMain.handle(IPC.providerPoolTest, async (_event, ref: unknown, apiKeys: unknown, options: unknown) => {
     const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
     if (
       !refText
@@ -2229,7 +2229,14 @@ function registerIpc(): void {
       return { ok: false, validIndexes: [], invalid: [], error: 'Provedor personalizado não encontrado.' };
     }
     try {
-      const result = await testCustomProviderPoolKeys(provider.baseUrl, apiKeys as string[]);
+      const model = options && typeof options === 'object'
+        && typeof (options as { model?: unknown }).model === 'string'
+        ? (options as { model: string }).model.trim().slice(0, 200)
+        : '';
+      const result = await testCustomProviderPoolKeys(provider.baseUrl, apiKeys as string[], {
+        ...(model ? { model } : {}),
+        ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
+      });
       return { ok: true, validIndexes: result.validIndexes, invalid: result.invalid };
     } catch (error) {
       return {
