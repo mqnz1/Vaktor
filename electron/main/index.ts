@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ClipboardItem, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
 import {
@@ -2062,17 +2062,66 @@ function registerIpc(): void {
     return currentInfo();
   });
 
-  ipcMain.handle(IPC.providersOpen, async (): Promise<{ path: string }> => {
-    const path = ensureCustomProvidersTemplate();
-    if (process.platform === 'win32') {
-      const child = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: true, cwd: process.cwd() });
-      child.unref();
-    } else {
-      const error = await shell.openPath(path);
-      if (error) throw new Error(error);
+  ipcMain.handle(IPC.providersOpen, async (): Promise<{ ok: boolean; path: string; error?: string }> => {
+    // Caminho gravavel fora do asar: settings.providersPath fica em
+    // %LOCALAPPDATA%\Vaktor\providers.json (ou VAKTOR_USER_DATA no smoke).
+    const filePath = settings.providersPath;
+    try {
+      mkdirSync(dirname(filePath), { recursive: true });
+    } catch {
+      // A tentativa de escrita abaixo confirma a gravabilidade.
     }
+    try {
+      ensureCustomProvidersTemplate();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, path: filePath, error: `Nao foi possivel criar o providers.json: ${message}` };
+    }
+    if (!existsSync(filePath)) {
+      try {
+        writeFileSync(filePath, `${JSON.stringify({ providers: [] }, null, 2)}\n`, 'utf8');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { ok: false, path: filePath, error: `Nao foi possivel gravar o providers.json: ${message}` };
+      }
+    }
+    const opened = await (async (): Promise<boolean> => {
+      if (process.platform === 'win32') {
+        try {
+          const child = spawn('notepad.exe', [filePath], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            cwd: dirname(filePath),
+          });
+          child.on('error', () => undefined);
+          child.unref();
+          return true;
+        } catch {
+          const openError = await shell.openPath(filePath).catch(() => 'erro ao abrir');
+          if (!openError) return true;
+          try {
+            shell.showItemInFolder(filePath);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+      }
+      const openError = await shell.openPath(filePath).catch(() => 'erro ao abrir');
+      if (!openError) return true;
+      try {
+        shell.showItemInFolder(filePath);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
     scheduleProvidersReload();
-    return { path };
+    if (!opened) {
+      return { ok: false, path: filePath, error: `Nao foi possivel abrir o arquivo: ${filePath}` };
+    }
+    return { ok: true, path: filePath };
   });
 
   ipcMain.handle(IPC.providersList, (): CustomProviderView[] =>

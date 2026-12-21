@@ -3239,11 +3239,20 @@ async function restoreDefaultApiKeysFromUi(): Promise<void> {
 }
 
 async function openProvidersFileFromUi(): Promise<void> {
+  const errorEl = byId<HTMLElement>('api-key-add-error');
+  errorEl.hidden = true;
+  errorEl.textContent = '';
   try {
     const result = await api.openProvidersFile();
+    if (!result.ok) {
+      errorEl.textContent = result.error ?? 'Não foi possível abrir o providers.json.';
+      errorEl.hidden = false;
+      return;
+    }
     showToast(`Editando ${result.path}`);
   } catch (error) {
-    toast(error instanceof Error ? error.message : String(error));
+    errorEl.textContent = error instanceof Error ? error.message : String(error);
+    errorEl.hidden = false;
   }
 }
 

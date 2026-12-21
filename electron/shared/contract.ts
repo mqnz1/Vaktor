@@ -613,7 +613,7 @@ export interface VaktorApi {
   listApiKeys(): Promise<ApiKeyEntry[]>;
   saveApiKeys(entries: ApiKeyEntry[]): Promise<AppInfo>;
   restoreDefaultApiKeys(): Promise<AppInfo>;
-  openProvidersFile(): Promise<{ path: string }>;
+  openProvidersFile(): Promise<{ ok: boolean; path: string; error?: string }>;
   listCustomProviders(): Promise<CustomProviderView[]>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
