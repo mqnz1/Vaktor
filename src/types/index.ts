@@ -253,6 +253,8 @@ export interface RouterResponse {
   estimatedCostUsd: number;
   reasoning?: string;
   reasoningParts?: ReasoningPart[];
+  /** Motivo de término informado pelo provedor (ex.: `stop`, `length`). */
+  finishReason?: string;
   /** Tokens de raciocínio cobrados pelo provedor (quando informado). */
   reasoningTokens?: number;
   passes?: number;

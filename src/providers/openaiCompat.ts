@@ -143,6 +143,7 @@ export async function readStream(
   content: string;
   reasoning: string;
   usage: Record<string, unknown> | undefined;
+  finishReason: string | undefined;
 }> {
   const reader = res.body?.getReader();
   if (!reader) throw new Error('Streaming sem corpo (body ausente)');
@@ -152,6 +153,7 @@ export async function readStream(
   let content = '';
   let reasoning = '';
   let usage: Record<string, unknown> | undefined;
+  let finishReason: string | undefined;
 
   for (;;) {
     const { done, value } = await reader.read();
@@ -207,6 +209,8 @@ export async function readStream(
         }
         const choices = chunk['choices'];
         if (!Array.isArray(choices) || choices.length === 0) continue;
+        const choiceFinish = asRecord(choices[0])['finish_reason'];
+        if (typeof choiceFinish === 'string' && choiceFinish.length > 0) finishReason = choiceFinish;
         const delta = asRecord(asRecord(choices[0])['delta']);
 
         const text = contentText(delta['content']);
@@ -227,7 +231,7 @@ export async function readStream(
     if (finished) break;
   }
 
-  return { content, reasoning, usage };
+  return { content, reasoning, usage, finishReason };
 }
 
 export async function sendOpenAiCompatible(
@@ -316,6 +320,7 @@ export async function sendOpenAiCompatible(
     let content = '';
     let reasoning: string | undefined;
     let usage: Record<string, unknown> = {};
+    let finishReason: string | undefined;
 
     if (wantsStream) {
       const contentType = response.headers?.get('content-type') ?? '';
@@ -332,6 +337,7 @@ export async function sendOpenAiCompatible(
       content = streamed.content;
       reasoning = streamed.reasoning.trim().length > 0 ? streamed.reasoning : undefined;
       usage = streamed.usage ?? {};
+      finishReason = streamed.finishReason;
     } else {
       const raw = await response.text();
       let data: Record<string, unknown>;
@@ -365,6 +371,8 @@ export async function sendOpenAiCompatible(
       content = contentText(message['content']);
       usage = asRecord(data['usage']);
       reasoning = extractReasoning(data);
+      const choiceFinish = asRecord(choices[0])['finish_reason'];
+      if (typeof choiceFinish === 'string' && choiceFinish.length > 0) finishReason = choiceFinish;
     }
 
     const inputTokens =
@@ -386,6 +394,7 @@ export async function sendOpenAiCompatible(
       estimatedCostUsd: 0,
       ...(reasoning ? { reasoning } : {}),
       ...(reasoningTokens ? { reasoningTokens } : {}),
+      ...(finishReason ? { finishReason } : {}),
     };
   } catch (error) {
     if (error instanceof OpenAiCompatError) throw error;

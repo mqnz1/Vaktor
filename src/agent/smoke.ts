@@ -33,10 +33,12 @@ import { formatProviderHttpError } from '../providers/extract.js';
 import { classifyAgentError } from './errors.js';
 import { readStream, toOpenAiMessages } from '../providers/openaiCompat.js';
 import {
+  clearCustomProviderPoolCooldowns,
   deleteCustomProviderByRef,
   loadCustomProviders,
   saveCustomProvider,
   sendToCustomProvider,
+  testCustomProviderPoolKeys,
   updateCustomProviderApiKey,
   updateCustomProviderPool,
 } from '../providers/custom.js';
@@ -1698,6 +1700,107 @@ async function main(): Promise<void> {
           externalId !== undefined
           && updateCustomProviderPool(String(externalId), keys101).apiKeys.length === 101);
       } finally {
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
+    }
+
+    // 36. rotacao real com cooldown, retry 200-length e teste de pool sem vazar chaves
+    {
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-rotation-test.json');
+      const originalFetch = globalThis.fetch;
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'Rotacao',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_rotkey001',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        updateCustomProviderPool(saved.id, [
+          'gm_live_rotkey001',
+          'gm_live_rotkey002',
+          'gm_live_rotkey003',
+        ]);
+        const cfg = loadCustomProviders().find(item => item.id === saved.id);
+        const messages: ChatMessage[] = [{ role: 'user', content: 'oi', timestamp: 1 }];
+        const authOf = (init?: RequestInit): string => {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          return headers['Authorization'] ?? '';
+        };
+        if (cfg) {
+          const auths: string[] = [];
+          globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+            const auth = authOf(init);
+            auths.push(auth);
+            if (auth.includes('rotkey001')) {
+              return new Response('{"error":{"message":"bad key"}}', { status: 401, headers: { 'content-type': 'application/json' } });
+            }
+            if (auth.includes('rotkey002')) {
+              return new Response('{"error":{"message":"slow down"}}', { status: 429, headers: { 'content-type': 'application/json' } });
+            }
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: 'ok rotacao' }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 1, completion_tokens: 1 },
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }) as typeof fetch;
+          const first = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, cfg);
+          check('36.1 rotaciona 401 depois 429 ate 200 em pool de 3 chaves',
+            first.text === 'ok rotacao' && auths.length === 3);
+          const second = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, cfg);
+          check('36.2 cooldown pula as chaves falhadas na requisicao seguinte',
+            second.text === 'ok rotacao' && auths.length === 4 && auths[3]?.includes('rotkey003') === true);
+          clearCustomProviderPoolCooldowns(saved.id);
+          const third = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, cfg);
+          check('36.3 limpar o cooldown volta a comecar pela primeira chave',
+            third.text === 'ok rotacao' && auths.length === 7 && auths[4]?.includes('rotkey001') === true);
+          clearCustomProviderPoolCooldowns(saved.id);
+          globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+            const auth = authOf(init);
+            if (auth.includes('rotkey001')) {
+              return new Response(JSON.stringify({
+                choices: [{ message: { content: null }, finish_reason: 'length' }],
+                usage: { prompt_tokens: 1, completion_tokens: 1 },
+              }), { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            if (auth.includes('rotkey002')) {
+              return new Response('{"error":{"message":"slow down"}}', { status: 429, headers: { 'content-type': 'application/json' } });
+            }
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: 'ok length' }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 1, completion_tokens: 1 },
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }) as typeof fetch;
+          const afterLength = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, cfg);
+          check('36.4 200 sem content com finish_reason length tenta a proxima chave',
+            afterLength.text === 'ok length');
+        }
+        globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+          const auth = authOf(init);
+          if (auth.includes('poolgood')) {
+            return new Response('{"data":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (auth.includes('poolbad401')) {
+            return new Response('{"error":{"message":"bad"}}', { status: 401, headers: { 'content-type': 'application/json' } });
+          }
+          if (auth.includes('poolbad429')) {
+            return new Response('{"error":{"message":"slow"}}', { status: 429, headers: { 'content-type': 'application/json' } });
+          }
+          throw new TypeError('network down');
+        }) as typeof fetch;
+        const testKeys = ['gm_live_poolgood001', 'gm_live_poolbad401', 'gm_live_poolgood002', 'gm_live_poolbad429', 'gm_live_poolneterr'];
+        const testResult = await testCustomProviderPoolKeys('https://example.invalid/v1', testKeys);
+        check('36.5 teste de pool separa validas de invalidas (401/429/rede)',
+          testResult.validIndexes.join(',') === '0,2'
+          && testResult.invalid.map(item => item.status).join(',') === '401,429,0');
+        check('36.6 resultado do teste nao expoe nenhuma chave',
+          !testKeys.some(key => JSON.stringify(testResult).includes(key)));
+      } finally {
+        globalThis.fetch = originalFetch;
         if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
         else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
       }

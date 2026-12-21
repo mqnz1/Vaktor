@@ -33,6 +33,7 @@ import {
   readCustomProvidersFile,
   refreshCustomProviderModels,
   syncCustomProviderRegistry,
+  testCustomProviderPoolKeys,
   updateCustomProviderApiKey,
   updateCustomProviderPool,
   type CustomProviderConfig,
@@ -2209,6 +2210,34 @@ function registerIpc(): void {
       return { ok: true };
     } catch (error) {
       return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+    }
+  });
+
+  ipcMain.handle(IPC.providerPoolTest, async (_event, ref: unknown, apiKeys: unknown) => {
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
+    if (
+      !refText
+      || !Array.isArray(apiKeys)
+      || apiKeys.length > 1000
+      || !apiKeys.every(item => typeof item === 'string' && item.length <= 512)
+    ) {
+      return { ok: false, validIndexes: [], invalid: [], error: 'Requisição inválida.' };
+    }
+    const provider = loadCustomProviders().find(item =>
+      item.id === refText || (item.externalId !== undefined && String(item.externalId) === refText));
+    if (!provider) {
+      return { ok: false, validIndexes: [], invalid: [], error: 'Provedor personalizado não encontrado.' };
+    }
+    try {
+      const result = await testCustomProviderPoolKeys(provider.baseUrl, apiKeys as string[]);
+      return { ok: true, validIndexes: result.validIndexes, invalid: result.invalid };
+    } catch (error) {
+      return {
+        ok: false,
+        validIndexes: [],
+        invalid: [],
+        error: redactSecrets(error instanceof Error ? error.message : String(error)),
+      };
     }
   });
 

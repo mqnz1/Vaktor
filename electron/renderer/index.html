@@ -206,7 +206,10 @@
             spellcheck="false"
           ></textarea>
           <div class="settings-hint" id="api-pool-count"></div>
+          <div class="settings-hint" id="api-pool-test-status" hidden></div>
           <div class="api-pool-actions">
+            <button class="button" id="api-pool-test" type="button">Testar pool</button>
+            <button class="button danger" id="api-pool-remove-invalid" type="button" hidden>Remover inválidas</button>
             <button class="button" id="api-pool-cancel" type="button">Cancelar</button>
             <button class="button primary" id="api-pool-save" type="button">Salvar pool</button>
           </div>

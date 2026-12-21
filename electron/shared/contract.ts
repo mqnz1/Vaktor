@@ -520,6 +520,7 @@ export const IPC = {
   providersList: 'vaktor:providers-list',
   providerKeyUpdate: 'vaktor:provider-key-update',
   providerPoolUpdate: 'vaktor:provider-pool-update',
+  providerPoolTest: 'vaktor:provider-pool-test',
   providerRemove: 'vaktor:provider-remove',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
@@ -622,6 +623,12 @@ export interface VaktorApi {
   listCustomProviders(): Promise<CustomProviderView[]>;
   updateCustomProviderKey(id: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
   updateCustomProviderPool(id: string, apiKeys: string[]): Promise<{ ok: boolean; error?: string }>;
+  testCustomProviderPool(id: string, apiKeys: string[]): Promise<{
+    ok: boolean;
+    validIndexes: number[];
+    invalid: Array<{ index: number; status: number }>;
+    error?: string;
+  }>;
   removeCustomProvider(id: string): Promise<{ ok: boolean; error?: string }>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;

@@ -451,6 +451,7 @@ export function updateCustomProviderApiKey(ref: string, apiKey: string): CustomP
   };
   saveCustomProviders(providers.map(item => (item.id === existing.id ? updated : item)));
   syncCustomProviderRegistry();
+  clearCustomProviderPoolCooldowns(existing.id);
   return updated;
 }
 
@@ -483,7 +484,54 @@ export function updateCustomProviderPool(ref: string, apiKeys: string[]): Custom
   };
   saveCustomProviders(providers.map(item => (item.id === existing.id ? updated : item)));
   syncCustomProviderRegistry();
+  clearCustomProviderPoolCooldowns(existing.id);
   return updated;
+}
+
+export interface CustomProviderPoolTestResult {
+  validIndexes: number[];
+  invalid: Array<{ index: number; status: number }>;
+}
+
+/**
+ * Valida cada chave do pool com `GET /models` (sem gastar créditos de chat),
+ * concorrência 5 e timeout de 5s por chave. O retorno usa apenas índices e
+ * status HTTP — nenhuma chave é incluída no resultado.
+ */
+export async function testCustomProviderPoolKeys(
+  baseUrl: string,
+  keys: readonly string[],
+): Promise<CustomProviderPoolTestResult> {
+  const root = baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  const url = `${root}/models`;
+  const statuses = new Array<number>(keys.length).fill(0);
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= keys.length) return;
+      try {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${keys[index]}` },
+          signal: AbortSignal.timeout(5_000),
+        });
+        statuses[index] = response.status;
+        await response.body?.cancel().catch(() => undefined);
+      } catch {
+        statuses[index] = 0;
+      }
+    }
+  };
+  const workers = Array.from({ length: Math.min(5, keys.length) }, () => worker());
+  await Promise.all(workers);
+  const validIndexes: number[] = [];
+  const invalid: Array<{ index: number; status: number }> = [];
+  statuses.forEach((status, index) => {
+    if (status === 200) validIndexes.push(index);
+    else invalid.push({ index, status });
+  });
+  return { validIndexes, invalid };
 }
 
 /** Remove o provedor pela ref (id `custom:...` ou id externo numérico). */
@@ -814,6 +862,37 @@ async function sendToAnthropic(
   }
 }
 
+const customPoolRotation = new Map<string, number>();
+const customKeyCooldowns = new Map<string, number>();
+
+function cooldownMapKey(providerId: string, apiKey: string): string {
+  return `${providerId}\u0000${apiKey}`;
+}
+
+function applyKeyCooldown(
+  providerId: string,
+  apiKey: string,
+  status: number | undefined,
+  retryAfterMs: number | undefined,
+): void {
+  let durationMs = 0;
+  if (status === 401 || status === 403) durationMs = 30 * 60_000;
+  else if (status === 402) durationMs = 15 * 60_000;
+  else if (status === 429) durationMs = Math.max(60_000, retryAfterMs ?? 0);
+  if (durationMs > 0) {
+    customKeyCooldowns.set(cooldownMapKey(providerId, apiKey), Date.now() + durationMs);
+  }
+}
+
+/** Limpa o cooldown das chaves do provedor (chamado ao salvar pool/chave). */
+export function clearCustomProviderPoolCooldowns(providerId: string): void {
+  const prefix = `${providerId}\u0000`;
+  for (const mapKey of [...customKeyCooldowns.keys()]) {
+    if (mapKey.startsWith(prefix)) customKeyCooldowns.delete(mapKey);
+  }
+  customPoolRotation.delete(providerId);
+}
+
 export async function sendToCustomProvider(
   messages: ChatMessage[],
   modelId: string,
@@ -829,12 +908,22 @@ export async function sendToCustomProvider(
   const poolKeys = provider.apiKeys && provider.apiKeys.length > 0
     ? provider.apiKeys
     : [provider.apiKey].filter(Boolean);
-  const start = poolKeys.length > 1
-    ? (customPoolRotation.get(provider.id) ?? 0) % poolKeys.length
+  const now = Date.now();
+  const available = poolKeys.filter(key => (customKeyCooldowns.get(cooldownMapKey(provider.id, key)) ?? 0) <= now);
+  const cooled = poolKeys
+    .filter(key => !available.includes(key))
+    .sort((a, b) =>
+      (customKeyCooldowns.get(cooldownMapKey(provider.id, a)) ?? 0)
+      - (customKeyCooldowns.get(cooldownMapKey(provider.id, b)) ?? 0));
+  const ordered = [...available, ...cooled];
+  const start = ordered.length > 1
+    ? (customPoolRotation.get(provider.id) ?? 0) % ordered.length
     : 0;
+  const failureStatuses: number[] = [];
   let lastError: unknown;
-  for (let attempt = 0; attempt < poolKeys.length; attempt += 1) {
-    const key = poolKeys[(start + attempt) % poolKeys.length]!;
+  for (let attempt = 0; attempt < ordered.length; attempt += 1) {
+    const keyIndex = (start + attempt) % ordered.length;
+    const key = ordered[keyIndex]!;
     try {
       const response = await sendOpenAiCompatible(
         messages,
@@ -858,26 +947,46 @@ export async function sendToCustomProvider(
           ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
         },
       );
-      if (poolKeys.length > 1) {
-        customPoolRotation.set(provider.id, (start + attempt + 1) % poolKeys.length);
+      const emptyLength = response.text.trim().length === 0 && response.finishReason === 'length';
+      if (emptyLength && attempt < ordered.length - 1 && poolKeys.length > 1) {
+        opts?.onKeyRotation?.({
+          provider: provider.name,
+          reason: '200 sem content (length)',
+          position: attempt + 1,
+          total: ordered.length,
+        });
+        continue;
+      }
+      if (ordered.length > 1) {
+        customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
       }
       return response;
     } catch (error) {
       lastError = error;
       const status = error instanceof OpenAiCompatError ? error.status : undefined;
       const committed = error instanceof OpenAiCompatError && error.streamCommitted;
-      const rotate = status === 401 || status === 402 || status === 429;
-      if (!rotate || committed || attempt === poolKeys.length - 1) throw error;
-      customPoolRotation.set(provider.id, (start + attempt + 1) % poolKeys.length);
+      const rotate = status === 401 || status === 402 || status === 403 || status === 429;
+      if (!rotate || committed) throw error;
+      if (status !== undefined) failureStatuses.push(status);
+      applyKeyCooldown(
+        provider.id,
+        key,
+        status,
+        error instanceof OpenAiCompatError ? error.retryAfterMs : undefined,
+      );
+      if (attempt === ordered.length - 1) break;
+      customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
       opts?.onKeyRotation?.({
         provider: provider.name,
         reason: `HTTP ${status}`,
         position: attempt + 1,
-        total: poolKeys.length,
+        total: ordered.length,
       });
     }
   }
+  if (poolKeys.length > 1 && failureStatuses.length > 0) {
+    const summary = [...new Set(failureStatuses)].sort().join('/');
+    throw new Error(`Todas as chaves testadas no pool falharam (HTTP ${summary}).`);
+  }
   throw lastError;
 }
-
-const customPoolRotation = new Map<string, number>();
