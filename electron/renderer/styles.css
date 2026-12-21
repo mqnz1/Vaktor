@@ -1540,10 +1540,10 @@ html[data-platform="win32"] .titlebar {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border: 1px solid #232329;
+  border: 1px solid #202024;
   border-radius: 10px;
   padding: 9px 11px;
-  background: rgba(255, 255, 255, 0.02);
+  background: #101012;
 }
 
 .custom-provider-top {
@@ -1566,8 +1566,23 @@ html[data-platform="win32"] .titlebar {
   gap: 4px;
 }
 
+.custom-provider-key,
+.custom-provider-remove {
+  opacity: 0.55;
+}
+
+.custom-provider-remove:hover {
+  opacity: 1;
+  color: var(--danger);
+}
+
+.custom-provider-key:hover {
+  opacity: 1;
+  color: #ffffff;
+}
+
 .custom-provider-confirm-label {
-  color: #8b949e;
+  color: #66666c;
   font-size: 11px;
 }
 
@@ -1617,7 +1632,7 @@ html[data-platform="win32"] .titlebar {
 }
 
 .custom-provider-meta {
-  color: #8b949e;
+  color: #66666c;
   font-family: var(--mono);
   font-size: 10.5px;
   overflow: hidden;
@@ -1627,7 +1642,7 @@ html[data-platform="win32"] .titlebar {
 
 .custom-provider-status {
   flex: 0 0 auto;
-  color: #8b949e;
+  color: #66666c;
   font-family: var(--mono);
   font-size: 10.5px;
 }
