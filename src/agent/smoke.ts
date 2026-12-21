@@ -26,7 +26,7 @@ import { CreditManager } from '../router/creditManager.js';
 import { loadConfig } from '../config/env.js';
 import { listFreeModels } from '../providers/catalog.js';
 import { ECHO_MODELS } from '../providers/echo.js';
-import { formatToolResult, parseToolCalls } from './protocol.js';
+import { dsmlCallToOpenAi, formatToolResult, parseToolCalls } from './protocol.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../text/sanitize.js';
 import { deriveStatusFromReasoning, formatProgressStatus, readStatusTags, stripStatusTags } from '../text/status.js';
 
@@ -631,6 +631,33 @@ async function main(): Promise<void> {
       check('16.1 variante DSML espaçada', parsed.calls.length === 1 && parsed.calls[0]?.name === 'list_dir');
       check('16.2 argumento preservado', parsed.calls[0]?.args['path'] === '.');
       check('16.3 rest vazio', parsed.rest === '');
+    }
+
+    // 31. DSML exact example (Token Harbor/GenMagic fullwidth)
+    {
+      const fw = String.fromCharCode(0xff5c);
+      const open = '<' + fw + fw + 'DSML' + fw + fw;
+      const close = '</' + fw + fw + 'DSML' + fw + fw;
+      const raw = [
+        open + ' calls>',
+        open + ' invoke name="list_files">',
+        open + ' parameter name="path" string="true">.' + close + ' parameter>',
+        open + ' parameter name="depth" string="false">2' + close + ' parameter>',
+        close + ' invoke>',
+        open + ' invoke name="search_code">',
+        open + ' parameter name="query" string="true">hacking.py' + close + ' parameter>',
+        open + ' parameter name="glob" string="true">**/*' + close + ' parameter>',
+        open + ' parameter name="maxResults" string="false">20' + close + ' parameter>',
+        close + ' invoke>',
+        close + ' calls>',
+      ].join('\n');
+      const parsed = parseToolCalls(raw);
+      check('31.1 DSML fullwidth extrai list_files com tipos', parsed.calls.length === 2 && parsed.calls[0]?.name === 'list_files' && parsed.calls[0]?.args['path'] === '.' && parsed.calls[0]?.args['depth'] === 2);
+      check('31.2 DSML fullwidth extrai search_code com tipos', parsed.calls[1]?.name === 'search_code' && parsed.calls[1]?.args['query'] === 'hacking.py' && parsed.calls[1]?.args['glob'] === '**/*' && parsed.calls[1]?.args['maxResults'] === 20);
+      check('31.3 DSML gera ids estaveis', !!parsed.calls[0]?.id?.startsWith('call_dsml_') && !!parsed.calls[1]?.id?.startsWith('call_dsml_'));
+      check('31.4 streaming parcial nao vaza DSML', !stripToolCallMarkup('texto ' + open + ' calls>').includes('DSML'));
+      const openAi = dsmlCallToOpenAi({ name: 'list_files', args: { path: '.', depth: 2 } });
+      check('31.5 normaliza para OpenAI tool_call', openAi.type === 'function' && openAi.function.name === 'list_files' && JSON.parse(openAi.function.arguments)['depth'] === 2);
     }
 
     // 17. tool call emitida como JSON cru, sem <tool_call>

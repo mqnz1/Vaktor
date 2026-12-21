@@ -1035,7 +1035,7 @@ export async function runAgent(
 
     // Separa leituras (podem rodar em paralelo) de escritas e ferramentas
     // seriais (ordem no disco, confirmação ou estado compartilhado).
-    const runnable: Array<{ name: string; args: Record<string, unknown>; serial: boolean }> = [];
+    const runnable: Array<{ id?: string | undefined; name: string; args: Record<string, unknown>; serial: boolean }> = [];
     const batchKeys = new Set<string>();
     let stuckTool: string | null = null;
     for (const call of parsed.calls) {
@@ -1064,6 +1064,7 @@ export async function runAgent(
       toolCalls += 1;
       const spec = toolset.find(tool => tool.name === call.name);
       runnable.push({
+        id: call.id,
         name: call.name,
         args: call.args,
         serial: spec?.destructive === true || spec?.serial === true,
@@ -1081,7 +1082,7 @@ export async function runAgent(
     }
 
     const recordResult = (
-      call: { name: string; args: Record<string, unknown> },
+      call: { id?: string | undefined; name: string; args: Record<string, unknown> },
       result: Awaited<ReturnType<typeof executeTool>>,
     ): void => {
       traces.push({ name: call.name, args: call.args, ok: result.ok });
@@ -1103,9 +1104,11 @@ export async function runAgent(
         ...(result.meta ? { meta: result.meta } : {}),
       });
       messages.push({
-        role: 'user',
+        role: 'tool',
         content: formatToolResult(call.name, result, call.args),
         timestamp: Date.now(),
+        toolCallId: call.id,
+        name: call.name,
       });
       compactHistory();
     };

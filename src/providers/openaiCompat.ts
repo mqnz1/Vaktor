@@ -260,6 +260,7 @@ export async function sendOpenAiCompatible(
         ? { reasoning: { effort: opts.variant ?? opts.effort } }
         : { reasoning_effort: opts.variant ?? opts.effort }
       : {}),
+    tool_choice: 'auto',
     ...(config.extraBody ?? {}),
     ...(wantsStream ? { stream: true, stream_options: { include_usage: true } } : {}),
   };

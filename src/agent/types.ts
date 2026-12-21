@@ -41,6 +41,7 @@ export interface PendingConfirm {
 }
 
 export interface ToolTrace {
+  id?: string;
   name: string;
   args: Record<string, unknown>;
   ok: boolean;

@@ -12,6 +12,7 @@ import { redactSecretText } from '../text/sanitize.js';
 import { getTool } from '../tools/index.js';
 
 export interface ParsedToolCall {
+  id?: string;
   name: string;
   args: Record<string, unknown>;
   raw: string;
@@ -62,10 +63,12 @@ function removeSpans(text: string, spans: readonly Span[]): string {
 }
 
 function normalizeDsml(text: string): string {
+  // Token Harbor/GenMagic (DeepSeek, MiMo, familia Muse) emitem DSML com
+  // barras fullwidth U+FF5C repetidas ou simples, com ou sem espacos.
+  // Normaliza qualquer variante para o dialeto ASCII canonico antes
+  // de extrair invokes/parameters.
   return text
-    // Aceita <|DSML|, < | DSM | e as variantes com pipes duplicados que
-    // aparecem quando o modelo mistura dialetos.
-    .replace(/<\s*(\/?)\s*\|\s*(?:\|\s*)?DSM(?:L)?\s*\|\s*(?:\|\s*)?/gi, (_match, slash: string) =>
+    .replace(/<\s*(\/?)\s*[｜|]+\s*(?:\|\s*)*DSM(?:L)?\s*[｜|]+\s*(?:\|\s*)?/gi, (_match, slash: string) =>
       slash ? '</|DSML|' : '<|DSML|',
     )
     .replace(
@@ -76,6 +79,71 @@ function normalizeDsml(text: string): string {
       /<\/\|DSML\|\s*(?:tool[\s_-]?calls?|calls?|tools?|function[\s_-]?calls?)\s*>/gi,
       '</|DSML|tool_calls>',
     );
+}
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, '&');
+}
+
+function convertDsmlParamValue(raw: string, stringFlag: string | undefined): unknown {
+  const trimmed = raw.trim();
+  if (stringFlag !== undefined) {
+    if (stringFlag.toLowerCase() === 'true') return decodeXmlEntities(raw);
+    if (trimmed === 'null') return null;
+    if (trimmed === 'true') return true;
+    if (trimmed === 'false') return false;
+    if (/^-?\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isSafeInteger(num) ? num : trimmed;
+    }
+    if (/^-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : trimmed;
+    }
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      return decodeXmlEntities(raw);
+    }
+  }
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed === 'null') return null;
+  if (/^-?\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return Number.isSafeInteger(num) ? num : decodeXmlEntities(raw);
+  }
+  if (/^-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : decodeXmlEntities(raw);
+  }
+  return decodeXmlEntities(raw);
+}
+
+let dsmlCallCounter = 0;
+
+/** Converte uma chamada DSML para o formato OpenAI-compatible. */
+export function dsmlCallToOpenAi(call: { name: string; args: Record<string, unknown> }): {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+} {
+  dsmlCallCounter += 1;
+  let hash = 0;
+  const seed = `${call.name}:${JSON.stringify(call.args)}`;
+  for (let i = 0; i < seed.length; i += 1) hash = ((hash * 31) + seed.charCodeAt(i)) >>> 0;
+  return {
+    id: `call_dsml_${dsmlCallCounter}_${hash.toString(36)}`,
+    type: 'function',
+    function: { name: call.name, arguments: JSON.stringify(call.args) },
+  };
 }
 
 // Alguns modelos aninham os argumentos em {"args": {...}} mesmo no DSML.
@@ -254,6 +322,7 @@ function parseBareJsonCalls(
     }
 
     calls.push({
+      id: `call_${calls.length + 1}`,
       name: trimmedName,
       args,
       raw: text.slice(start, extracted.end),
@@ -286,21 +355,11 @@ function parseDsmlCalls(text: string): { calls: ParsedToolCall[]; errors: string
     for (const param of (match[2] ?? '').matchAll(DSML_PARAM_RE)) {
       const paramName = (param[1] ?? '').trim();
       if (paramName.length === 0) continue;
-      const isString = (param[2] ?? 'false').toLowerCase() === 'true';
-      const value = param[3] ?? '';
-      if (isString) {
-        params[paramName] = value;
-        continue;
-      }
-      try {
-        params[paramName] = JSON.parse(value.trim());
-      } catch {
-        params[paramName] = value;
-      }
+      params[paramName] = convertDsmlParamValue(param[3] ?? '', param[2]);
     }
 
     const args = unwrapArgs(params) ?? params;
-    calls.push({ name, args, raw });
+    calls.push({ id: dsmlCallToOpenAi({ name, args }).id, name, args, raw });
   }
 
   if (calls.length === 0 && /<\|DSML\|tool_calls>/i.test(text)) {
@@ -350,6 +409,7 @@ export function parseToolCalls(text: string): ParsedResponse {
     }
 
     calls.push({
+      id: `call_${calls.length + 1}`,
       name,
       args,
       raw,
@@ -394,6 +454,7 @@ export function parseToolCalls(text: string): ParsedResponse {
     }
 
     calls.push({
+      id: `call_${calls.length + 1}`,
       name,
       args,
       raw: normalized.slice(match.index ?? 0, extracted.end),

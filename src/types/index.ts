@@ -38,6 +38,8 @@ export interface ChatMessage {
   image?: Record<string, unknown>; // Bloco de imagem (para visão)
   /** Imagens anexadas pelo usuário (multimodal). */
   images?: ChatImage[];
+  toolCallId?: string | undefined;
+  name?: string;
 }
 
 // Comando que o agente pode executar. A allowlist nunca é montada a partir

@@ -72,10 +72,10 @@ function protectBlocks(source: string): { text: string; blocks: string[] } {
 }
 
 const TOOL_BLOCK_RE = /```(?:[a-zA-Z0-9_-]+)?[ \t]*(?:\r?\n[ \t]*)?\s*<tool_call[^>]*>[\s\S]*?<\/tool_call>\s*```|<tool_call[^>]*>[\s\S]*?<\/tool_call>/gi;
-const DSML_BLOCK_RE = /<\|DSML\|tool_calls>[\s\S]*?<\/\|DSML\|tool_calls>/gi;
+const DSML_BLOCK_RE = /<[｜|]+\s*DSML\s*[｜|]+\s*(?:tool[\s_-]?calls?|calls|tools|function[\s_-]?calls?)\s*>[\s\S]*?<\/[｜|]+\s*DSML\s*[｜|]+\s*(?:tool[\s_-]?calls?|calls|tools|function[\s_-]?calls?)\s*>/gi;
 const TOOL_TAG_LEFTOVER_RE = /<\/tool_call[^>]*>/gi;
-const DSML_TAG_LEFTOVER_RE = /<\/\|DSML\|[^>\r\n]*>/gi;
-const TOOL_OPENERS = ['<tool_call', '<|dsml|tool_calls', '<|dsml|invoke', '<|dsml|parameter'] as const;
+const DSML_TAG_LEFTOVER_RE = /<\/?[｜|]+\s*DSML\s*[｜|]+[^>\r\n]*>/gi;
+const TOOL_OPENERS = ['<tool_call', '<|dsml|', '<｜dsml｜', '<|dsml', '<｜dsml'] as const;
 
 /**
  * Remove blocos de tool call do texto exibido. Também esconde um bloco ainda
