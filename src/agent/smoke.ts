@@ -36,7 +36,9 @@ import {
   deleteCustomProviderByRef,
   loadCustomProviders,
   saveCustomProvider,
+  sendToCustomProvider,
   updateCustomProviderApiKey,
+  updateCustomProviderPool,
 } from '../providers/custom.js';
 
 let failures = 0;
@@ -1589,6 +1591,77 @@ async function main(): Promise<void> {
         check('33.6 remover inexistente retorna false',
           deleteCustomProviderByRef(saved.id) === false);
       } finally {
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
+    }
+
+    // 34. pool de chaves customizado salva, sincroniza e rotaciona em 401/402/429
+    {
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-pool-test.json');
+      const originalFetch = globalThis.fetch;
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'Pool Custom',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_firstkey111',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        const pooled = updateCustomProviderPool(saved.id, [
+          'gm_live_firstkey111',
+          ' gm_live_secondkey222 ',
+          'gm_live_firstkey111',
+          '',
+        ]);
+        check('34.1 pool limpa duplicatas e vazias',
+          pooled.apiKeys.length === 2 && pooled.apiKeys[1] === 'gm_live_secondkey222');
+        check('34.2 apiKey sincronizada com a primeira do pool',
+          pooled.apiKey === 'gm_live_firstkey111');
+        check('34.3 pool preserva demais campos',
+          pooled.name === 'Pool Custom'
+          && pooled.chatApi === 'https://example.invalid/v1/chat/completions'
+          && pooled.models.join(',') === 'modelo-a');
+
+        const providerConfig = loadCustomProviders().find(item => item.id === saved.id);
+        check('34.4 pool persistido recarrega as duas chaves',
+          providerConfig !== undefined && providerConfig.apiKeys.length === 2);
+        if (providerConfig) {
+          let calls = 0;
+          let failStatus = 401;
+          const authorizations: string[] = [];
+          globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+            calls += 1;
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            authorizations.push(headers['Authorization'] ?? '');
+            if (calls % 2 === 1) {
+              return new Response('{"error":{"message":"nope"}}', {
+                status: failStatus,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: 'ok do pool' } }],
+              usage: { prompt_tokens: 1, completion_tokens: 1 },
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }) as typeof fetch;
+          const messages: ChatMessage[] = [{ role: 'user', content: 'oi', timestamp: 1 }];
+          const rotated401 = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, providerConfig);
+          check('34.5 rotaciona para a proxima chave apos 401',
+            rotated401.text === 'ok do pool'
+            && calls === 2
+            && authorizations[1]?.includes('gm_live_secondkey222') === true);
+          failStatus = 429;
+          const rotated429 = await sendToCustomProvider(messages, 'modelo-a', 64, undefined, 0.2, undefined, providerConfig);
+          check('34.6 rotaciona para a proxima chave apos 429',
+            rotated429.text === 'ok do pool' && calls === 4);
+        }
+      } finally {
+        globalThis.fetch = originalFetch;
         if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
         else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
       }

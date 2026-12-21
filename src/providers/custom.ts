@@ -19,7 +19,7 @@ import {
   unregisterCustomProviderCatalog,
   type CatalogModel,
 } from './registry.js';
-import { sendOpenAiCompatible } from './openaiCompat.js';
+import { OpenAiCompatError, sendOpenAiCompatible } from './openaiCompat.js';
 import { formatProviderHttpError, redactSecrets } from './extract.js';
 import { decryptProviderSecret, encryptProviderSecret } from './secretCipher.js';
 import { withTimeout, type ProviderCallOpts } from './http.js';
@@ -454,6 +454,38 @@ export function updateCustomProviderApiKey(ref: string, apiKey: string): CustomP
   return updated;
 }
 
+/**
+ * Salva o pool de chaves do provedor (uma por item): limpa vazias/duplicatas,
+ * sincroniza `apiKey` com a primeira chave (compatibilidade legada) e
+ * preserva todos os demais campos pela gravação atômica existente.
+ */
+export function updateCustomProviderPool(ref: string, apiKeys: string[]): CustomProviderConfig {
+  const cleaned: string[] = [];
+  for (const raw of apiKeys) {
+    const key = typeof raw === 'string' ? raw.trim() : '';
+    if (!key || cleaned.includes(key)) continue;
+    if (/\s/.test(key) || key.length < 8) {
+      throw new Error('Pool contém chave inválida: cada chave precisa ter ao menos 8 caracteres, sem espaços.');
+    }
+    cleaned.push(key);
+  }
+  if (cleaned.length === 0) {
+    throw new Error('Informe ao menos uma chave no pool.');
+  }
+  const providers = loadCustomProviders();
+  const existing = findCustomProviderByRef(providers, ref);
+  if (!existing) throw new Error('Provedor personalizado não encontrado.');
+  const updated: CustomProviderConfig = {
+    ...existing,
+    apiKey: cleaned[0]!,
+    apiKeys: cleaned,
+    updatedAt: Date.now(),
+  };
+  saveCustomProviders(providers.map(item => (item.id === existing.id ? updated : item)));
+  syncCustomProviderRegistry();
+  return updated;
+}
+
 /** Remove o provedor pela ref (id `custom:...` ou id externo numérico). */
 export function deleteCustomProviderByRef(ref: string): boolean {
   const providers = loadCustomProviders();
@@ -794,26 +826,58 @@ export async function sendToCustomProvider(
   if (provider.type === 'anthropic') {
     return sendToAnthropic(messages, modelId, maxTokens, provider, temperature, opts);
   }
-  return sendOpenAiCompatible(
-    messages,
-    {
-      id: modelId,
-      name: modelId,
-      costPer1kTokensInput: DEFAULT_INPUT_COST,
-      costPer1kTokensOutput: DEFAULT_OUTPUT_COST,
-    },
-    maxTokens,
-    provider.apiKey,
-    thinking,
-    temperature,
-    opts,
-    {
-      baseUrl: provider.baseUrl,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      providerName: provider.name,
-      auth: 'bearer',
-      extraHeaders: provider.headers,
-      ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
-    },
-  );
+  const poolKeys = provider.apiKeys && provider.apiKeys.length > 0
+    ? provider.apiKeys
+    : [provider.apiKey].filter(Boolean);
+  const start = poolKeys.length > 1
+    ? (customPoolRotation.get(provider.id) ?? 0) % poolKeys.length
+    : 0;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < poolKeys.length; attempt += 1) {
+    const key = poolKeys[(start + attempt) % poolKeys.length]!;
+    try {
+      const response = await sendOpenAiCompatible(
+        messages,
+        {
+          id: modelId,
+          name: modelId,
+          costPer1kTokensInput: DEFAULT_INPUT_COST,
+          costPer1kTokensOutput: DEFAULT_OUTPUT_COST,
+        },
+        maxTokens,
+        key,
+        thinking,
+        temperature,
+        opts,
+        {
+          baseUrl: provider.baseUrl,
+          timeoutMs: REQUEST_TIMEOUT_MS,
+          providerName: provider.name,
+          auth: 'bearer',
+          extraHeaders: provider.headers,
+          ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
+        },
+      );
+      if (poolKeys.length > 1) {
+        customPoolRotation.set(provider.id, (start + attempt + 1) % poolKeys.length);
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      const status = error instanceof OpenAiCompatError ? error.status : undefined;
+      const committed = error instanceof OpenAiCompatError && error.streamCommitted;
+      const rotate = status === 401 || status === 402 || status === 429;
+      if (!rotate || committed || attempt === poolKeys.length - 1) throw error;
+      customPoolRotation.set(provider.id, (start + attempt + 1) % poolKeys.length);
+      opts?.onKeyRotation?.({
+        provider: provider.name,
+        reason: `HTTP ${status}`,
+        position: attempt + 1,
+        total: poolKeys.length,
+      });
+    }
+  }
+  throw lastError;
 }
+
+const customPoolRotation = new Map<string, number>();

@@ -34,6 +34,7 @@ import {
   refreshCustomProviderModels,
   syncCustomProviderRegistry,
   updateCustomProviderApiKey,
+  updateCustomProviderPool,
   type CustomProviderConfig,
 } from '../../src/providers/custom.js';
 import { setProviderSecretCipher } from '../../src/providers/secretCipher.js';
@@ -531,6 +532,7 @@ function customProviderView(provider: CustomProviderConfig): CustomProviderView 
     modelCount: provider.models.length,
     hasApiKey: Boolean(provider.apiKey),
     keyCount: provider.apiKeys.length > 0 ? provider.apiKeys.length : provider.apiKey ? 1 : 0,
+    apiKeys: provider.apiKeys.length > 0 ? [...provider.apiKeys] : provider.apiKey ? [provider.apiKey] : [],
     headerNames: Object.keys(provider.headers ?? {}),
   };
 }
@@ -2184,6 +2186,24 @@ function registerIpc(): void {
     }
     try {
       updateCustomProviderApiKey(ref, apiKey);
+      sendInfo();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+    }
+  });
+
+  ipcMain.handle(IPC.providerPoolUpdate, (_event, ref: unknown, apiKeys: unknown) => {
+    if (
+      typeof ref !== 'string'
+      || !Array.isArray(apiKeys)
+      || apiKeys.length > 50
+      || !apiKeys.every(item => typeof item === 'string' && item.length <= 512)
+    ) {
+      return { ok: false, error: 'Requisição inválida.' };
+    }
+    try {
+      updateCustomProviderPool(ref, apiKeys as string[]);
       sendInfo();
       return { ok: true };
     } catch (error) {

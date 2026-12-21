@@ -101,6 +101,8 @@ const api: VaktorApi = {
   listCustomProviders: () => ipcRenderer.invoke(IPC.providersList) as Promise<CustomProviderView[]>,
   updateCustomProviderKey: (id, apiKey) =>
     ipcRenderer.invoke(IPC.providerKeyUpdate, id, apiKey) as Promise<{ ok: boolean; error?: string }>,
+  updateCustomProviderPool: (id, apiKeys) =>
+    ipcRenderer.invoke(IPC.providerPoolUpdate, id, apiKeys) as Promise<{ ok: boolean; error?: string }>,
   removeCustomProvider: id =>
     ipcRenderer.invoke(IPC.providerRemove, id) as Promise<{ ok: boolean; error?: string }>,
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,

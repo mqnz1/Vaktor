@@ -437,6 +437,8 @@ export interface CustomProviderView {
   modelCount: number;
   hasApiKey: boolean;
   keyCount: number;
+  /** Chaves do pool para pré-preencher o modal Pool Keys (ação explícita do usuário). */
+  apiKeys: string[];
   headerNames: string[];
 }
 
@@ -517,6 +519,7 @@ export const IPC = {
   providersOpen: 'vaktor:providers-open',
   providersList: 'vaktor:providers-list',
   providerKeyUpdate: 'vaktor:provider-key-update',
+  providerPoolUpdate: 'vaktor:provider-pool-update',
   providerRemove: 'vaktor:provider-remove',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
@@ -618,6 +621,7 @@ export interface VaktorApi {
   openProvidersFile(): Promise<{ ok: boolean; path: string; error?: string }>;
   listCustomProviders(): Promise<CustomProviderView[]>;
   updateCustomProviderKey(id: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
+  updateCustomProviderPool(id: string, apiKeys: string[]): Promise<{ ok: boolean; error?: string }>;
   removeCustomProvider(id: string): Promise<{ ok: boolean; error?: string }>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;

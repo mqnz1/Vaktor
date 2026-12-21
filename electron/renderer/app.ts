@@ -294,10 +294,10 @@ let currentApproval: ApprovalRequest | null = null;
 let messageMenuTarget: UiMessage | null = null;
 let apiEntries: ApiKeyEntry[] = [];
 let customProviders: CustomProviderView[] = [];
-let editingCustomProviderId: string | null = null;
 let confirmingCustomProviderId: string | null = null;
 let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
+let apiPoolCustomProvider: CustomProviderView | null = null;
 let commandPaletteOpen = false;
 let commandPaletteIndex = 0;
 type ModelFilter = 'all' | 'free' | 'paid' | 'local';
@@ -3273,10 +3273,9 @@ function renderCustomProviders(): void {
       keyButton.setAttribute('aria-label', `Editar chave (${provider.name})`);
       keyButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="15" r="3"/><path d="m10.5 12.5 7-7M15 5l3 3M13 7l2 2"/></svg>';
       keyButton.addEventListener('click', () => {
-        editingCustomProviderId = provider.id;
         confirmingCustomProviderId = null;
         renderCustomProviders();
-        customProviderList.querySelector<HTMLInputElement>('.custom-provider-key-input')?.focus({ preventScroll: true });
+        openCustomProviderPool(provider, keyButton);
       });
       const removeButton = document.createElement('button');
       removeButton.className = 'icon-button custom-provider-remove';
@@ -3286,7 +3285,6 @@ function renderCustomProviders(): void {
       removeButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>';
       removeButton.addEventListener('click', () => {
         confirmingCustomProviderId = provider.id;
-        editingCustomProviderId = null;
         renderCustomProviders();
       });
       actions.append(keyButton, removeButton);
@@ -3295,63 +3293,6 @@ function renderCustomProviders(): void {
     top.append(main, side);
     row.append(top);
 
-    if (editingCustomProviderId === provider.id) {
-      const editor = document.createElement('div');
-      editor.className = 'custom-provider-editor';
-      const input = document.createElement('input');
-      input.type = 'password';
-      input.className = 'custom-provider-key-input';
-      input.placeholder = provider.hasApiKey ? '••••••••' : 'Nova chave';
-      input.autocomplete = 'off';
-      input.spellcheck = false;
-      const errorEl = document.createElement('span');
-      errorEl.className = 'custom-provider-key-error';
-      errorEl.hidden = true;
-      const save = document.createElement('button');
-      save.type = 'button';
-      save.className = 'button custom-provider-mini';
-      save.textContent = 'Salvar';
-      const submitKey = () => void (async () => {
-        const value = input.value.trim();
-        if (!value) {
-          errorEl.textContent = 'Informe a nova chave.';
-          errorEl.hidden = false;
-          return;
-        }
-        try {
-          const result = await api.updateCustomProviderKey(provider.id, value);
-          if (!result.ok) {
-            errorEl.textContent = result.error ?? 'Não foi possível salvar a chave.';
-            errorEl.hidden = false;
-            return;
-          }
-          editingCustomProviderId = null;
-          input.value = '';
-          showToast('Chave atualizada.');
-          void reloadApiEditorLists();
-        } catch (error) {
-          errorEl.textContent = error instanceof Error ? error.message : String(error);
-          errorEl.hidden = false;
-        }
-      })();
-      save.addEventListener('click', submitKey);
-      input.addEventListener('keydown', event => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          submitKey();
-        }
-      });
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.className = 'button custom-provider-mini';
-      cancel.textContent = 'Cancelar';
-      cancel.addEventListener('click', () => {
-        editingCustomProviderId = null;
-        renderCustomProviders();
-      });
-      editor.append(input, save, cancel, errorEl);
-      row.append(editor);
-    }
     customProviderList.append(row);
   }
 }
@@ -3480,12 +3421,29 @@ function openApiPool(row: HTMLElement, entry: ApiKeyEntry, trigger: HTMLElement)
   trigger.setAttribute('aria-expanded', 'true');
 }
 
+function openCustomProviderPool(provider: CustomProviderView, trigger: HTMLElement): void {
+  apiPoolTrigger?.setAttribute('aria-expanded', 'false');
+  apiPoolRow = null;
+  apiPoolCustomProvider = provider;
+  apiPoolTrigger = trigger;
+  apiPoolTitle.textContent = `Pool Keys (${provider.name})`;
+  apiPoolTextarea.value = [...(provider.apiKeys ?? [])].join('\n');
+  updateApiPoolCount();
+  apiPoolOverlay.hidden = false;
+  requestAnimationFrame(() => {
+    apiPoolTextarea.focus();
+    apiPoolTextarea.setSelectionRange(apiPoolTextarea.value.length, apiPoolTextarea.value.length);
+  });
+  trigger.setAttribute('aria-expanded', 'true');
+}
+
 function closeApiPool(): void {
   const wasOpen = !apiPoolOverlay.hidden;
   apiPoolOverlay.hidden = true;
   apiPoolTrigger?.setAttribute('aria-expanded', 'false');
   apiPoolTrigger = null;
   apiPoolRow = null;
+  apiPoolCustomProvider = null;
   if (wasOpen) composer.focus({ preventScroll: true });
 }
 
@@ -5761,6 +5719,33 @@ function wireEvents(): void {
     if (event.target === apiPoolOverlay) closeApiPool();
   });
   apiPoolSave.addEventListener('click', () => {
+    if (apiPoolCustomProvider) {
+      void (async () => {
+        const provider = apiPoolCustomProvider;
+        const keys: string[] = [];
+        for (const part of apiPoolTextarea.value.split(/[,;\r\n]+/)) {
+          const key = part.trim();
+          if (key && !keys.includes(key)) keys.push(key);
+        }
+        if (keys.length === 0) {
+          toast('Informe ao menos uma chave no pool.');
+          return;
+        }
+        try {
+          const result = await api.updateCustomProviderPool(provider.id, keys);
+          if (!result.ok) {
+            toast(result.error ?? 'Não foi possível salvar o pool.');
+            return;
+          }
+          closeApiPool();
+          showToast('Pool atualizado.');
+          void reloadApiEditorLists();
+        } catch (error) {
+          toast(error instanceof Error ? error.message : String(error));
+        }
+      })();
+      return;
+    }
     if (apiPoolRow) {
       const hidden = apiPoolRow.querySelector<HTMLInputElement>('.api-key-pool');
       if (hidden) hidden.value = normalizeApiPool(apiPoolTextarea.value);
