@@ -802,9 +802,9 @@ async function main(): Promise<void> {
         && system.includes('inicial maiúscula')
         && system.includes('dump.cs')
         && system.includes('std::optional<T>'));
-      check('20.6 Chat e Code vêm do mesmo SYSP.md',
+      check('20.6 Chat e Code vêm do mesmo VAKTOR_SYSTEM_PROMPT.md',
         templates.baseSource === templates.codeSource
-        && templates.baseSource.endsWith('SYSP.md')
+        && templates.baseSource.endsWith('VAKTOR_SYSTEM_PROMPT.md')
         && templates.chat.length > 0);
     }
 

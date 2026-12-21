@@ -12,8 +12,10 @@ export const MAX_CODE_SYSTEM_CHARS = 24000;
 export const CHAT_SYSTEM_MARKER = '[Vaktor chat mode]';
 export const CODE_SYSTEM_MARKER = '[Vaktor code mode]';
 
-const SYSTEM_PROMPT_FILE = 'SYSP.md';
-const SYSTEM_PROMPT_ENV = 'VAKTOR_SYSP_PATH';
+const SYSTEM_PROMPT_FILE = 'VAKTOR_SYSTEM_PROMPT.md';
+const LEGACY_SYSTEM_PROMPT_FILE = 'SYSP.md';
+const SYSTEM_PROMPT_ENV = 'VAKTOR_SYSTEM_PROMPT_PATH';
+const LEGACY_SYSTEM_PROMPT_ENV = 'VAKTOR_SYSP_PATH';
 const SECTION_NAMES = ['BASE', 'CHAT', 'CODE'] as const;
 type PromptSection = typeof SECTION_NAMES[number];
 
@@ -50,10 +52,13 @@ function promptCandidates(): string[] {
   const resources = resourcesRoot();
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   return [...new Set([
-    process.env[SYSTEM_PROMPT_ENV] ?? '',
+    process.env[SYSTEM_PROMPT_ENV] ?? process.env[LEGACY_SYSTEM_PROMPT_ENV] ?? '',
     resolve(moduleDir, '../../', SYSTEM_PROMPT_FILE),
     resources ? resolve(resources, 'defaults', SYSTEM_PROMPT_FILE) : '',
     resolve(process.cwd(), SYSTEM_PROMPT_FILE),
+    resolve(moduleDir, '../../', LEGACY_SYSTEM_PROMPT_FILE),
+    resources ? resolve(resources, 'defaults', LEGACY_SYSTEM_PROMPT_FILE) : '',
+    resolve(process.cwd(), LEGACY_SYSTEM_PROMPT_FILE),
   ].filter(Boolean))];
 }
 

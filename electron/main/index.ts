@@ -2543,7 +2543,7 @@ if (!app.requestSingleInstanceLock()) {
         for (const warning of templates.warnings) settings.appendLog('vaktor', warning);
         settings.appendLog(
           'vaktor',
-          `SYSP.md: base=${templates.base.length} chat=${templates.chat.length} code=${templates.codeMode.length} caracteres`,
+          `VAKTOR_SYSTEM_PROMPT.md: base=${templates.base.length} chat=${templates.chat.length} code=${templates.codeMode.length} caracteres`,
         );
       })
       .catch(error => {

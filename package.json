@@ -67,7 +67,7 @@
       "electron/dist/**/*",
       "package.json",
       "JAILBREAK.md",
-      "SYSP.md",
+      "VAKTOR_SYSTEM_PROMPT.md",
       "!**/*.map"
     ],
     "extraResources": [
@@ -76,8 +76,8 @@
         "to": "defaults/.env.example"
       },
       {
-        "from": "SYSP.md",
-        "to": "defaults/SYSP.md"
+        "from": "VAKTOR_SYSTEM_PROMPT.md",
+        "to": "defaults/VAKTOR_SYSTEM_PROMPT.md"
       },
       {
         "from": "scripts/installer.ps1",
