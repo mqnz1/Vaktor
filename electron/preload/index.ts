@@ -18,6 +18,7 @@ import type {
   ProvidersChangedEvent,
   HistoryConversation,
   ImageAttachment,
+  DocumentExtractionResult,
   LearnedMemoryView,
   SkillsView,
   LocalModelInfo,
@@ -121,6 +122,8 @@ const api: VaktorApi = {
     ipcRenderer.invoke(IPC.skillsSetEnabled, enabled) as Promise<SkillsView>,
   analyzeVideo: request =>
     ipcRenderer.invoke(IPC.videoAnalyze, request) as Promise<VideoAnalysis>,
+  extractDocument: path =>
+    ipcRenderer.invoke(IPC.documentExtract, path) as Promise<DocumentExtractionResult>,
   getPathForFile: file => webUtils.getPathForFile(file as File),
   speakText: request => ipcRenderer.invoke(IPC.speakText, request) as Promise<SpeechResult>,
   openDiscord: () => ipcRenderer.invoke(IPC.openDiscord) as Promise<{ ok: boolean; error?: string }>,

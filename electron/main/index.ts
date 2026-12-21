@@ -74,6 +74,7 @@ import { analyzeVideoFile, analyzeYouTubeVideo, cleanupStaleVideoTempDirs, youtu
 import { ensureRuntimeInstalled } from './installerGate.js';
 import { MemoryStore, type MemoryStoreData } from './memoryStore.js';
 import { importSkillZip } from './skillZip.js';
+import { extractDocumentFile } from './documentExtract.js';
 import { SKILLS, refreshDynamicSkills } from '../../src/skills/index.js';
 import { globalSkillsDir, loadSkillPackages, projectSkillsDir, writeSkillPackage, type SkillScope } from '../../src/skills/dynamic.js';
 
@@ -2175,6 +2176,12 @@ function registerIpc(): void {
     return engine.transcribeAudio(audio, mimeType, model, language);
   });
 
+  ipcMain.handle(IPC.documentExtract, async (_event, filePath: unknown) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw new Error('Caminho do documento inválido.');
+    }
+    return extractDocumentFile(filePath.trim());
+  });
   ipcMain.handle(IPC.videoAnalyze, async (_event, request: unknown) => {
     if (!engine) {
       return { frames: [], notes: ['Núcleo do Vaktor não inicializado.'] };

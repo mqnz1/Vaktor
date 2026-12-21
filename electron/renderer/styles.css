@@ -3880,6 +3880,9 @@ select.settings-value {
 .skill-import { border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px; }
 .skill-error { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,120,120,0.35); background: rgba(255,80,80,0.08); color: #ffb4b4; font-size: 12px; line-height: 1.45; }
 .skill-error[hidden] { display: none; }
+.document-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.document-badge { padding: 2px 7px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.07); color: var(--text); font-size: 9px; font-weight: 700; letter-spacing: 0.04em; }
+.document-card { display: flex; gap: 10px; align-items: center; max-width: 340px; margin-top: 8px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.09); background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); }
 .local-model-progress { font-size: 11px; color: var(--muted); margin-left: 8px; }
 
 /* Seletor de modelo: morphing e indicador deslizante */

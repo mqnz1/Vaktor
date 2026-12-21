@@ -26,6 +26,7 @@ import type {
   VaktorApi,
   VideoAnalysis,
   VideoCardInfo,
+  DocumentCardInfo,
   VideoFrame,
 } from '../shared/contract.js';
 import { redactSecretText, sanitizeMarkdownText, stripToolCallMarkup } from '../../src/text/sanitize.js';
@@ -316,6 +317,13 @@ interface PendingVideo {
   durationSeconds?: number | undefined;
 }
 let pendingVideos: PendingVideo[] = [];
+
+interface PendingDocument {
+  id: string;
+  file: File;
+  kind: 'pdf' | 'text' | 'docx' | 'rtf';
+}
+let pendingDocuments: PendingDocument[] = [];
 let permissionsDraft: PermissionSettings | null = null;
 let permissionsState: PermissionState | null = null;
 let permissionsAllConfirmed = false;
@@ -338,6 +346,9 @@ let dragDepth = 0;
 const MAX_IMAGES = 6;
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const MAX_VIDEO_FRAMES = 12;
+const MAX_DOCUMENTS = 3;
+const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+const DOCUMENT_EXTENSIONS = new Set(['pdf', 'txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 'html', 'htm', 'rtf', 'docx']);
 const YOUTUBE_URL_RE = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/i;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -801,6 +812,9 @@ function messageElement(message: UiMessage): HTMLElement {
     }
     if (message.videos && message.videos.length > 0) {
       for (const card of message.videos) article.append(videoCardElement(card));
+    }
+    if (message.documents && message.documents.length > 0) {
+      for (const card of message.documents) article.append(documentCardElement(card));
     }
     return article;
   }
@@ -2716,7 +2730,7 @@ function setBusy(next: boolean): void {
 async function submit(): Promise<void> {
   const text = composer.value.trim();
   const attachments = pendingImages.slice();
-  const hasVideoInput = pendingVideos.length > 0 || YOUTUBE_URL_RE.test(text);
+  const hasVideoInput = pendingVideos.length > 0 || pendingDocuments.length > 0 || YOUTUBE_URL_RE.test(text);
   if (!text && attachments.length === 0 && !hasVideoInput) return;
   if (busy) {
     toast('Aguarde ou pare a resposta atual.');
@@ -2742,15 +2756,17 @@ async function submit(): Promise<void> {
   pendingImages = [];
   for (const video of pendingVideos) URL.revokeObjectURL(video.objectUrl);
   pendingVideos = [];
+  pendingDocuments = [];
   renderAttachments();
 
-  await sendPrompt(prepared.text, [...attachments, ...prepared.frames], prepared.cards);
+  await sendPrompt(prepared.text, [...attachments, ...prepared.frames], prepared.cards, prepared.documents);
 }
 
 async function sendPrompt(
   text: string,
   attachments: ImageAttachment[] = [],
   videos: VideoCardInfo[] = [],
+  documents: DocumentCardInfo[] = [],
 ): Promise<void> {
   if (busy) {
     toast('Aguarde ou pare a resposta atual.');
@@ -2770,6 +2786,7 @@ async function sendPrompt(
     createdAt: Date.now(),
     ...(attachments.length > 0 ? { images: attachments } : {}),
     ...(videos.length > 0 ? { videos } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
   };
   addMessage(userMessage);
   playMessageSentSound();
@@ -2959,6 +2976,7 @@ function resetChatView(): void {
   pendingImages = [];
   for (const video of pendingVideos) URL.revokeObjectURL(video.objectUrl);
   pendingVideos = [];
+  pendingDocuments = [];
   renderAttachments();
   updateContextMeter({ percent: 0, tokens: 0, windowTokens: 1, usableTokens: 1, model: '' });
   busy = false;
@@ -4549,6 +4567,31 @@ function addPendingVideo(file: File): boolean {
   return true;
 }
 
+function isDocumentFile(file: File): boolean {
+  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  return DOCUMENT_EXTENSIONS.has(ext) || file.type === 'application/pdf';
+}
+
+function documentKindOf(file: File): PendingDocument['kind'] {
+  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  if (ext === 'pdf' || file.type === 'application/pdf') return 'pdf';
+  if (ext === 'docx') return 'docx';
+  if (ext === 'rtf') return 'rtf';
+  return 'text';
+}
+
+function addPendingDocument(file: File): boolean {
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    toast(`Documento muito grande (máx. ${Math.round(MAX_DOCUMENT_BYTES / 1024 / 1024)} MB).`);
+    return false;
+  }
+  if (pendingDocuments.length >= MAX_DOCUMENTS) {
+    toast(`Máximo de ${MAX_DOCUMENTS} documentos por mensagem.`);
+    return false;
+  }
+  pendingDocuments.push({ id: uid(), file, kind: documentKindOf(file) });
+  return true;
+}
 async function addImageFiles(files: Iterable<File>): Promise<void> {
   const list = [...files];
   if (list.length === 0) return;
@@ -4556,6 +4599,10 @@ async function addImageFiles(files: Iterable<File>): Promise<void> {
   for (const file of list) {
     if (isVideoFile(file)) {
       if (!addPendingVideo(file)) rejected = true;
+      continue;
+    }
+    if (isDocumentFile(file)) {
+      if (!addPendingDocument(file)) rejected = true;
       continue;
     }
     if (pendingImages.length >= MAX_IMAGES) {
@@ -4599,8 +4646,8 @@ function closeAttachmentModal(): void {
 
 function renderAttachments(): void {
   composerAttachments.replaceChildren();
-  composerAttachments.hidden = pendingImages.length === 0 && pendingVideos.length === 0;
-  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0);
+  composerAttachments.hidden = pendingImages.length === 0 && pendingVideos.length === 0 && pendingDocuments.length === 0;
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0 || pendingDocuments.length > 0);
   for (const image of pendingImages) {
     const thumb = document.createElement('div');
     thumb.className = 'attachment-thumb';
@@ -4620,6 +4667,25 @@ function renderAttachments(): void {
     img.addEventListener('click', () => openAttachmentModal(image.dataUrl, thumb));
     thumb.append(img, name, remove);
     composerAttachments.append(thumb);
+  for (const pendingDocument of pendingDocuments) {
+    const chip = globalThis.document.createElement('div');
+    chip.className = 'attachment-thumb document-chip';
+    chip.setAttribute('aria-label', pendingDocument.file.name);
+    const badge = globalThis.document.createElement('span');
+    badge.className = 'document-badge';
+    badge.textContent = pendingDocument.kind.toUpperCase();
+    const label = globalThis.document.createElement('span');
+    label.className = 'attachment-name';
+    label.textContent = pendingDocument.file.name;
+    const remove = globalThis.document.createElement('button');
+    remove.className = 'attachment-remove';
+    remove.type = 'button';
+    remove.dataset.removeDocument = pendingDocument.id;
+    remove.setAttribute('aria-label', 'Remover documento');
+    remove.textContent = '×';
+    chip.append(badge, label, remove);
+    composerAttachments.append(chip);
+  }
   }
   for (const video of pendingVideos) {
     const chip = document.createElement('div');
@@ -4814,10 +4880,12 @@ async function prepareVideoInputs(text: string): Promise<{
   text: string;
   frames: ImageAttachment[];
   cards: VideoCardInfo[];
+  documents: DocumentCardInfo[];
 }> {
   const blocks: string[] = [];
   const frames: ImageAttachment[] = [];
   const cards: VideoCardInfo[] = [];
+  const documents: DocumentCardInfo[] = [];
   const pushAnalysis = (title: string, source: string, analysis: VideoAnalysis): void => {
     blocks.push(formatVideoBlock(title, source, analysis));
     for (const frame of analysis.frames) {
@@ -4875,9 +4943,41 @@ async function prepareVideoInputs(text: string): Promise<{
     }
   }
 
-  return { text: blocks.length > 0 ? [text, ...blocks].filter(Boolean).join('\n\n') : text, frames, cards };
+  for (const document of pendingDocuments) {
+    try {
+      const path = window.vaktor.getPathForFile?.(document.file) ?? '';
+      if (!path) throw new Error('caminho do documento indisponivel');
+      const extracted = await window.vaktor.extractDocument(path);
+      documents.push({ name: extracted.name, kind: extracted.kind, chars: extracted.chars, truncated: extracted.truncated });
+      const notes = extracted.notes.length > 0 ? ' Nota: ' + extracted.notes.join(' ') : '';
+      blocks.push('[Documento anexado: ' + extracted.name + ' (' + extracted.kind + ', ' + extracted.chars + ' caracteres' + (extracted.truncated ? ', truncado' : '') + ')]\n--- inicio do documento ---\n' + extracted.text + '\n--- fim do documento ---' + notes);
+    } catch (error) {
+      blocks.push('[Documento anexado: ' + document.file.name + ']\nNota: nao foi possivel extrair o texto (' + (error instanceof Error ? error.message : String(error)) + ').');
+      documents.push({ name: document.file.name, kind: document.kind, chars: 0, truncated: false });
+    }
+  }
+
+  return { text: blocks.length > 0 ? [text, ...blocks].filter(Boolean).join('\n\n') : text, frames, cards, documents };
 }
 
+function documentCardElement(card: DocumentCardInfo): HTMLElement {
+  const element = document.createElement('div');
+  element.className = 'document-card';
+  const badge = document.createElement('span');
+  badge.className = 'document-badge';
+  badge.textContent = card.kind.toUpperCase();
+  const meta = document.createElement('div');
+  meta.className = 'video-card-meta';
+  const title = document.createElement('div');
+  title.className = 'video-card-title';
+  title.textContent = card.name;
+  const status = document.createElement('span');
+  status.className = 'video-status';
+  status.textContent = card.chars > 0 ? `${card.chars} caracteres${card.truncated ? ' (truncado)' : ''}` : 'Sem texto extraível';
+  meta.append(title, status);
+  element.append(badge, meta);
+  return element;
+}
 function videoCardElement(card: VideoCardInfo): HTMLElement {
   const element = document.createElement('div');
   element.className = 'video-card';
@@ -5069,7 +5169,7 @@ function hideUpdateToast(): void {
 function resizeComposer(): void {
   composer.style.height = 'auto';
   composer.style.height = `${Math.min(composer.scrollHeight, 160)}px`;
-  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0);
+  composer.parentElement?.classList.toggle('has-attachments', pendingImages.length > 0 || pendingVideos.length > 0 || pendingDocuments.length > 0);
   if (!busy && !micActive) updateSendButton();
 }
 
@@ -5242,6 +5342,13 @@ function wireEvents(): void {
     imageInput.value = '';
   });
   composerAttachments.addEventListener('click', event => {
+    const documentButton = (event.target as Element).closest<HTMLButtonElement>('[data-remove-document]');
+    if (documentButton) {
+      pendingDocuments = pendingDocuments.filter(document => document.id !== documentButton.dataset.removeDocument);
+      renderAttachments();
+      composer.focus();
+      return;
+    }
     const videoButton = (event.target as Element).closest<HTMLButtonElement>('[data-remove-video]');
     if (videoButton) {
       const removed = pendingVideos.find(video => video.id === videoButton.dataset.removeVideo);

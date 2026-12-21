@@ -146,6 +146,21 @@ export interface SkillsView {
   global: SkillView[];
   project: SkillView[];
 }
+export interface DocumentCardInfo {
+  name: string;
+  kind: 'pdf' | 'text' | 'docx' | 'rtf';
+  chars: number;
+  truncated: boolean;
+}
+
+export interface DocumentExtractionResult {
+  name: string;
+  kind: 'pdf' | 'text' | 'docx' | 'rtf';
+  text: string;
+  chars: number;
+  truncated: boolean;
+  notes: string[];
+}
 export interface UiMessage {
   id: string;
   role: UiRole;
@@ -160,6 +175,7 @@ export interface UiMessage {
   durationMs?: number;
   images?: ImageAttachment[];
   videos?: VideoCardInfo[];
+  documents?: DocumentCardInfo[];
 }
 
 export interface CreditView {
@@ -514,6 +530,7 @@ export const IPC = {
   skillImportZip: 'vaktor:skill-import-zip',
   skillsSetEnabled: 'vaktor:skills-set-enabled',
   videoAnalyze: 'vaktor:video-analyze',
+  documentExtract: 'vaktor:document-extract',
   speakText: 'vaktor:speak-text',
   openDiscord: 'vaktor:open-discord',
   permissionsGet: 'vaktor:permissions-get',
@@ -612,6 +629,7 @@ export interface VaktorApi {
   importSkillZip(zipPath: string, scope: SkillScope): Promise<SkillsView>;
   setSkillsEnabled(enabled: boolean): Promise<SkillsView>;
   analyzeVideo(request: VideoAnalysisRequest): Promise<VideoAnalysis>;
+  extractDocument(path: string): Promise<DocumentExtractionResult>;
   getPathForFile(file: unknown): string;
   speakText(request: SpeechRequest): Promise<SpeechResult>;
   openDiscord(): Promise<{ ok: boolean; error?: string }>;
