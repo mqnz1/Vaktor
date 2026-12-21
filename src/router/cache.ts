@@ -115,3 +115,20 @@ const TRIVIAL_PATTERNS = [
 export function isTrivialPrompt(text: string): boolean {
   return TRIVIAL_PATTERNS.some(p => p.test(text.trim()));
 }
+
+// Conversa comum (saudação, pergunta curta, pedido simples) que não precisa
+// de prompt de agente, catálogo de tools, repo map, memória ou jailbreak.
+const CASUAL_GREETING = /^(bom dia|boa tarde|boa noite|e a[ií]|eae|opa|salve|beleza|tranquilo|blz)[\s!?.,]*$/i;
+const CASUAL_TECH_HINT = /\b(arquivo|arquivos|pasta|pastas|diret[oó]rio|c[oó]digo|script|fun[cç][aã]o|classe|m[eé]todo|bug|erro|exce[cç][aã]o|stack|traceback|git|npm|yarn|pnpm|node|python|powershell|cmd|terminal|comando|projeto|repo|reposit[oó]rio|workspace|compilar|build|teste|testes|refator\w*|corrig\w*|implement\w*|editar|ler|leia|execute|executar|rode|rodar|deploy|api|servidor|banco de dados|sql|docker|instalar|commit|push|pull|merge|branch|electron|react|typescript|javascript|html|css|json|xml|regex|log|logs|crash)\b/i;
+const CASUAL_FILE_HINT = /\b[\w-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|json|md|exe|ps1|sh|bat|cmd|html|css|sql|yml|yaml|toml|lock)\b|[A-Za-z]:\\|(?:^|\s)[\w.-]+[\\/][\w.-]+/i;
+const CASUAL_REQUEST_START = /^(me (diga|diz|fale|fala|conte|conta|explique|explica|ajuda|ajude)|pode me|voc[eê] (sabe|pode|conhece)|vc (sabe|pode)|tem como|ser[aá] que|explique|explique-me|fale sobre|conte sobre|resuma|resume|traduza|traduz|calcule|quanto (é|e|vale)|que (dia|horas)|qual (é|e|a|o)\b|quem (é|e|foi)|quando (é|e|foi)|onde (é|e|fica)|como (se|funciona|faz|faço)|por que|porque|o que (é|e|significa|faz))/i;
+
+export function isCasualPrompt(text: string): boolean {
+  const raw = text.trim();
+  if (!raw) return false;
+  if (isTrivialPrompt(raw) || CASUAL_GREETING.test(raw)) return true;
+  if (raw.length > 160) return false;
+  if (/[`{}<>]/.test(raw) || CASUAL_TECH_HINT.test(raw) || CASUAL_FILE_HINT.test(raw)) return false;
+  if (/[?？]/.test(raw)) return true;
+  return CASUAL_REQUEST_START.test(raw);
+}

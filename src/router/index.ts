@@ -1101,11 +1101,12 @@ export class AIRouter {
 
     // Cancelamento/streaming vindos da UI, repassados ao adapter de provedor
     const callOpts: ProviderCallOpts | undefined =
-      options.signal || options.onToken || options.onReasoningToken
+      options.signal || options.onToken || options.onReasoningToken || options.onKeyRotation
         ? {
             signal: options.signal,
             onToken: options.onToken,
             onReasoningToken,
+            ...(options.onKeyRotation ? { onKeyRotation: options.onKeyRotation } : {}),
           }
         : undefined;
 

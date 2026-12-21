@@ -26,7 +26,7 @@ import {
   parseToolCalls,
 } from './protocol.js';
 import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
-import { isTrivialPrompt } from '../router/cache.js';
+import { isCasualPrompt } from '../router/cache.js';
 import { estimateComplexity } from '../thinking/index.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap, selectContext } from '../context/index.js';
 import {
@@ -77,6 +77,29 @@ import {
 
 function cloneAllowed(commands: readonly AllowedCommand[]): AllowedCommand[] {
   return commands.map(command => ({ label: command.label, bin: command.bin, args: [...command.args] }));
+}
+
+function casualUserFacts(pinnedUserFacts: string | undefined): string {
+  if (!pinnedUserFacts) return '';
+  return pinnedUserFacts
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line.startsWith('- ') || line.startsWith('* '))
+    .slice(0, 8)
+    .join(' ')
+    .slice(0, 600);
+}
+
+function buildCasualSystemPrompt(pinnedUserFacts: string | undefined): string {
+  const today = new Date().toLocaleDateString('pt-BR');
+  const facts = casualUserFacts(pinnedUserFacts);
+  return [
+    'Você é o Vaktor, assistente de desktop.',
+    `Data atual: ${today}.`,
+    'Responda no idioma do usuário, de forma natural, direta e leve.',
+    'Não use ferramentas, não cite workspace e não use tom de auditoria em conversa comum.',
+    ...(facts ? [`Fatos do usuário: ${facts}`] : []),
+  ].join(' ');
 }
 
 function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
@@ -254,13 +277,14 @@ export async function runAgent(
     : Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
-  // Saudação/pergunta casual: payload enxuto (prompt curto, sem catálogo de
-  // tools e max_tokens pequeno) para não disparar pré-reserva de créditos.
-  const casualLean = isTrivialPrompt(input);
+  // Saudação/pergunta casual: payload enxuto (prompt mínimo, sem catálogo de
+  // tools, repo map, memória, jailbreak ou MCP) e max_tokens pequeno para não
+  // disparar pré-reserva de créditos.
+  const casualLean = isCasualPrompt(input);
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
   const dynamicMcpTools: ToolSpec[] = [];
-  if (!chatMode && options.mcpEnabled && options.mcpClient) {
+  if (!casualLean && !chatMode && options.mcpEnabled && options.mcpClient) {
     const safePart = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48) || 'tool';
     for (const server of options.mcpClient.getEnabledServerNames()) {
       try {
@@ -294,32 +318,32 @@ export async function runAgent(
         ? toolset.map(tool => tool.name)
         : undefined;
 
-  const contextFiles = !chatMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
+  const contextFiles = !casualLean && !chatMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
   const contextBudget = Math.max(1000, options.context?.maxChars ?? 8000);
-  const selectedMap = !chatMode && options.context?.inject
+  const selectedMap = !casualLean && !chatMode && options.context?.inject
     ? (selectContext(input, contextFiles, contextBudget) || renderRepoMap(contextFiles, contextBudget))
     : '';
-  const memory = chatMode
+  const memory = casualLean || chatMode
     ? ''
     : loadProjectInstructions(
         workdir,
         Math.min(2600, contextBudget),
         options.memoryFile ?? 'VAKTOR.md',
       );
-  const resources = chatMode || options.resourcesEnabled === false
+  const resources = casualLean || chatMode || options.resourcesEnabled === false
     ? ''
     : loadResources(
         workdir,
         Math.min(2200, contextBudget),
         options.resourcesFile ?? 'RESOURCES.md',
       );
-  const security = !chatMode && options.securityEnabled
+  const security = !casualLean && !chatMode && options.securityEnabled
     ? loadSecurityProfile(workdir, Math.min(2500, contextBudget), options.securityFile ?? 'SECURITY.md')
     : '';
-  const jailbreak = chatMode ? '' : loadJailbreakProfile(workdir);
+  const jailbreak = casualLean || chatMode ? '' : loadJailbreakProfile(workdir);
 
   // Cliente MCP injetado pela sessão (o loop nunca cria o próprio).
-  const mcpClient = !chatMode && options.mcpEnabled ? options.mcpClient : undefined;
+  const mcpClient = !casualLean && !chatMode && options.mcpEnabled ? options.mcpClient : undefined;
 
   // Catálogo dinâmico das tools MCP (descoberta automática via tools/list).
   // Vai como mensagem system dedicada, fora do teto do system prompt.
@@ -333,38 +357,41 @@ export async function runAgent(
   }
 
   await ensurePromptTemplatesLoaded();
-  const systemPrompt = buildAgentSystemPrompt({
-    workdir,
-    ...(options.model ? { model: options.model } : {}),
-    ...(options.provider ? { provider: options.provider } : {}),
-    codeMode: options.codeMode === true,
-    chatMode,
-    permissions,
-    ...(selectedMap ? { repoMap: selectedMap } : {}),
-    ...(memory ? { memory } : {}),
-    ...(resources ? { resources } : {}),
-    ...(security ? { security } : {}),
-    ...(jailbreak ? { jailbreak } : {}),
-    ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
-    pinnedUserFacts: options.pinnedUserFacts ?? buildExplicitUserFacts([
-      ...history,
-      { role: 'user', content: input },
-    ]),
-    ...(casualLean ? { allowedTools: [] } : allowedTools !== undefined ? { allowedTools } : {}),
-    ...(extraTools.length > 0 ? { extraTools } : {}),
-    tools: casualLean ? [] : toolset,
-    ...(!options.codeMode && (security || resources || jailbreak)
-      ? {
-          maxChars:
-            MAX_AGENT_SYSTEM_CHARS +
-            (security ? security.length + 256 : 0) +
-            (resources ? resources.length + 256 : 0) +
-            (jailbreak ? jailbreak.length + 512 : 0),
-        }
-      : {}),
-    maxIterations,
-    maxToolCalls,
-  });
+  const pinnedFacts = options.pinnedUserFacts ?? buildExplicitUserFacts([
+    ...history,
+    { role: 'user', content: input },
+  ]);
+  const systemPrompt = casualLean
+    ? buildCasualSystemPrompt(pinnedFacts)
+    : buildAgentSystemPrompt({
+        workdir,
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.provider ? { provider: options.provider } : {}),
+        codeMode: options.codeMode === true,
+        chatMode,
+        permissions,
+        ...(selectedMap ? { repoMap: selectedMap } : {}),
+        ...(memory ? { memory } : {}),
+        ...(resources ? { resources } : {}),
+        ...(security ? { security } : {}),
+        ...(jailbreak ? { jailbreak } : {}),
+        ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
+        pinnedUserFacts: pinnedFacts,
+        ...(allowedTools !== undefined ? { allowedTools } : {}),
+        ...(extraTools.length > 0 ? { extraTools } : {}),
+        tools: toolset,
+        ...(!options.codeMode && (security || resources || jailbreak)
+          ? {
+              maxChars:
+                MAX_AGENT_SYSTEM_CHARS +
+                (security ? security.length + 256 : 0) +
+                (resources ? resources.length + 256 : 0) +
+                (jailbreak ? jailbreak.length + 512 : 0),
+            }
+          : {}),
+        maxIterations,
+        maxToolCalls,
+      });
 
   const allPermissions = permissions.scope === 'all';
   const toolContext: ToolContext = {
@@ -389,18 +416,20 @@ export async function runAgent(
     ...(options.signal ? { signal: options.signal } : {}),
   };
 
-  const sessionStateIndex = 1;
-  const compactionSummary = extractCompactionSummary(history);
+  const sessionStateIndex = casualLean ? -1 : 1;
+  const compactionSummary = casualLean ? undefined : extractCompactionSummary(history);
   const initialObjective = sessionObjective(history, input);
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt, timestamp: Date.now() },
-    {
-      role: 'system',
-      content: chatMode
-        ? `[sistema] Foco ativo da sessão\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`
-        : `[sistema] Workspace ativo: ${workdir}\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
-      timestamp: Date.now(),
-    },
+    ...(!casualLean
+      ? [{
+          role: 'system',
+          content: chatMode
+            ? `[sistema] Foco ativo da sessão\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`
+            : `[sistema] Workspace ativo: ${workdir}\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
+          timestamp: Date.now(),
+        } satisfies ChatMessage]
+      : []),
     ...(compactionSummary
       ? [{ role: 'system', content: compactionSummary, timestamp: Date.now() } satisfies ChatMessage]
       : []),
@@ -749,13 +778,17 @@ export async function runAgent(
         thinking: options.thinking ?? false,
         temperature: options.temperature ?? 0.2,
         ...((casualLean || options.maxTokens !== undefined)
-          ? { maxTokens: casualLean ? Math.min(options.maxTokens ?? 4096, 1024) : options.maxTokens! }
+          ? { maxTokens: casualLean ? Math.min(options.maxTokens ?? 256, 256) : options.maxTokens! }
           : {}),
         ...(options.model ? { model: options.model } : {}),
         ...(options.provider ? { provider: options.provider } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         ...(onToken ? { onToken } : {}),
         ...(options.onReasoningToken ? { onReasoningToken: options.onReasoningToken } : {}),
+        onKeyRotation: event => emit({
+          type: 'status',
+          text: `Testando chave ${event.position}/${event.total} (${event.provider})`,
+        }),
       });
     } catch (error) {
       throw classifyAgentError(error, options.provider);

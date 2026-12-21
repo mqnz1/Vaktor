@@ -864,6 +864,8 @@ async function sendToAnthropic(
 
 const customPoolRotation = new Map<string, number>();
 const customKeyCooldowns = new Map<string, number>();
+const POOL_SWEEP_MAX_KEYS = 8;
+const POOL_SWEEP_BUDGET_MS = 20_000;
 
 function cooldownMapKey(providerId: string, apiKey: string): string {
   return `${providerId}\u0000${apiKey}`;
@@ -909,23 +911,36 @@ export async function sendToCustomProvider(
     ? provider.apiKeys
     : [provider.apiKey].filter(Boolean);
   const now = Date.now();
-  const available = poolKeys.filter(key => (customKeyCooldowns.get(cooldownMapKey(provider.id, key)) ?? 0) <= now);
-  const cooled = poolKeys
+  const totalKeys = poolKeys.length;
+  const rotation = totalKeys > 1
+    ? (customPoolRotation.get(provider.id) ?? 0) % totalKeys
+    : 0;
+  const orderedByRotation = poolKeys.map((_, index) => poolKeys[(rotation + index) % totalKeys]!);
+  const available = orderedByRotation.filter(
+    key => (customKeyCooldowns.get(cooldownMapKey(provider.id, key)) ?? 0) <= now,
+  );
+  const cooled = orderedByRotation
     .filter(key => !available.includes(key))
     .sort((a, b) =>
       (customKeyCooldowns.get(cooldownMapKey(provider.id, a)) ?? 0)
       - (customKeyCooldowns.get(cooldownMapKey(provider.id, b)) ?? 0));
+  // Disponíveis primeiro; chaves em cooldown ficam como último recurso.
   const ordered = [...available, ...cooled];
-  const start = ordered.length > 1
-    ? (customPoolRotation.get(provider.id) ?? 0) % ordered.length
+  const nextRotation = (key: string): number => totalKeys > 1
+    ? (poolKeys.indexOf(key) + 1) % totalKeys
     : 0;
   const failureStatuses: number[] = [];
   let lastError: unknown;
-  for (let attempt = 0; attempt < ordered.length; attempt += 1) {
-    const keyIndex = (start + attempt) % ordered.length;
-    const key = ordered[keyIndex]!;
-    let attemptMaxTokens = maxTokens;
+  let effectiveMaxTokens = maxTokens;
+  let testedKeys = 0;
+  const maxKeysToTest = totalKeys > 1 ? Math.min(totalKeys, POOL_SWEEP_MAX_KEYS) : totalKeys;
+  const sweepStartedAt = Date.now();
+  for (let attempt = 0; attempt < ordered.length && testedKeys < maxKeysToTest; attempt += 1) {
+    if (totalKeys > 1 && Date.now() - sweepStartedAt >= POOL_SWEEP_BUDGET_MS) break;
+    const key = ordered[attempt]!;
+    let attemptMaxTokens = effectiveMaxTokens;
     let advance = false;
+    let keyFailureReason = '';
     while (!advance) {
       try {
         const response = await sendOpenAiCompatible(
@@ -953,17 +968,12 @@ export async function sendToCustomProvider(
         );
         const emptyLength = response.text.trim().length === 0 && response.finishReason === 'length';
         if (emptyLength && attempt < ordered.length - 1 && poolKeys.length > 1) {
-          opts?.onKeyRotation?.({
-            provider: provider.name,
-            reason: '200 sem content (length)',
-            position: attempt + 1,
-            total: ordered.length,
-          });
+          keyFailureReason = '200 sem content (length)';
           advance = true;
           break;
         }
-        if (ordered.length > 1) {
-          customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
+        if (totalKeys > 1) {
+          customPoolRotation.set(provider.id, nextRotation(key));
         }
         return response;
       } catch (error) {
@@ -971,11 +981,12 @@ export async function sendToCustomProvider(
         const committed = error instanceof OpenAiCompatError && error.streamCommitted;
         if (status === 402 && !committed && attemptMaxTokens > 512) {
           attemptMaxTokens = Math.max(512, Math.floor(attemptMaxTokens / 2));
+          effectiveMaxTokens = attemptMaxTokens;
           opts?.onKeyRotation?.({
             provider: provider.name,
             reason: 'HTTP 402 (reduzindo max_tokens)',
-            position: attempt + 1,
-            total: ordered.length,
+            position: testedKeys + 1,
+            total: totalKeys,
           });
           continue;
         }
@@ -989,20 +1000,31 @@ export async function sendToCustomProvider(
           status,
           error instanceof OpenAiCompatError ? error.retryAfterMs : undefined,
         );
-        customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
-        opts?.onKeyRotation?.({
-          provider: provider.name,
-          reason: `HTTP ${status}`,
-          position: attempt + 1,
-          total: ordered.length,
-        });
+        keyFailureReason = `HTTP ${status}`;
         advance = true;
       }
     }
+    testedKeys += 1;
+    if (totalKeys > 1) {
+      customPoolRotation.set(provider.id, nextRotation(key));
+      opts?.onKeyRotation?.({
+        provider: provider.name,
+        reason: keyFailureReason,
+        position: testedKeys,
+        total: totalKeys,
+      });
+    }
+    if (Date.now() - sweepStartedAt >= POOL_SWEEP_BUDGET_MS) break;
   }
   if (poolKeys.length > 1 && failureStatuses.length > 0) {
     const summary = [...new Set(failureStatuses)].sort().join('/');
-    throw new Error(`Todas as chaves testadas no pool falharam (HTTP ${summary}).`);
+    const capped = testedKeys < totalKeys ? ` (${testedKeys} de ${totalKeys} chaves testadas)` : '';
+    throw new Error(`Todas as chaves testadas no pool falharam (HTTP ${summary}).${capped}`);
   }
-  throw lastError;
+  if (lastError !== undefined) throw lastError;
+  throw new Error(
+    poolKeys.length === 0
+      ? 'Nenhuma chave configurada no provedor personalizado.'
+      : 'Todas as chaves testadas no pool retornaram resposta vazia.',
+  );
 }

@@ -226,6 +226,8 @@ export interface CompleteOptions {
   onToken?: (chunk: string) => void;
   /** Streaming parcial de raciocínio (reasoning-delta do provedor). */
   onReasoningToken?: (chunk: string) => void;
+  /** Aviso de rotação de chave do pool para a UI, sem entrar no histórico. */
+  onKeyRotation?: (event: import('../providers/http.js').KeyRotationEvent) => void;
   /** Eventos do agente (ferramentas, verificação, reparo) em tempo real. */
   onAgentEvent?: (event: AgentEvent) => void;
   /** Função de confirmação para ações irreversíveis do agente. */

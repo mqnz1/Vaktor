@@ -193,7 +193,7 @@ async function main(): Promise<void> {
         system = messages[0]?.content ?? '';
         return response('ok');
       };
-      await runAgent('oi', [], complete, baseOptions(root, () => undefined));
+      await runAgent('leia o arquivo a.txt', [], complete, baseOptions(root, () => undefined));
       check('0.5 injeta JAILBREAK.md no system prompt', system.includes('regra persistente de teste'));
     }
 
@@ -1819,9 +1819,41 @@ async function main(): Promise<void> {
         return response('Olá!');
       };
       const casualResult = await runAgent('Olá', [], casualComplete, baseOptions(root, () => undefined));
-      check('37.1 saudacao casual sai com max_tokens enxuto (1024)', capturedMaxTokens === 1024);
-      check('37.2 saudacao casual nao inclui catalogo de tools', !capturedSystem.includes('### read_file'));
+      check('37.1 saudacao casual sai com max_tokens enxuto (256)', capturedMaxTokens === 256);
+      check('37.2 saudacao casual usa prompt minimo sem catalogo de tools',
+        capturedSystem.length < 900 && !capturedSystem.includes('### read_file'));
       check('37.3 saudacao casual responde sem executar tools', casualResult.tools.length === 0);
+
+      let questionMaxTokens: number | undefined;
+      let questionSystem = '';
+      const questionComplete = async (messages: ChatMessage[], opts?: CompleteOptions): Promise<RouterResponse> => {
+        questionMaxTokens = opts?.maxTokens;
+        questionSystem = messages
+          .filter(message => message.role === 'system')
+          .map(message => message.content)
+          .join('\n');
+        return response('Hoje é ' + new Date().toLocaleDateString('pt-BR') + '.');
+      };
+      const questionResult = await runAgent('Que dia é hoje', [], questionComplete, baseOptions(root, () => undefined));
+      check('37.7 pergunta casual curta tambem usa payload minimo com data atual',
+        questionMaxTokens === 256
+        && questionSystem.length < 900
+        && questionSystem.includes('Data atual:')
+        && questionResult.text.startsWith('Hoje é'));
+
+      let codeMaxTokens: number | undefined;
+      let codeSystem = '';
+      const codeComplete = async (messages: ChatMessage[], opts?: CompleteOptions): Promise<RouterResponse> => {
+        codeMaxTokens = opts?.maxTokens;
+        codeSystem = messages
+          .filter(message => message.role === 'system')
+          .map(message => message.content)
+          .join('\n');
+        return response('ok');
+      };
+      await runAgent('leia o arquivo a.txt', [], codeComplete, baseOptions(root, () => undefined));
+      check('37.8 pedido de codigo mantem prompt completo com catalogo de tools',
+        codeMaxTokens === undefined && codeSystem.includes('### read_file'));
 
       const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
       process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-lean-test.json');
@@ -1887,6 +1919,86 @@ async function main(): Promise<void> {
           const gmResponse = await sendToCustomProvider(messages, 'modelo-a', 4096, undefined, 0.2, undefined, gmCfg);
           check('37.6 GenMagic limita max_tokens inicial a 2048',
             gmResponse.text === 'ok gm' && seenMaxTokens[0] === 2048);
+        }
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
+    }
+
+    // 38. pool grande: varredura limitada e reducao de max_tokens compartilhada
+    {
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-sweep-test.json');
+      const originalFetch = globalThis.fetch;
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'Sweep',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_sweep001',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        const keys = Array.from(
+          { length: 20 },
+          (_, index) => `gm_live_sweep${String(index + 1).padStart(3, '0')}`,
+        );
+        updateCustomProviderPool(saved.id, keys);
+        const cfg = loadCustomProviders().find(item => item.id === saved.id);
+        const messages: ChatMessage[] = [{ role: 'user', content: 'oi', timestamp: 1 }];
+        const authOf = (init?: RequestInit): string => {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          return headers['Authorization'] ?? '';
+        };
+        if (cfg) {
+          const seen: Array<{ key: string; maxTokens: number }> = [];
+          globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+            const auth = authOf(init);
+            const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+            seen.push({ key: auth.slice(-3), maxTokens: Number(body['max_tokens']) });
+            return new Response('{"error":{"message":"insufficient balance"}}', {
+              status: 402,
+              headers: { 'content-type': 'application/json' },
+            });
+          }) as typeof fetch;
+          let sweepError = '';
+          try {
+            await sendToCustomProvider(messages, 'modelo-a', 1024, undefined, 0.2, undefined, cfg);
+          } catch (error) {
+            sweepError = error instanceof Error ? error.message : String(error);
+          }
+          check('38.1 pool grande limita varredura a 8 chaves e informa o total',
+            seen.length === 9
+            && sweepError.includes('HTTP 402')
+            && sweepError.includes('8 de 20 chaves testadas'));
+          check('38.2 reducao de max_tokens vale para as chaves seguintes',
+            seen[0]?.maxTokens === 1024
+            && seen[1]?.maxTokens === 512
+            && seen.slice(2).every(item => item.maxTokens === 512));
+
+          const secondSeen: string[] = [];
+          globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+            secondSeen.push(authOf(init).slice(-3));
+            return new Response('{"error":{"message":"insufficient balance"}}', {
+              status: 402,
+              headers: { 'content-type': 'application/json' },
+            });
+          }) as typeof fetch;
+          let secondError = '';
+          try {
+            await sendToCustomProvider(messages, 'modelo-a', 1024, undefined, 0.2, undefined, cfg);
+          } catch (error) {
+            secondError = error instanceof Error ? error.message : String(error);
+          }
+          check('38.3 chamada seguinte continua pelas chaves ainda nao testadas',
+            secondSeen.length === 9
+            && secondSeen[0] === '009'
+            && secondSeen[1] === '009'
+            && secondError.includes('8 de 20 chaves testadas'));
         }
       } finally {
         globalThis.fetch = originalFetch;
