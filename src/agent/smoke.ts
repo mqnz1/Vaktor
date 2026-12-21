@@ -1999,6 +1999,8 @@ async function main(): Promise<void> {
             && secondSeen[0] === '009'
             && secondSeen[1] === '009'
             && secondError.includes('8 de 20 chaves testadas'));
+          check('38.4 erro final do pool preserva o motivo do provedor',
+            secondError.includes('insufficient balance'));
         }
       } finally {
         globalThis.fetch = originalFetch;

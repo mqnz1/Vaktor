@@ -979,7 +979,10 @@ export async function sendToCustomProvider(
       } catch (error) {
         const status = error instanceof OpenAiCompatError ? error.status : undefined;
         const committed = error instanceof OpenAiCompatError && error.streamCommitted;
-        if (status === 402 && !committed && attemptMaxTokens > 512) {
+        const accountQuotaBlocked = /free starter credit|one per person|did not receive one/i.test(
+          error instanceof Error ? error.message : '',
+        );
+        if (status === 402 && !committed && !accountQuotaBlocked && attemptMaxTokens > 512) {
           attemptMaxTokens = Math.max(512, Math.floor(attemptMaxTokens / 2));
           effectiveMaxTokens = attemptMaxTokens;
           opts?.onKeyRotation?.({
@@ -1019,7 +1022,11 @@ export async function sendToCustomProvider(
   if (poolKeys.length > 1 && failureStatuses.length > 0) {
     const summary = [...new Set(failureStatuses)].sort().join('/');
     const capped = testedKeys < totalKeys ? ` (${testedKeys} de ${totalKeys} chaves testadas)` : '';
-    throw new Error(`Todas as chaves testadas no pool falharam (HTTP ${summary}).${capped}`);
+    const detail = lastError instanceof Error
+      ? redactSecrets(lastError.message).replace(/\s+/g, ' ').trim().slice(0, 240)
+      : '';
+    const suffix = detail ? ` Último erro: ${detail}` : '';
+    throw new Error(`Todas as chaves testadas no pool falharam (HTTP ${summary}).${capped}${suffix}`);
   }
   if (lastError !== undefined) throw lastError;
   throw new Error(
