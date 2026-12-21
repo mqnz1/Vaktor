@@ -1805,6 +1805,95 @@ async function main(): Promise<void> {
         else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
       }
     }
+
+    // 37. payload enxuto: casual sem catalogo/max_tokens alto; 402 reduz antes do cooldown
+    {
+      let capturedMaxTokens: number | undefined;
+      let capturedSystem = '';
+      const casualComplete = async (messages: ChatMessage[], opts?: CompleteOptions): Promise<RouterResponse> => {
+        capturedMaxTokens = opts?.maxTokens;
+        capturedSystem = messages
+          .filter(message => message.role === 'system')
+          .map(message => message.content)
+          .join('\n');
+        return response('Olá!');
+      };
+      const casualResult = await runAgent('Olá', [], casualComplete, baseOptions(root, () => undefined));
+      check('37.1 saudacao casual sai com max_tokens enxuto (1024)', capturedMaxTokens === 1024);
+      check('37.2 saudacao casual nao inclui catalogo de tools', !capturedSystem.includes('### read_file'));
+      check('37.3 saudacao casual responde sem executar tools', casualResult.tools.length === 0);
+
+      const previousProvidersFile = process.env['VAKTOR_PROVIDERS_FILE'];
+      process.env['VAKTOR_PROVIDERS_FILE'] = join(root, 'providers-lean-test.json');
+      const originalFetch = globalThis.fetch;
+      try {
+        const saved = saveCustomProvider(
+          {
+            name: 'Lean',
+            baseUrl: 'https://example.invalid/v1',
+            type: 'openai',
+            apiKey: 'gm_live_leankey001',
+            chatApi: 'https://example.invalid/v1/chat/completions',
+          },
+          { baseUrl: 'https://example.invalid/v1', models: ['modelo-a'] },
+        );
+        const cfg = loadCustomProviders().find(item => item.id === saved.id);
+        const seenMaxTokens: number[] = [];
+        const messages: ChatMessage[] = [{ role: 'user', content: 'Olá', timestamp: 1 }];
+        globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+          seenMaxTokens.push(Number(body['max_tokens']));
+          if (Number(body['max_tokens']) > 512) {
+            return new Response('{"error":{"message":"insufficient balance"}}', {
+              status: 402,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: 'ok enxuto' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }) as typeof fetch;
+        if (cfg) {
+          const reduced = await sendToCustomProvider(messages, 'modelo-a', 4096, undefined, 0.2, undefined, cfg);
+          check('37.4 HTTP 402 reduz max_tokens (4096->2048->1024->512) antes de desistir',
+            reduced.text === 'ok enxuto' && seenMaxTokens.join(',') === '4096,2048,1024,512');
+          const callsBefore = seenMaxTokens.length;
+          const again = await sendToCustomProvider(messages, 'modelo-a', 512, undefined, 0.2, undefined, cfg);
+          check('37.5 sucesso pos-reducao nao deixa a chave em cooldown',
+            again.text === 'ok enxuto' && seenMaxTokens.length === callsBefore + 1);
+        }
+        const gmSaved = saveCustomProvider(
+          {
+            name: 'GenMagicLean',
+            baseUrl: 'https://genmagic.co/api/v1',
+            type: 'openai',
+            apiKey: 'gm_live_gmcapkey01',
+            chatApi: 'https://genmagic.co/api/v1/chat/completions',
+          },
+          { baseUrl: 'https://genmagic.co/api/v1', models: ['modelo-a'] },
+        );
+        const gmCfg = loadCustomProviders().find(item => item.id === gmSaved.id);
+        seenMaxTokens.length = 0;
+        globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+          seenMaxTokens.push(Number(body['max_tokens']));
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: 'ok gm' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }) as typeof fetch;
+        if (gmCfg) {
+          const gmResponse = await sendToCustomProvider(messages, 'modelo-a', 4096, undefined, 0.2, undefined, gmCfg);
+          check('37.6 GenMagic limita max_tokens inicial a 2048',
+            gmResponse.text === 'ok gm' && seenMaxTokens[0] === 2048);
+        }
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (previousProvidersFile === undefined) delete process.env['VAKTOR_PROVIDERS_FILE'];
+        else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

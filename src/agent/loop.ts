@@ -26,6 +26,7 @@ import {
   parseToolCalls,
 } from './protocol.js';
 import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
+import { isTrivialPrompt } from '../router/cache.js';
 import { estimateComplexity } from '../thinking/index.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap, selectContext } from '../context/index.js';
 import {
@@ -253,6 +254,9 @@ export async function runAgent(
     : Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
+  // Saudação/pergunta casual: payload enxuto (prompt curto, sem catálogo de
+  // tools e max_tokens pequeno) para não disparar pré-reserva de créditos.
+  const casualLean = isTrivialPrompt(input);
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
   const dynamicMcpTools: ToolSpec[] = [];
@@ -346,9 +350,9 @@ export async function runAgent(
       ...history,
       { role: 'user', content: input },
     ]),
-    ...(allowedTools !== undefined ? { allowedTools } : {}),
+    ...(casualLean ? { allowedTools: [] } : allowedTools !== undefined ? { allowedTools } : {}),
     ...(extraTools.length > 0 ? { extraTools } : {}),
-    tools: toolset,
+    tools: casualLean ? [] : toolset,
     ...(!options.codeMode && (security || resources || jailbreak)
       ? {
           maxChars:
@@ -744,7 +748,9 @@ export async function runAgent(
         bypassCache: true,
         thinking: options.thinking ?? false,
         temperature: options.temperature ?? 0.2,
-        ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+        ...((casualLean || options.maxTokens !== undefined)
+          ? { maxTokens: casualLean ? Math.min(options.maxTokens ?? 4096, 1024) : options.maxTokens! }
+          : {}),
         ...(options.model ? { model: options.model } : {}),
         ...(options.provider ? { provider: options.provider } : {}),
         ...(options.signal ? { signal: options.signal } : {}),

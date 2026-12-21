@@ -924,64 +924,80 @@ export async function sendToCustomProvider(
   for (let attempt = 0; attempt < ordered.length; attempt += 1) {
     const keyIndex = (start + attempt) % ordered.length;
     const key = ordered[keyIndex]!;
-    try {
-      const response = await sendOpenAiCompatible(
-        messages,
-        {
-          id: modelId,
-          name: modelId,
-          costPer1kTokensInput: DEFAULT_INPUT_COST,
-          costPer1kTokensOutput: DEFAULT_OUTPUT_COST,
-        },
-        maxTokens,
-        key,
-        thinking,
-        temperature,
-        opts,
-        {
-          baseUrl: provider.baseUrl,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-          providerName: provider.name,
-          auth: 'bearer',
-          extraHeaders: provider.headers,
-          ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
-        },
-      );
-      const emptyLength = response.text.trim().length === 0 && response.finishReason === 'length';
-      if (emptyLength && attempt < ordered.length - 1 && poolKeys.length > 1) {
+    let attemptMaxTokens = maxTokens;
+    let advance = false;
+    while (!advance) {
+      try {
+        const response = await sendOpenAiCompatible(
+          messages,
+          {
+            id: modelId,
+            name: modelId,
+            costPer1kTokensInput: DEFAULT_INPUT_COST,
+            costPer1kTokensOutput: DEFAULT_OUTPUT_COST,
+          },
+          attemptMaxTokens,
+          key,
+          thinking,
+          temperature,
+          opts,
+          {
+            baseUrl: provider.baseUrl,
+            timeoutMs: REQUEST_TIMEOUT_MS,
+            providerName: provider.name,
+            auth: 'bearer',
+            extraHeaders: provider.headers,
+            ...(provider.chatApi ? { chatUrl: provider.chatApi } : {}),
+            ...(provider.baseUrl.includes('genmagic.co') ? { maxTokensCap: 2048 } : {}),
+          },
+        );
+        const emptyLength = response.text.trim().length === 0 && response.finishReason === 'length';
+        if (emptyLength && attempt < ordered.length - 1 && poolKeys.length > 1) {
+          opts?.onKeyRotation?.({
+            provider: provider.name,
+            reason: '200 sem content (length)',
+            position: attempt + 1,
+            total: ordered.length,
+          });
+          advance = true;
+          break;
+        }
+        if (ordered.length > 1) {
+          customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
+        }
+        return response;
+      } catch (error) {
+        const status = error instanceof OpenAiCompatError ? error.status : undefined;
+        const committed = error instanceof OpenAiCompatError && error.streamCommitted;
+        if (status === 402 && !committed && attemptMaxTokens > 512) {
+          attemptMaxTokens = Math.max(512, Math.floor(attemptMaxTokens / 2));
+          opts?.onKeyRotation?.({
+            provider: provider.name,
+            reason: 'HTTP 402 (reduzindo max_tokens)',
+            position: attempt + 1,
+            total: ordered.length,
+          });
+          continue;
+        }
+        lastError = error;
+        const rotate = status === 401 || status === 402 || status === 403 || status === 429;
+        if (!rotate || committed) throw error;
+        if (status !== undefined) failureStatuses.push(status);
+        applyKeyCooldown(
+          provider.id,
+          key,
+          status,
+          error instanceof OpenAiCompatError ? error.retryAfterMs : undefined,
+        );
+        customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
         opts?.onKeyRotation?.({
           provider: provider.name,
-          reason: '200 sem content (length)',
+          reason: `HTTP ${status}`,
           position: attempt + 1,
           total: ordered.length,
         });
-        continue;
+        advance = true;
       }
-      if (ordered.length > 1) {
-        customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
-      }
-      return response;
-    } catch (error) {
-      lastError = error;
-      const status = error instanceof OpenAiCompatError ? error.status : undefined;
-      const committed = error instanceof OpenAiCompatError && error.streamCommitted;
-      const rotate = status === 401 || status === 402 || status === 403 || status === 429;
-      if (!rotate || committed) throw error;
-      if (status !== undefined) failureStatuses.push(status);
-      applyKeyCooldown(
-        provider.id,
-        key,
-        status,
-        error instanceof OpenAiCompatError ? error.retryAfterMs : undefined,
-      );
-      if (attempt === ordered.length - 1) break;
-      customPoolRotation.set(provider.id, (keyIndex + 1) % ordered.length);
-      opts?.onKeyRotation?.({
-        provider: provider.name,
-        reason: `HTTP ${status}`,
-        position: attempt + 1,
-        total: ordered.length,
-      });
     }
   }
   if (poolKeys.length > 1 && failureStatuses.length > 0) {
