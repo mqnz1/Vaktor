@@ -161,6 +161,7 @@ export interface AgentOptions {
   maxFileBytes?: number;
   maxOutputChars?: number;
   commandTimeoutMs?: number;
+  toolTimeoutMs?: number;
   allowedCommands?: AllowedCommand[];
   // Capacidades extras. Padrão: desligadas.
   allowNetwork?: boolean;

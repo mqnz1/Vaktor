@@ -15,13 +15,13 @@ import {
   closeSync,
   readSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { readdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ToolContext, ToolResult, ToolSpec } from './types.js';
 import type { PendingConfirm } from '../agent/types.js';
@@ -29,7 +29,7 @@ import { clamp, getNumber } from './args.js';
 
 const IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.nuxt',
-  '.cache', '.turbo', '.vaktor', '.idea', '.vscode',
+  '.cache', '.turbo', '.vaktor', '.idea', '.vscode', 'out', '.output',
 ]);
 
 function fail(message: string): ToolResult {
@@ -289,7 +289,8 @@ export const listDirTool: ToolSpec = {
     depth: 'profundidade 1-3 (padrão: 1)',
   },
   destructive: false,
-  run: (args, ctx) => {
+  timeoutMs: 3000,
+  run: async (args, ctx) => {
     try {
       const input = pathArg(args) ?? '.';
       const maxDepth = clamp(Math.floor(getNumber(args, 'depth', 1)), 1, 3);
@@ -300,10 +301,14 @@ export const listDirTool: ToolSpec = {
       const lines: string[] = [];
       let count = 0;
       const maxEntries = 200;
+      const timeoutMs = Math.max(1, Math.min(ctx.toolTimeoutMs ?? 3000, 3000));
+      const deadline = Date.now() + timeoutMs;
 
-      const walk = (dir: string, depth: number, prefix: string): void => {
+      const walk = async (dir: string, depth: number, prefix: string): Promise<void> => {
         if (count >= maxEntries) return;
-        const entries = readdirSync(dir, { withFileTypes: true })
+        if (Date.now() > deadline) throw new Error(`tempo limite ao listar diretório (${timeoutMs}ms)`);
+        if (ctx.signal?.aborted) throw new Error('listagem cancelada');
+        const entries = (await readdir(dir, { withFileTypes: true }))
           .filter(entry => !entry.isSymbolicLink())
           .sort((a, b) => {
             if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
@@ -315,7 +320,9 @@ export const listDirTool: ToolSpec = {
             lines.push('... (truncado em 200 entradas)');
             return;
           }
-          if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue;
+          if (Date.now() > deadline) throw new Error(`tempo limite ao listar diretório (${timeoutMs}ms)`);
+          if (ctx.signal?.aborted) throw new Error('listagem cancelada');
+          if (entry.isDirectory() && IGNORED_DIRS.has(entry.name.toLowerCase())) continue;
 
           const full = resolve(dir, entry.name);
           const rel = relativeToWorkdir(ctx.workdir, full);
@@ -325,12 +332,12 @@ export const listDirTool: ToolSpec = {
           lines.push(`${prefix}${entry.name}${suffix}`);
           count++;
           if (entry.isDirectory() && depth < maxDepth) {
-            walk(full, depth + 1, `${prefix}  `);
+            await walk(full, depth + 1, `${prefix}  `);
           }
         }
       };
 
-      walk(absolute, 1, '');
+      await walk(absolute, 1, '');
       const output = truncateOutput(lines.join('\n') || '(vazio)', ctx.maxOutputChars, 'start');
       return ok(output, { matches: count });
     } catch (error) {

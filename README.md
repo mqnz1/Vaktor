@@ -4,6 +4,11 @@ O Vaktor é um cliente de IA para desktop (Electron + TypeScript) com TUI, chat,
 
 O código-fonte é público no modelo **source-available**: você pode ler, auditar, estudar e contribuir, mas revenda, redistribuição comercial ou oferta como produto/serviço concorrente exigem licença comercial. Veja `LICENSE`.
 
+## Assets de marca
+
+- `logo.png` (2048×2048): ícone/símbolo quadrado, usado no Electron (janela), favicon, ícones de empacotamento e avatares.
+- `logo2.png` (1774×887): logo completa com o nome Vaktor, usada na barra superior da interface.
+
 ## Desenvolvimento local
 
 Pré-requisito: Node.js >= 26.4.0.
@@ -64,7 +69,7 @@ Os executáveis são gerados em `release\electron\`. Certificados de assinatura,
 
 <!-- VAKTOR:AUTO_CHANGELOG:START -->
 
-Atualizado em 2026-12-23T19:29:04.033Z (HEAD 6be54a8, 3 alteracoes na arvore).
+Atualizado em 2026-12-23T20:43:06.619Z (HEAD 8684ce3, 20 alteracoes na arvore).
 
 - Teste de modelos por provedor com timeout/cancelamento, backup e restauracao do providers.json.
 - Teste de chaves/modelos do Echo Free e pool de chaves com rotacao e cooldown.

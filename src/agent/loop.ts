@@ -27,6 +27,7 @@ import {
 } from './protocol.js';
 import { buildAgentSystemPrompt, ensurePromptTemplatesLoaded, MAX_AGENT_SYSTEM_CHARS } from './prompt.js';
 import { isCasualPrompt } from '../router/cache.js';
+import { isStandaloneRequest, isStandaloneScanTool } from './standalone.js';
 import { estimateComplexity } from '../thinking/index.js';
 import { buildRepoMap, invalidateRepoMap, renderRepoMap, selectContext } from '../context/index.js';
 import {
@@ -208,6 +209,46 @@ function duplicateKey(name: string, args: Record<string, unknown>): string {
 }
 
 const MODIFYING_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file']);
+const FILE_PATH_RE = /(?<![\w/\\])([A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*\.(?:ts|tsx|js|jsx|mjs|cjs|py|html|css|json|md|yml|yaml|sql|sh|ps1|bat|cmd|toml|xml|txt|png|svg))/g;
+
+function recentFileTargets(messages: readonly ChatMessage[], workdir: string): string[] {
+  const root = resolve(workdir);
+  const files: string[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: string): void => {
+    const rel = candidate.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+    if (!rel || rel.includes('..') || /^[A-Za-z]:/.test(rel) || rel.startsWith('/')) return;
+    const target = resolve(root, rel);
+    if (target !== root && !target.startsWith(`${root}${sep}`)) return;
+    const key = rel.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(rel);
+  };
+  for (let index = messages.length - 1; index >= 0 && files.length < 6; index -= 1) {
+    const message = messages[index];
+    if (!message) continue;
+    if (message.content.startsWith('## TOOL RESULT')) {
+      if (!/^## TOOL RESULT \((write_file|edit_file|apply_patch|delete_file)\)/.test(message.content)) continue;
+      const target = /^target:\s*(.+)$/m.exec(message.content)?.[1]?.trim();
+      if (target) add(target);
+      continue;
+    }
+    for (const line of message.content.split(/\r?\n/)) {
+      if (!/(criado|alterad[oa]|editad[oa]|target:|arquivos?\s+criados)/i.test(line)) continue;
+      for (const match of line.matchAll(FILE_PATH_RE)) add(match[1] ?? '');
+    }
+  }
+  return files;
+}
+
+function isPromiseOnlyTurn(text: string): boolean {
+  const clean = stripStatusTags(text).trim();
+  if (!clean || clean.length > 3000 || /^(\*\*\*\s*Begin Patch|diff --git)/m.test(clean)) return false;
+  const pt = /(?:^|[\s.,;:!?])(?:vou|agora\s+vou|j[áa]\s+vou|em\s+seguida\s+vou|vamos|prestes\s+a)\s+(?:verificar|ler|checar|conferir|inspecionar|adicionar|criar|editar|alterar|atualizar|corrigir|ajustar|aplicar|escrever|gravar|salvar|remover|refatorar|implementar|executar|rodar|testar|validar|revisar)\b/i;
+  const en = /\b(?:now\s+I(?:'ll|\s+will)|I(?:'ll|\s+will)\s+now|I(?:'m|\s+am)\s+going\s+to|let\s+me)\s+(?:check|read|inspect|add|create|edit|update|fix|apply|write|save|remove|refactor|implement|run|test|verify|review)\b/i;
+  return pt.test(clean) || en.test(clean);
+}
 
 function collectModifiedFiles(traces: readonly ToolTrace[]): string[] {
   const files = new Set<string>();
@@ -276,6 +317,7 @@ export async function runAgent(
     : Number.isFinite(rawMaxToolCalls) && rawMaxToolCalls > 0 ? rawMaxToolCalls : 0;
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
+  const standaloneMode = !chatMode && isStandaloneRequest(input);
   // Saudação/pergunta casual: payload enxuto (prompt mínimo, sem catálogo de
   // tools, repo map, memória ou MCP) e max_tokens pequeno para não
   // disparar pré-reserva de créditos.
@@ -283,7 +325,7 @@ export async function runAgent(
   const permissions = normalizeToolPermissions(options.permissions);
   const extraTools = options.extraTools ?? [];
   const dynamicMcpTools: ToolSpec[] = [];
-  if (!casualLean && !chatMode && options.mcpEnabled && options.mcpClient) {
+  if (!casualLean && !chatMode && !standaloneMode && options.mcpEnabled && options.mcpClient) {
     const safePart = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48) || 'tool';
     for (const server of options.mcpClient.getEnabledServerNames()) {
       try {
@@ -305,8 +347,11 @@ export async function runAgent(
   const baseToolset: readonly ToolSpec[] = withAgentTools(
     extraTools.length + dynamicMcpTools.length > 0 ? [...TOOLS, ...extraTools, ...dynamicMcpTools] : TOOLS,
   );
-  const toolset = filterToolsByPermissions(baseToolset, permissions);
-  const permissionFiltered = toolset.length !== baseToolset.length;
+  const permissionToolset = filterToolsByPermissions(baseToolset, permissions);
+  const toolset = standaloneMode
+    ? permissionToolset.filter(tool => !isStandaloneScanTool(tool.name))
+    : permissionToolset;
+  const permissionFiltered = permissionToolset.length !== baseToolset.length;
   const allowedTools = chatMode
     ? (options.allowedTools ?? [])
         .filter(isChatTool)
@@ -317,30 +362,30 @@ export async function runAgent(
         ? toolset.map(tool => tool.name)
         : undefined;
 
-  const contextFiles = !casualLean && !chatMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
+  const contextFiles = !casualLean && !chatMode && !standaloneMode && options.context?.inject ? buildRepoMap(workdir, 150) : [];
   const contextBudget = Math.max(1000, options.context?.maxChars ?? 8000);
-  const selectedMap = !casualLean && !chatMode && options.context?.inject
+  const selectedMap = !casualLean && !chatMode && !standaloneMode && options.context?.inject
     ? (selectContext(input, contextFiles, contextBudget) || renderRepoMap(contextFiles, contextBudget))
     : '';
-  const memory = casualLean || chatMode
+  const memory = casualLean || chatMode || standaloneMode
     ? ''
     : loadProjectInstructions(
         workdir,
         Math.min(2600, contextBudget),
         options.memoryFile ?? 'VAKTOR.md',
       );
-  const resources = casualLean || chatMode || options.resourcesEnabled === false
+  const resources = casualLean || chatMode || standaloneMode || options.resourcesEnabled === false
     ? ''
     : loadResources(
         workdir,
         Math.min(2200, contextBudget),
         options.resourcesFile ?? 'RESOURCES.md',
       );
-  const security = !casualLean && !chatMode && options.securityEnabled
+  const security = !casualLean && !chatMode && !standaloneMode && options.securityEnabled
     ? loadSecurityProfile(workdir, Math.min(2500, contextBudget), options.securityFile ?? 'SECURITY.md')
     : '';
   // Cliente MCP injetado pela sessão (o loop nunca cria o próprio).
-  const mcpClient = !casualLean && !chatMode && options.mcpEnabled ? options.mcpClient : undefined;
+  const mcpClient = !casualLean && !chatMode && !standaloneMode && options.mcpEnabled ? options.mcpClient : undefined;
 
   // Catálogo dinâmico das tools MCP (descoberta automática via tools/list).
   // Vai como mensagem system dedicada, fora do teto do system prompt.
@@ -358,7 +403,7 @@ export async function runAgent(
     ...history,
     { role: 'user', content: input },
   ]);
-  const systemPrompt = casualLean
+  const systemPromptBase = casualLean
     ? buildCasualSystemPrompt(pinnedFacts)
     : buildAgentSystemPrompt({
         workdir,
@@ -387,6 +432,10 @@ export async function runAgent(
         maxIterations,
         maxToolCalls,
       });
+  const standaloneDirective = standaloneMode
+    ? '\n\n## Pedido autocontido\nResponda diretamente com o conteúdo pedido, sem listar, varrer, buscar ou inspecionar o workspace. Não abra ferramentas de exploração do projeto; se precisar gerar um arquivo, entregue-o completo e em um único passo.'
+    : '';
+  const systemPrompt = `${systemPromptBase}${standaloneDirective}`;
 
   const allPermissions = permissions.scope === 'all';
   const toolContext: ToolContext = {
@@ -410,19 +459,22 @@ export async function runAgent(
     ...(options.onConfirm ? { confirmAction: options.onConfirm } : {}),
     ...(options.terminalExec ? { terminalExec: options.terminalExec } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.toolTimeoutMs !== undefined ? { toolTimeoutMs: options.toolTimeoutMs } : {}),
   };
 
-  const sessionStateIndex = casualLean ? -1 : 1;
-  const compactionSummary = casualLean ? undefined : extractCompactionSummary(history);
+  const sessionStateIndex = casualLean || standaloneMode ? -1 : 1;
+  const compactionSummary = casualLean || standaloneMode ? undefined : extractCompactionSummary(history);
   const initialObjective = sessionObjective(history, input);
+  const initialTargets = casualLean || standaloneMode ? [] : recentFileTargets(history, workdir);
+  const initialFilesLabel = initialTargets.length > 0 ? initialTargets.join(', ') : '(nenhum ainda)';
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt, timestamp: Date.now() },
-    ...(!casualLean
+    ...(!casualLean && !standaloneMode
       ? [{
           role: 'system',
           content: chatMode
-            ? `[sistema] Foco ativo da sessão\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`
-            : `[sistema] Workspace ativo: ${workdir}\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: (nenhum ainda)`,
+            ? `[sistema] Foco ativo da sessão\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: ${initialFilesLabel}`
+            : `[sistema] Workspace ativo: ${workdir}\nObjetivo principal: ${initialObjective}\nArquivos criados/alterados nesta execução: ${initialFilesLabel}`,
           timestamp: Date.now(),
         } satisfies ChatMessage]
       : []),
@@ -485,12 +537,12 @@ export async function runAgent(
   let qualityTraceCursor = 0;
 
   const shouldAutoContinueCodeTurn = (text: string): boolean => {
-    if (options.codeMode !== true || autoContinueAttempts >= 2 || traces.length === 0) {
+    if (options.codeMode !== true || autoContinueAttempts >= 2) {
       return false;
     }
     const asksConfirmation = /\b(posso\s+(continuar|prosseguir|aplicar|editar|seguir)|deseja\s+que\s+eu\s+(continue|prossiga|aplique|edite|ajuste)|quer\s+que\s+eu\s+(continue|prossiga|aplique|edite)|aguardo\s+sua\s+confirma|confirma\s+se\s+posso)\b/i;
     const delegatesManual = /\b(abra\s+o\s+arquivo|edite\s+manualmente|restaure\s+manualmente|aplique\s+manualmente|fa[çc]a\s+(isso|a\s+altera[çc][ãa]o|a\s+edi[çc][ãa]o)\s+manualmente|cole\s+o\s+c[óo]digo|cole\s+o\s+arquivo|por\s+conta\s+pr[óo]pria)\b/i;
-    return asksConfirmation.test(text) || delegatesManual.test(text);
+    return asksConfirmation.test(text) || delegatesManual.test(text) || isPromiseOnlyTurn(text);
   };
 
   const usage = (): { inputTokens: number; outputTokens: number; costUsd: number } => ({
@@ -504,7 +556,7 @@ export async function runAgent(
     const safeText = sanitizeMarkdownText(text);
     const modifiedFiles = collectModifiedFiles(traces);
     const commands = collectCommands(traces);
-    const diff = options.captureDiff === false ? undefined : captureWorkspaceDiff(workdir);
+    const diff = options.captureDiff === false || standaloneMode ? undefined : captureWorkspaceDiff(workdir);
     const result: AgentResult = {
       text: safeText,
       ok: errorMessage === undefined,
@@ -548,13 +600,15 @@ export async function runAgent(
   };
 
   const cognitiveRoute = classifyCognition(input, options.cognition ?? 'auto');
-  const cognitiveEnabled = cognitiveRoute === 'deep';
+  const cognitiveEnabled = cognitiveRoute === 'deep' && !standaloneMode;
   if (!cognitiveEnabled) {
     emit({
       type: 'cognition',
       phase: 'classify',
       route: 'fast',
-      detail: 'Pergunta direta; respondendo sem pipeline profundo.',
+      detail: standaloneMode
+        ? 'Pedido autocontido; respondendo sem pipeline profundo nem varredura do workspace.'
+        : 'Pergunta direta; respondendo sem pipeline profundo.',
     });
   }
   let cognitivePlan: CognitivePlan | undefined;
@@ -579,7 +633,7 @@ export async function runAgent(
 
   const refreshSessionState = (): void => {
     if (sessionStateIndex < 0) return;
-    const files = collectModifiedFiles(traces);
+    const files = [...new Set([...collectModifiedFiles(traces), ...recentFileTargets(history, workdir)])];
     const objective = sessionObjective(messages, input);
     const constraints = userConstraints(messages);
     const lines = [
@@ -592,17 +646,22 @@ export async function runAgent(
     lines.push(
       `Arquivos criados/alterados nesta execução: ${files.length > 0 ? files.join(', ') : '(nenhum ainda)'}`,
     );
+    if (files.length > 0 && !chatMode) {
+      lines.push(`Arquivo(s) alvo provável(is) da conversa: ${files.join(', ')}. Releia com read_file antes de editar.`);
+    }
     if (chatMode) {
       lines.push(
         'Mantenha o tema, o objetivo e o histórico recente estruturado; não peça ao usuário para colar arquivos nem rodar comandos.',
       );
     } else {
       lines.push(`Workspace ativo: ${workdir}`);
-      try {
-        const map = renderRepoMap(buildRepoMap(workdir, 150), 2500);
-        if (map) lines.push(`Mapa atual de arquivos (atualizado):\n${map}`);
-      } catch {
-        // Mapa indisponível não derruba a execução; as tools releem o disco.
+      if (!standaloneMode) {
+        try {
+          const map = renderRepoMap(buildRepoMap(workdir, 150), 2500);
+          if (map) lines.push(`Mapa atual de arquivos (atualizado):\n${map}`);
+        } catch {
+          // Mapa indisponível não derruba a execução; as tools releem o disco.
+        }
       }
       lines.push(
         'Antes de afirmar o que existe ou não existe no disco, releia o workspace real com read_file/search_code/list_files.',
@@ -821,17 +880,31 @@ export async function runAgent(
 
       if (shouldAutoContinueCodeTurn(finalText)) {
         autoContinueAttempts += 1;
+        const targets = [...new Set([...collectModifiedFiles(traces), ...recentFileTargets(history, workdir)])].slice(0, 6);
+        const firstTarget = targets[0];
+        const targetHint = targets.length > 0
+          ? `\nArquivo(s) alvo confirmado(s) no workspace: ${targets.join(', ')}.`
+          : '';
         messages.push({
           role: 'user',
           content:
-            '[sistema] Não encerre a rodada pedindo confirmação ao usuário nem delegando abertura, ' +
-            'edição ou restauração manual de arquivos. Ajuste sua abordagem de forma autônoma: leia os ' +
-            'arquivos necessários com read_file para conferir símbolos e campos reais e aplique a ' +
-            'correção diretamente no disco com edit_file ou write_file.',
+            '[sistema] A resposta anterior anunciou uma ação imediata mas não executou nenhuma ferramenta ' +
+            'nem aplicou alterações no disco. Não encerre a rodada pedindo confirmação nem delegando ' +
+            'abertura, edição ou restauração manual. Aja agora de forma autônoma: ' +
+            `leia ${firstTarget ? `o arquivo ${firstTarget}` : 'os arquivos necessários'} com read_file ` +
+            'para conferir o estado real e aplique a mudança diretamente no disco com edit_file ou ' +
+            'write_file, emitindo uma chamada <tool_call> JSON válida.' + targetHint,
           timestamp: Date.now(),
         });
         compactHistory();
         continue;
+      }
+
+      if (options.codeMode === true && isPromiseOnlyTurn(finalText)) {
+        return finish(
+          finalText,
+          'O modelo parou sem executar ferramenta nem aplicar alterações após 2 tentativas de continuação; a ação prometida não foi concluída.',
+        );
       }
 
       // Best-of-N só para resposta final, sem tool calls, em tarefa difícil.
@@ -871,7 +944,7 @@ export async function runAgent(
       const codeChanged = traces.some(
         trace => trace.ok && MODIFYING_TOOLS.has(trace.name),
       );
-      const wantVerify = options.verify || (cognitiveEnabled && codeChanged);
+      const wantVerify = !standaloneMode && (options.verify || (cognitiveEnabled && codeChanged));
       const verifyCommands = wantVerify ? detectVerification(workdir) : [];
       const shouldVerify = wantVerify
         && (options.verifyRunner !== undefined || verifyCommands.length > 0);

@@ -2037,6 +2037,52 @@ async function main(): Promise<void> {
         else process.env['VAKTOR_PROVIDERS_FILE'] = previousProvidersFile;
       }
     }
+
+    // 39. promessa vazia e contexto de continuacao curta
+    {
+      writeFileSync(join(root, 'index.html'), '<html></html>\n', 'utf8');
+      const promise = 'Vou verificar o estado atual do arquivo e depois adicionar o botão.';
+      let calls = 0;
+      const seenSystem: string[] = [];
+      const complete = async (messages: ChatMessage[]): Promise<RouterResponse> => {
+        calls += 1;
+        seenSystem.push(messages[1]?.content ?? '');
+        return response(promise);
+      };
+      const emptyResult = await runAgent(
+        'Adicione o botão',
+        [
+          { role: 'user', content: 'crie index.html', timestamp: Date.now() },
+          { role: 'assistant', content: 'criado: index.html', timestamp: Date.now() },
+        ],
+        complete,
+        baseOptions(root, () => undefined, { codeMode: true }),
+      );
+      check('39.1 promessa sem tool nao encerra como sucesso', calls === 3 && !emptyResult.ok
+        && Boolean(emptyResult.error?.includes('parou sem executar ferramenta')));
+      check('39.2 continuacao anexa caminho do arquivo alvo',
+        seenSystem.every(text => text.includes('index.html'))
+        && seenSystem.slice(1).every(text => text.includes('read_file')));
+
+      let executed = 0;
+      const completeWithTool = async (messages: ChatMessage[]): Promise<RouterResponse> => {
+        executed += 1;
+        if (executed === 1) return response(promise);
+        if (executed >= 3) return response('Arquivo lido e conferido.');
+        const hasTarget = (messages[1]?.content ?? '').includes('index.html');
+        return response(hasTarget
+          ? dsmlToolCall('read_file', { path: 'index.html' })
+          : 'erro: alvo ausente');
+      };
+      const executedResult = await runAgent(
+        'Adicione o botão',
+        [{ role: 'assistant', content: 'criado: index.html', timestamp: Date.now() }],
+        completeWithTool,
+        baseOptions(root, () => undefined, { codeMode: true, maxIterations: 4 }),
+      );
+      check('39.3 apos nudge executa leitura real do alvo', executedResult.ok
+        && executedResult.tools.some(trace => trace.name === 'read_file' && trace.ok));
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -108,16 +108,17 @@ textarea:focus-visible {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #d8d8d6;
+  min-width: 0;
+  height: 100%;
 }
 
 .brand-logo {
-  width: 18px;
-  height: 18px;
+  display: block;
+  width: auto;
+  height: 22px;
+  max-width: min(180px, 42vw);
+  max-height: calc(100% - 6px);
+  aspect-ratio: 1774 / 887;
   object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
@@ -394,10 +395,11 @@ html[data-platform="win32"] .titlebar {
   width: fit-content;
   max-width: min(78%, 620px);
   padding: 11px 14px;
-  border: 1px solid var(--border-user);
-  border-radius: var(--radius);
-  background: var(--surface-user);
-  color: #e6e6e4;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px 14px 4px 14px;
+  background: linear-gradient(180deg, #16181d 0%, #0d0f12 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #f5f7fa;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

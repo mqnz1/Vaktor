@@ -11,7 +11,7 @@ import { isBlockedRead, relativeToWorkdir, resolveToolPath, truncateOutput } fro
 
 const IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.nuxt',
-  '.cache', '.turbo', '.vaktor', '.idea', '.vscode',
+  '.cache', '.turbo', '.vaktor', '.idea', '.vscode', 'out', '.output',
 ]);
 
 function fail(message: string): ToolResult {
@@ -166,7 +166,7 @@ export const searchTool: ToolSpec = {
           if (filesScanned >= maxFiles) return;
           const full = resolve(absolute, entry.name);
           if (entry.isDirectory()) {
-            if (IGNORED_DIRS.has(entry.name)) continue;
+            if (IGNORED_DIRS.has(entry.name.toLowerCase())) continue;
             await walk(full);
           } else if (entry.isFile()) {
             await inspectFile(full);

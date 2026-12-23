@@ -69,6 +69,26 @@ export function getAllowedToolSpecs(
   return tools.filter(tool => set.has(tool.name));
 }
 
+const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+const LONG_TOOL_MIN_TIMEOUTS: Record<string, number> = {
+  npm_install: 300_000,
+  run_command: 120_000,
+  git_commit: 120_000,
+  create_pr: 120_000,
+};
+
+function resolveToolTimeout(tool: ToolSpec, ctx: ToolContext): number {
+  const configured = Math.min(
+    tool.timeoutMs ?? Number.POSITIVE_INFINITY,
+    ctx.toolTimeoutMs ?? Number.POSITIVE_INFINITY,
+  );
+  if (Number.isFinite(configured)) return Math.max(1, Math.floor(configured));
+  const base = Number.isFinite(ctx.commandTimeoutMs) ? Math.max(0, ctx.commandTimeoutMs) : 0;
+  const longMinimum = LONG_TOOL_MIN_TIMEOUTS[tool.name];
+  if (longMinimum !== undefined) return Math.max(base, longMinimum) + 5_000;
+  return Math.max(1_000, Math.min(DEFAULT_TOOL_TIMEOUT_MS, base || DEFAULT_TOOL_TIMEOUT_MS));
+}
+
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,
@@ -82,9 +102,39 @@ export async function executeTool(
 
   const denied = permissionDeniedReason(name, ctx.permissions);
   if (denied) return { ok: false, output: denied };
+  if (ctx.signal?.aborted) return { ok: false, output: `ferramenta ${name} cancelada` };
 
+  const timeoutMs = resolveToolTimeout(tool, ctx);
   try {
-    const result = await tool.run(args, ctx);
+    const result = await new Promise<ToolResult>(resolve => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: () => void = () => undefined;
+      const finish = (value: ToolResult): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        ctx.signal?.removeEventListener('abort', onAbort);
+        resolve(value);
+      };
+      onAbort = (): void => finish({ ok: false, output: `ferramenta ${name} cancelada` });
+      timer = setTimeout(() => {
+        finish({
+          ok: false,
+          output: `tempo limite da ferramenta ${name} excedido (${timeoutMs}ms)`,
+        });
+      }, timeoutMs);
+      ctx.signal?.addEventListener('abort', onAbort, { once: true });
+      Promise.resolve()
+        .then(() => tool.run(args, ctx))
+        .then(
+          value => finish(value),
+          error => finish({
+            ok: false,
+            output: `erro na ferramenta ${name}: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+        );
+    });
     return {
       ...result,
       output: truncateOutput(result.output, ctx.maxOutputChars, 'start'),

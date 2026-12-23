@@ -48,6 +48,7 @@ export interface ToolContext {
   maxFileBytes: number;
   maxOutputChars: number;
   commandTimeoutMs: number;
+  toolTimeoutMs?: number;
   allowedCommands: AllowedCommand[];
   // Capacidades extras (ver AgentConfig).
   allowNetwork: boolean;
@@ -81,5 +82,6 @@ export interface ToolSpec {
   parameters: Record<string, string>;
   destructive: boolean;
   serial?: boolean;
+  timeoutMs?: number;
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult> | ToolResult;
 }

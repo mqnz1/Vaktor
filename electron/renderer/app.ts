@@ -109,6 +109,8 @@ interface Streaming {
   committedWords: number;
   raw: string;
   reasoning: string;
+  reasoningView?: string;
+  reasoningViewSource?: string;
   frame: number | null;
 }
 
@@ -1247,13 +1249,19 @@ function finishActivity(
   if (!matched) {
     target.activities.push({ name, label: toolActivityLabel(name, args), status, args, output });
   }
-  const running = target.activities.some(activity => activity.status === 'running');
+  refreshActivityStatus(target);
+  renderToolActivity(target);
+  scrollToBottom();
+}
+
+function refreshActivityStatus(target: Streaming): void {
+  const running = [...target.activities].reverse().find(activity => activity.status === 'running');
   if (!running) {
     target.liveStatus = '';
     syncThinkingState(target);
+    return;
   }
-  renderToolActivity(target);
-  scrollToBottom();
+  setLiveStatus(target, `${running.label}...`);
 }
 
 function fileChangeLabel(change: FileChange['change']): string {
@@ -1273,9 +1281,7 @@ function formatTurnDuration(durationMs: number): string {
 function renderToolActivity(target: Streaming, final = false): void {
   const container = target.toolActivityEl;
   container.replaceChildren();
-  const hasDetails = target.activities.length > 0
-    || target.fileChanges.length > 0
-    || (final && target.article.dataset.mode === 'code');
+  const hasDetails = target.activities.length > 0 || target.fileChanges.length > 0;
   if (!hasDetails) {
     container.hidden = true;
     return;
@@ -1292,9 +1298,15 @@ function renderToolActivity(target: Streaming, final = false): void {
 
   const traceSummary = document.createElement('summary');
   traceSummary.className = 'agent-trace-summary';
+  const runningCount = target.activities.filter(activity => activity.status === 'running').length;
+  const totalSteps = target.activities.length;
   traceSummary.textContent = final
     ? `Trabalhou por ${formatTurnDuration(target.durationMs ?? 0)}`
-    : `Executando · ${target.activities.length} etapa${target.activities.length === 1 ? '' : 's'}`;
+    : runningCount > 0
+      ? `Executando · ${runningCount} etapa${runningCount === 1 ? '' : 's'}`
+      : totalSteps > 0
+        ? `Etapas executadas · ${totalSteps} etapa${totalSteps === 1 ? '' : 's'}`
+        : 'Aguardando resposta';
   if (failures > 0) traceSummary.setAttribute('aria-label', `Trabalhou por ${formatTurnDuration(target.durationMs ?? 0)}; ${failures} falhas`);
   trace.append(traceSummary);
 
@@ -2013,12 +2025,22 @@ function applyStreamBlocks(target: Streaming, blocks: string[]): void {
   target.blocks = blocks;
 }
 
+function visibleReasoningText(source: string): string {
+  if (!source) return '';
+  const plain = !/[<`]|dsml|tool[_ -]?call|<\/?status/i.test(source);
+  return plain ? source.replace(/\n{3,}/g, '\n\n') : readStatusTags(stripToolCallMarkup(source)).text;
+}
+
 function renderStream(): void {
   if (!streaming) return;
   const stick = isNearBottom();
   const textView = readStatusTags(stripToolCallMarkup(streaming.raw));
   const visible = textView.text;
-  const visibleReasoning = readStatusTags(stripToolCallMarkup(streaming.reasoning)).text;
+  if (streaming.reasoningViewSource !== streaming.reasoning) {
+    streaming.reasoningViewSource = streaming.reasoning;
+    streaming.reasoningView = visibleReasoningText(streaming.reasoning);
+  }
+  const visibleReasoning = streaming.reasoningView ?? '';
   if (textView.statuses.length > 0) {
     streaming.modelStatusSeen = true;
     setLiveStatus(streaming, textView.statuses.at(-1) ?? '');
@@ -2119,17 +2141,22 @@ function handleAgent(event: ChatAgentEvent): void {
   if (tool.type === 'verify_end') {
     const activity = markActivity(target, 'verify', tool.ok ? 'ok' : 'error');
     if (activity) activity.output = tool.output;
-    const running = target.activities.some(activity => activity.status === 'running');
-    if (!running) {
-      target.liveStatus = '';
-      syncThinkingState(target);
-    }
+    refreshActivityStatus(target);
     renderToolActivity(target);
     return;
   }
 
   if (tool.type === 'repair') {
     setLiveStatus(target, `Corrigindo falhas (${tool.attempt}/${tool.maxAttempts})...`);
+    return;
+  }
+
+  if (tool.type === 'error') {
+    const running = target.activities.some(activity => activity.status === 'running');
+    if (!running) {
+      target.liveStatus = '';
+      syncThinkingState(target);
+    }
     return;
   }
 
