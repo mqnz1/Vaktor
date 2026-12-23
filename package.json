@@ -39,7 +39,6 @@
     "smoke:context": "tsx src/context/smoke.ts",
     "smoke:memory": "tsx src/memory/smoke.ts",
     "smoke:security": "tsx src/security/smoke.ts",
-    "smoke:jailbreak": "tsx src/jailbreak/smoke.ts",
     "smoke:ui": "tsx src/ui/smoke.ts",
     "smoke:mcp": "tsx src/mcp/smoke.ts",
     "smoke:orchestrator": "tsx src/orchestrator/smoke.ts",
@@ -52,7 +51,7 @@
     "smoke:vision": "tsx src/vision/smoke.ts",
     "smoke:upload": "tsx src/vision/upload.smoke.ts",
     "smoke:formatter": "tsx src/vision/formatter.smoke.ts",
-    "smoke": "npm run smoke:thinking && npm run smoke:tools && npm run smoke:context && npm run smoke:memory && npm run smoke:security && npm run smoke:jailbreak && npm run smoke:ui && npm run smoke:orchestrator && npm run smoke:mcp && npm run smoke:agent && npm run smoke:providers && npm run smoke:transcription && npm run smoke:combo && npm run smoke:database && npm run smoke:vision && npm run smoke:upload && npm run smoke:formatter && npm run smoke:tui",
+    "smoke": "npm run smoke:thinking && npm run smoke:tools && npm run smoke:context && npm run smoke:memory && npm run smoke:security && npm run smoke:ui && npm run smoke:orchestrator && npm run smoke:mcp && npm run smoke:agent && npm run smoke:providers && npm run smoke:transcription && npm run smoke:combo && npm run smoke:database && npm run smoke:vision && npm run smoke:upload && npm run smoke:formatter && npm run smoke:tui",
     "export:dataset": "tsx scripts/export-dataset.ts"
   },
   "build": {
@@ -66,8 +65,7 @@
     "files": [
       "electron/dist/**/*",
       "package.json",
-      "JAILBREAK.md",
-      "VAKTOR_SYSTEM_PROMPT.md",
+      "docs/VAKTOR_SYSTEM_PROMPT.md",
       "!**/*.map"
     ],
     "extraResources": [
@@ -76,7 +74,7 @@
         "to": "defaults/.env.example"
       },
       {
-        "from": "VAKTOR_SYSTEM_PROMPT.md",
+        "from": "docs/VAKTOR_SYSTEM_PROMPT.md",
         "to": "defaults/VAKTOR_SYSTEM_PROMPT.md"
       },
       {

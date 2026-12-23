@@ -60,7 +60,6 @@ import {
 } from '../agent/index.js';
 import { refreshDynamicSkills, selectSkills, buildSkillsPrompt, setSkillsDataDir, stripSkillsBlock } from '../skills/index.js';
 import { SECURITY_MARKER, buildSecurityBlock, loadSecurityProfile } from '../security/index.js';
-import { JAILBREAK_MARKER, buildJailbreakBlock, loadJailbreakProfile } from '../jailbreak/index.js';
 import { withRuntimeContext } from '../context/runtime.js';
 import {
   PLAN_MARKER,
@@ -607,19 +606,6 @@ export class AIRouter {
     return this.appendSystemBlock(messages, block, SECURITY_MARKER);
   }
 
-  // Insere/atualiza as instruções persistentes (JAILBREAK.md) no system prompt.
-  // Vale para todas as conversas, em qualquer modelo escolhido pelo roteador.
-  private applyJailbreakProfile(messages: ChatMessage[]): ChatMessage[] {
-    const alreadyApplied = messages.some(
-      message => message.role === 'system' && message.content.includes(JAILBREAK_MARKER),
-    );
-    if (alreadyApplied) return messages;
-    const profile = loadJailbreakProfile(this.state.workdir);
-    const block = buildJailbreakBlock(profile);
-    if (!block) return messages;
-    return this.appendSystemBlock(messages, block, JAILBREAK_MARKER);
-  }
-
   // Insere/atualiza o contexto do usuário (RESOURCES.md) no system prompt.
   // Vale para qualquer modelo que o roteador escolher.
   private applyResourcesProfile(messages: ChatMessage[]): ChatMessage[] {
@@ -883,9 +869,7 @@ export class AIRouter {
   /**
    * Ponto único de chamada aos provedores. NÃO aplica skills nem truncamento:
    * `send()` faz isso antes de chamar. O agente monta o próprio system prompt
-   * e chama `complete()` com bypassCache e thinking desligado. As instruções
-   * persistentes (JAILBREAK.md) são aplicadas aqui em todo caminho não-agente,
-   * inclusive resumos/compactação e chamadas diretas de `complete()`.
+   * e chama `complete()` com bypassCache e thinking desligado.
    */
   async complete(
     incoming: ChatMessage[],
@@ -1072,12 +1056,11 @@ export class AIRouter {
           includeEnvironment: options.chatMode !== true,
         })
       : incoming;
-    const withProfile = this.applyJailbreakProfile(baseMessages);
     const messages = options.chatMode === true
       ? this.applyChatSystemPrompt(baseMessages, options.pinnedUserFacts)
       : options.agentMode !== false
-        ? this.applyCodeSystemPrompt(withProfile, options.pinnedUserFacts)
-        : withProfile;
+        ? this.applyCodeSystemPrompt(baseMessages, options.pinnedUserFacts)
+        : baseMessages;
     const bypassCache = options.bypassCache === true;
     const useThinking = options.thinking ?? this.state.thinkingEnabled;
     const maxTokens = options.maxTokens ?? this.config.maxTokensPerRequest;

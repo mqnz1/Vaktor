@@ -1,7 +1,7 @@
 // =============================================================
 // Contratos das ferramentas do agente
 // =============================================================
-import type { AllowedCommand } from '../types/index.js';
+import type { AllowedCommand, ChatImage } from '../types/index.js';
 import type { PendingConfirm } from '../agent/types.js';
 import type { McpClient } from '../mcp/client.js';
 import type { McpProgressEvent } from '../mcp/types.js';
@@ -10,6 +10,8 @@ import type { ToolPermissions } from './permissions.js';
 export interface ToolResult {
   ok: boolean;
   output: string;
+  /** Imagens produzidas pela ferramenta (ex.: captura de janela) para o provedor de visão. */
+  images?: ChatImage[];
   meta?: {
     exitCode?: number;
     matches?: number;
@@ -68,6 +70,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   // Permissões escolhidas pelo usuário (Ctrl+O). Ausente = comportamento legado.
   permissions?: ToolPermissions;
+  // Modelo ativo, usado por ferramentas que decidem entre visão e OCR.
+  activeModel?: string;
 }
 
 export interface ToolSpec {

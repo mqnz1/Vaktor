@@ -2,9 +2,9 @@
 // Perfil de segurança (SECURITY.md).
 //
 // Um arquivo de texto opcional que ajusta tom e escopo das respostas
-// em segurança ofensiva/defensiva e redes. NÃO é um "jailbreak":
-// o próprio conteúdo define os limites (autorizado/educacional) e
-// este módulo apenas injeta o texto no system prompt. O texto passa
+// em segurança ofensiva/defensiva e redes. O próprio conteúdo define
+// os limites (autorizado/educacional) e este módulo apenas injeta o
+// texto no system prompt. O texto passa
 // pela mesma redação de segredos da memória.
 //
 // Procura o arquivo primeiro no workdir do usuário e, se não existir,

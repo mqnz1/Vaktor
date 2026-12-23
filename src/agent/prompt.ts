@@ -53,9 +53,9 @@ function promptCandidates(): string[] {
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   return [...new Set([
     process.env[SYSTEM_PROMPT_ENV] ?? process.env[LEGACY_SYSTEM_PROMPT_ENV] ?? '',
-    resolve(moduleDir, '../../', SYSTEM_PROMPT_FILE),
+    resolve(moduleDir, '../../', 'docs', SYSTEM_PROMPT_FILE),
     resources ? resolve(resources, 'defaults', SYSTEM_PROMPT_FILE) : '',
-    resolve(process.cwd(), SYSTEM_PROMPT_FILE),
+    resolve(process.cwd(), 'docs', SYSTEM_PROMPT_FILE),
     resolve(moduleDir, '../../', LEGACY_SYSTEM_PROMPT_FILE),
     resources ? resolve(resources, 'defaults', LEGACY_SYSTEM_PROMPT_FILE) : '',
     resolve(process.cwd(), LEGACY_SYSTEM_PROMPT_FILE),
@@ -230,9 +230,6 @@ function contextBlocks(options: AgentPromptOptions, chatMode: boolean): string[]
   if (!chatMode && options.resources?.trim()) {
     blocks.push(`## Preferências do usuário\n${options.resources.trim()}`);
   }
-  if (!chatMode && options.jailbreak?.trim()) {
-    blocks.push(`## Instruções persistentes\n${options.jailbreak.trim()}`);
-  }
   if (!chatMode && options.memory?.trim()) {
     blocks.push(`## Memória do projeto\n${options.memory.trim()}`);
   }
@@ -275,7 +272,6 @@ export interface AgentPromptOptions extends PromptContext {
   memory?: string;
   security?: string;
   resources?: string;
-  jailbreak?: string;
   maxIterations: number;
   maxToolCalls: number;
   basePrompt?: string;

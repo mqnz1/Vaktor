@@ -21,6 +21,8 @@ import type {
   OrchestratorStageId,
   PermissionSettings,
   PermissionState,
+  ProviderBackupView,
+  ProviderModelTestResult,
   SpeechResult,
   UiMessage,
   VaktorApi,
@@ -186,11 +188,8 @@ const settingsMicPopover = byId<HTMLElement>('settings-mic-popover');
 const settingsMicOptions = byId<HTMLElement>('settings-mic-options');
 const settingsMicRefresh = byId<HTMLButtonElement>('settings-mic-refresh');
 const settingsMicLevel = byId<HTMLElement>('settings-mic-level');
-const settingsVoiceModel = byId<HTMLSelectElement>('settings-voice-model');
-const settingsVoiceModelCustom = byId<HTMLInputElement>('settings-voice-model-custom');
 const openApiKeys = byId<HTMLButtonElement>('open-api-keys');
 const settingsDiscord = byId<HTMLButtonElement>('settings-discord');
-const settingsReload = byId<HTMLButtonElement>('settings-reload');
 const apiEditor = byId<HTMLElement>('api-editor');
 const apiBack = byId<HTMLButtonElement>('api-back');
 const apiDataDir = byId<HTMLElement>('api-data-dir');
@@ -268,7 +267,6 @@ const updateInstall = byId<HTMLButtonElement>('update-install');
 const updateLater = byId<HTMLButtonElement>('update-later');
 const updateClose = byId<HTMLButtonElement>('update-close');
 const modelBadge = byId<HTMLButtonElement>('model-badge');
-const cognitionToggle = byId<HTMLButtonElement>('cognition-toggle');
 const modelPalette = byId<HTMLElement>('model-palette');
 const modelsOverlay = byId<HTMLElement>('models-overlay');
 const mcpOverlay = byId<HTMLElement>('mcp-overlay');
@@ -287,8 +285,14 @@ const modelSearch = byId<HTMLInputElement>('model-search');
 const modelFilters = byId<HTMLElement>('model-filters');
 const modelCount = byId<HTMLElement>('model-palette-count');
 const contextMeter = byId<HTMLElement>('context-meter');
+const contextMeterFill = byId<HTMLElement>('context-meter-fill');
+const contextMeterValue = byId<HTMLElement>('context-meter-value');
+
+const CONTEXT_FALLBACK_TOKENS = 32_768;
+const contextWindows = new Map<string, number>();
 
 let info: AppInfo | null = null;
+let contextUpdateQueued = false;
 let messages: UiMessage[] = [];
 let busy = false;
 let streaming: Streaming | null = null;
@@ -297,6 +301,15 @@ let currentApproval: ApprovalRequest | null = null;
 let messageMenuTarget: UiMessage | null = null;
 let apiEntries: ApiKeyEntry[] = [];
 let customProviders: CustomProviderView[] = [];
+let customProviderBackups: ProviderBackupView[] = [];
+let confirmingBackupRestore = false;
+let providerModelTest: {
+  providerId: string;
+  running: boolean;
+  lines: ProviderModelTestResult[];
+  summary: string;
+  backupPath?: string;
+} | null = null;
 let confirmingCustomProviderId: string | null = null;
 let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
@@ -336,6 +349,7 @@ let permissionsState: PermissionState | null = null;
 let permissionsAllConfirmed = false;
 let lastUpdate: AppUpdate | null = null;
 let updateToastHidden = false;
+let skillZipPath = '';
 let orchestratorOpen = false;
 let orchestratorRunning = false;
 let orchestratorAssignments: OrchestratorAssignments | null = null;
@@ -375,6 +389,10 @@ let recordRecorder: MediaRecorder | null = null;
 let recordChunks: Blob[] = [];
 let recordMimeType = '';
 let recordSession = 0;
+let recordStartedAt = 0;
+let recordPeakLevel = 0;
+let recordAudioContext: AudioContext | null = null;
+let recordLevelFrame = 0;
 let liveTranscriptText = '';
 let liveTranscribeTask: Promise<void> | null = null;
 let liveTranscribePending = false;
@@ -873,6 +891,7 @@ function addMessage(message: UiMessage): HTMLElement {
   const element = messageElement(message);
   messagesEl.append(element);
   updateIntro();
+  updateContextMeter(info?.context ?? null);
   return element;
 }
 
@@ -893,6 +912,7 @@ function renderAll(): void {
     messagesEl.append(messageElement(message));
   }
   updateIntro();
+  updateContextMeter(info?.context ?? null);
 }
 
 function updateIntro(): void {
@@ -1642,10 +1662,7 @@ function renderMessageActions(
       ariaLabel: 'Regenerar resposta',
       icon: '<path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/>',
       run: () => {
-        if (busy) {
-          toast('Aguarde a resposta atual terminar.');
-          return;
-        }
+        if (busy) return;
         const text = lastPrompt || [...messages].reverse().find(m => m.role === 'user')?.content || '';
         if (!text) return;
         composer.value = text;
@@ -2041,6 +2058,7 @@ function handleToken(event: ChatTokenEvent): void {
     }
   }
   scheduleStreamRender();
+  scheduleContextUpdate();
 }
 
 function handleAgent(event: ChatAgentEvent): void {
@@ -2159,6 +2177,7 @@ function finishStreaming(result: ChatDone): void {
   updateStatusDot();
   scrollToBottom();
   composer.focus();
+  updateContextMeter(info?.context ?? null);
 }
 function failStreaming(event: ChatErrorEvent): void {
   if (!streaming) return;
@@ -2193,6 +2212,7 @@ function failStreaming(event: ChatErrorEvent): void {
   updateStatusDot();
   scrollToBottom();
   composer.focus();
+  updateContextMeter(info?.context ?? null);
 }
 
 function actionableFailure(message: string): string {
@@ -2373,6 +2393,41 @@ async function refreshMicDevices(): Promise<void> {
   }
 }
 
+function stopRecordLevelMonitor(): void {
+  cancelAnimationFrame(recordLevelFrame);
+  recordLevelFrame = 0;
+  void recordAudioContext?.close().catch(() => undefined);
+  recordAudioContext = null;
+}
+
+function startRecordLevelMonitor(stream: MediaStream): void {
+  stopRecordLevelMonitor();
+  recordPeakLevel = 0;
+  const AudioCtor = window.AudioContext
+    ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtor) return;
+  try {
+    const context = new AudioCtor();
+    recordAudioContext = context;
+    if (context.state === 'suspended') void context.resume();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    context.createMediaStreamSource(stream).connect(analyser);
+    const values = new Uint8Array(analyser.frequencyBinCount);
+    const tick = (): void => {
+      if (!micActive) return;
+      analyser.getByteFrequencyData(values);
+      let sum = 0;
+      for (const value of values) sum += value;
+      recordPeakLevel = Math.max(recordPeakLevel, Math.min(100, Math.round((sum / values.length) * 1.8)));
+      recordLevelFrame = requestAnimationFrame(tick);
+    };
+    recordLevelFrame = requestAnimationFrame(tick);
+  } catch {
+    stopRecordLevelMonitor();
+  }
+}
+
 function stopMicPreview(): void {
   cancelAnimationFrame(previewFrame);
   previewFrame = 0;
@@ -2468,16 +2523,24 @@ function appendTranscriptDelta(fullText: string, final = false): void {
 }
 
 async function transcribeBlob(blob: Blob): Promise<string> {
-  if (blob.size === 0) throw new Error('O audio gravado esta vazio.');
+  if (blob.size === 0) throw new Error('O áudio gravado está vazio.');
+  const durationMs = recordStartedAt > 0 ? Date.now() - recordStartedAt : 0;
+  if (durationMs > 0 && durationMs < 500) {
+    throw new Error('Gravação muito curta. Fale por mais de 0,5s.');
+  }
+  if (recordAudioContext && recordPeakLevel < 3) {
+    throw new Error('Nenhum som detectado. Verifique o microfone e tente novamente.');
+  }
   const buffer = await blob.arrayBuffer();
-  if (buffer.byteLength === 0) throw new Error('O audio gravado esta vazio.');
+  if (buffer.byteLength === 0) throw new Error('O áudio gravado está vazio.');
   const result = await api.transcribeAudio({
     audio: buffer,
     mimeType: recordMimeType || blob.type || 'audio/webm',
     language: 'pt',
-    model: info?.voiceModel ?? '',
+    model: '',
+    ...(durationMs > 0 ? { durationMs } : {}),
   });
-  if (!result.ok) throw new Error(result.error || 'O provedor nao retornou transcricao.');
+  if (!result.ok) throw new Error(result.error || 'Transcrição indisponível no momento.');
   const text = result.text.trim();
   if (!text) throw new Error('O provedor retornou uma transcricao vazia.');
   return text;
@@ -2517,12 +2580,14 @@ async function finishRecording(): Promise<void> {
   recordStream = null;
   stopStream(stream);
   if (!blob) {
+    stopRecordLevelMonitor();
+    recordStartedAt = 0;
     recordChunks = [];
     recordMimeType = '';
     micActive = false;
     transcribing = false;
     updateSendButton();
-    toast('Nenhum audio foi gravado.');
+    toast('Nenhum áudio foi gravado.');
     return;
   }
   const hadLiveText = liveTranscriptText.length > 0;
@@ -2536,9 +2601,12 @@ async function finishRecording(): Promise<void> {
     appendTranscriptDelta(text, true);
     toast(hadLiveText || liveTranscriptText.length > 0 ? 'Transcricao atualizada.' : 'Transcricao inserida.');
   } catch (error) {
-    if (liveTranscriptText.length > 0) toast(`Transcricao parcial mantida: ${errorDetail(error)}`);
-    else toast(`Transcricao: ${errorDetail(error)}`);
+    const detail = error instanceof Error ? error.message : String(error);
+    if (liveTranscriptText.length > 0) toast(`Transcrição parcial mantida: ${detail}`);
+    else toast(detail);
   } finally {
+    stopRecordLevelMonitor();
+    recordStartedAt = 0;
     recordChunks = [];
     recordMimeType = '';
     micActive = false;
@@ -2573,6 +2641,8 @@ function stopMic(): void {
   try {
     recorder.stop();
   } catch (error) {
+    stopRecordLevelMonitor();
+    recordStartedAt = 0;
     recordRecorder = null;
     recordChunks = [];
     recordMimeType = '';
@@ -2607,6 +2677,8 @@ async function startMic(): Promise<void> {
     recordRecorder = recorder;
     recordChunks = [];
     recordMimeType = recorder.mimeType || mimeType || 'audio/webm';
+    recordStartedAt = Date.now();
+    startRecordLevelMonitor(stream);
     liveTranscriptText = '';
     liveTranscribePending = false;
     liveTranscribeTask = null;
@@ -2628,9 +2700,11 @@ async function startMic(): Promise<void> {
     updateSendButton();
     void refreshMicDevices();
   } catch (error) {
+    stopRecordLevelMonitor();
     stopStream(stream ?? recordStream);
     recordStream = null;
     recordRecorder = null;
+    recordStartedAt = 0;
     recordChunks = [];
     recordMimeType = '';
     micActive = false;
@@ -2679,16 +2753,59 @@ function updateStatusDot(): void {
         : 'Pronto, sem chave de API');
 }
 
-function updateContextMeter(context: AppInfo['context']): void {
-  if (!context || context.windowTokens <= 0) {
-    contextMeter.hidden = true;
-    return;
+function rememberModelWindows(options: ModelOption[]): void {
+  for (const option of options) {
+    if (option.contextWindow && option.contextWindow > 0) {
+      contextWindows.set(option.id, option.contextWindow);
+    }
   }
-  const percent = Math.max(0, Math.min(100, Math.round(context.percent)));
-  contextMeter.hidden = false;
-  contextMeter.textContent = `Contexto ${percent}%`;
-  contextMeter.dataset.level = percent >= 80 ? 'high' : percent >= 60 ? 'warn' : 'normal';
-  contextMeter.title = `${context.tokens} / ${context.windowTokens} tokens · ${context.model}`;
+}
+
+function contextLimitTokens(): number {
+  let configured = 0;
+  try {
+    configured = Number(localStorage.getItem('vaktor:contextWindowTokens')) || 0;
+  } catch {
+    configured = 0;
+  }
+  if (configured > 0) return Math.floor(configured);
+  const fromInfo = info?.context?.windowTokens ?? 0;
+  if (fromInfo > 0) return fromInfo;
+  const fromModel = info?.model ? contextWindows.get(info.model) ?? 0 : 0;
+  return fromModel > 0 ? fromModel : CONTEXT_FALLBACK_TOKENS;
+}
+
+function estimateConversationTokens(): number {
+  let total = 0;
+  for (const message of messages) {
+    const text = streaming && message.id === streaming.message.id ? streaming.raw : message.content;
+    total += Math.ceil(text.length / 4);
+  }
+  return total;
+}
+
+function updateContextMeter(context: AppInfo['context'] | null): void {
+  const limit = contextLimitTokens();
+  const reported = context?.tokens ?? 0;
+  const used = (reported > 0 ? reported : estimateConversationTokens()) + Math.ceil(composer.value.length / 4);
+  const percent = limit > 0 ? Math.max(0, Math.min(100, Math.round((used / limit) * 100))) : 0;
+  const level = percent >= 80 ? 'critical' : percent >= 50 ? 'medium' : 'free';
+  const label = level === 'critical' ? 'Crítico' : level === 'medium' ? 'Médio' : 'Livre';
+  const detail = `${used.toLocaleString('pt-BR')} / ${limit.toLocaleString('pt-BR')} tokens · ${label}`;
+  contextMeter.dataset.level = level;
+  contextMeter.title = detail;
+  contextMeter.setAttribute('aria-label', `Uso de contexto: ${detail}`);
+  contextMeterFill.style.width = `${percent}%`;
+  contextMeterValue.textContent = `${percent}%`;
+}
+
+function scheduleContextUpdate(): void {
+  if (contextUpdateQueued) return;
+  contextUpdateQueued = true;
+  requestAnimationFrame(() => {
+    contextUpdateQueued = false;
+    updateContextMeter(info?.context ?? null);
+  });
 }
 
 function updateModeUi(): void {
@@ -2712,7 +2829,6 @@ function applyInfo(next: AppInfo | null): void {
   settingsVersion.textContent = `Version ${next.version}`;
   modelOptions = null;
   updateModelBadge();
-  updateCognitionToggle();
   updateContextMeter(next.context);
   updateModeUi();
   updateStatusDot();
@@ -2739,10 +2855,7 @@ async function submit(): Promise<void> {
   const attachments = pendingImages.slice();
   const hasVideoInput = pendingVideos.length > 0 || pendingDocuments.length > 0 || YOUTUBE_URL_RE.test(text);
   if (!text && attachments.length === 0 && !hasVideoInput) return;
-  if (busy) {
-    toast('Aguarde ou pare a resposta atual.');
-    return;
-  }
+  if (busy) return;
 
   if (text.startsWith('/') && attachments.length === 0 && !hasVideoInput) {
     composer.value = '';
@@ -2775,10 +2888,7 @@ async function sendPrompt(
   videos: VideoCardInfo[] = [],
   documents: DocumentCardInfo[] = [],
 ): Promise<void> {
-  if (busy) {
-    toast('Aguarde ou pare a resposta atual.');
-    return;
-  }
+  if (busy) return;
   if (!info?.ready) {
     openSettings();
     toast('Configure uma chave de API para conversar.');
@@ -2985,7 +3095,7 @@ function resetChatView(): void {
   pendingVideos = [];
   pendingDocuments = [];
   renderAttachments();
-  updateContextMeter({ percent: 0, tokens: 0, windowTokens: 1, usableTokens: 1, model: '' });
+  updateContextMeter(null);
   busy = false;
   renderAll();
   updateSendButton();
@@ -3091,57 +3201,6 @@ function updateSoundsButton(): void {
   settingsSounds.classList.toggle('off', !getSoundsEnabled());
 }
 
-const VOICE_MODEL_PRESETS = [
-  'whisper-large-v3',
-  'whisper-large-v3-turbo',
-  'gpt-4o-mini-transcribe',
-  'gpt-4o-transcribe',
-];
-
-function updateVoiceModelOptions(): void {
-  const rawSelected = info?.voiceModel?.trim() ?? '';
-  const selected = rawSelected.toLowerCase() === 'auto' ? '' : rawSelected;
-  const ids = new Set<string>(VOICE_MODEL_PRESETS);
-  for (const model of modelOptions ?? []) {
-    if (/audio|whisper|transcri/i.test(model.id)) ids.add(model.id);
-  }
-  if (selected) ids.add(selected);
-
-  settingsVoiceModel.replaceChildren();
-  const auto = document.createElement('option');
-  auto.value = '';
-  auto.textContent = 'Automático — usar modelo de transcrição do provedor';
-  settingsVoiceModel.append(auto);
-  for (const id of ids) {
-    const option = document.createElement('option');
-    option.value = id;
-    option.textContent = id;
-    settingsVoiceModel.append(option);
-  }
-  const custom = document.createElement('option');
-  custom.value = '__custom__';
-  custom.textContent = 'Personalizado…';
-  settingsVoiceModel.append(custom);
-
-  const known = !selected || ids.has(selected);
-  settingsVoiceModel.value = known ? selected : '__custom__';
-  settingsVoiceModelCustom.hidden = known;
-  settingsVoiceModelCustom.value = known ? '' : selected;
-}
-
-async function loadVoiceModels(): Promise<void> {
-  if (modelOptions) {
-    updateVoiceModelOptions();
-    return;
-  }
-  try {
-    modelOptions = await api.listModels();
-  } catch {
-    modelOptions = [];
-  }
-  updateVoiceModelOptions();
-}
-
 function openSettings(): void {
   closePanels(false);
   showModalOverlay(settingsOverlay);
@@ -3149,8 +3208,6 @@ function openSettings(): void {
   settingsClose.focus({ preventScroll: true });
   apiEditor.hidden = true;
   settingsMain.hidden = false;
-  updateVoiceModelOptions();
-  void loadVoiceModels();
   updateSoundsButton();
   void refreshMicDevices();
 }
@@ -3164,12 +3221,14 @@ async function openApiEditor(): Promise<void> {
   loading.textContent = 'Carregando chaves...';
   apiKeyList.append(loading);
   try {
-    const [entries, providers] = await Promise.all([
+    const [entries, providers, backups] = await Promise.all([
       api.listApiKeys(),
       api.listCustomProviders().catch(() => [] as CustomProviderView[]),
+      api.listCustomProviderBackups().catch(() => [] as ProviderBackupView[]),
     ]);
     apiEntries = entries;
     customProviders = providers;
+    customProviderBackups = backups;
     renderApiKeys();
   } catch (error) {
     apiKeyList.replaceChildren();
@@ -3200,10 +3259,41 @@ function renderApiKeys(): void {
 
 function renderCustomProviders(): void {
   customProviderList.replaceChildren();
+  const headingRow = document.createElement('div');
+  headingRow.className = 'custom-provider-heading';
   const heading = document.createElement('div');
   heading.className = 'settings-label';
   heading.textContent = 'Provedores personalizados (providers.json)';
-  customProviderList.append(heading);
+  headingRow.append(heading);
+  if (customProviderBackups.length > 0) {
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'button secondary custom-provider-mini';
+    restore.textContent = confirmingBackupRestore
+      ? `Confirmar restauração (${customProviderBackups.length} backups)`
+      : `Restaurar backup (${customProviderBackups.length})`;
+    restore.addEventListener('click', () => {
+      if (!confirmingBackupRestore) {
+        confirmingBackupRestore = true;
+        renderCustomProviders();
+        return;
+      }
+      void restoreProviderBackup(customProviderBackups[0]?.name);
+    });
+    headingRow.append(restore);
+    if (confirmingBackupRestore) {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'button custom-provider-mini';
+      cancel.textContent = 'Cancelar';
+      cancel.addEventListener('click', () => {
+        confirmingBackupRestore = false;
+        renderCustomProviders();
+      });
+      headingRow.append(cancel);
+    }
+  }
+  customProviderList.append(headingRow);
   if (customProviders.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'custom-provider-empty';
@@ -3271,6 +3361,17 @@ function renderCustomProviders(): void {
     } else {
       const actions = document.createElement('div');
       actions.className = 'custom-provider-actions';
+      const testButton = document.createElement('button');
+      testButton.className = 'icon-button custom-provider-test';
+      testButton.type = 'button';
+      testButton.title = `Testar modelos (${provider.name})`;
+      testButton.setAttribute('aria-label', `Testar modelos (${provider.name})`);
+      testButton.disabled = providerModelTest?.running === true;
+      testButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 3h6M10 3v5l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7 15h10"/></svg>';
+      testButton.addEventListener('click', () => {
+        if (providerModelTest?.running) return;
+        void startProviderModelTest(provider);
+      });
       const keyButton = document.createElement('button');
       keyButton.className = 'icon-button custom-provider-key';
       keyButton.type = 'button';
@@ -3292,11 +3393,62 @@ function renderCustomProviders(): void {
         confirmingCustomProviderId = provider.id;
         renderCustomProviders();
       });
-      actions.append(keyButton, removeButton);
+      actions.append(testButton, keyButton, removeButton);
       side.append(actions);
     }
     top.append(main, side);
     row.append(top);
+
+    if (providerModelTest?.providerId === provider.id) {
+      const status = document.createElement('div');
+      status.className = 'custom-provider-models';
+      const summary = document.createElement('div');
+      summary.className = 'custom-provider-models-summary';
+      summary.textContent = providerModelTest.summary;
+      status.append(summary);
+      for (const line of providerModelTest.lines) {
+        const item = document.createElement('div');
+        item.className = 'custom-provider-model-line';
+        item.dataset.status = line.status;
+        const modelName = document.createElement('span');
+        modelName.className = 'model-name';
+        modelName.textContent = line.model;
+        const state = document.createElement('span');
+        state.className = 'model-status';
+        state.textContent = line.status === 'ok'
+          ? 'ok'
+          : line.status === 'timeout'
+            ? 'timeout'
+            : line.status === 'canceled'
+              ? 'cancelado'
+              : 'falha';
+        item.append(modelName, state);
+        if (line.detail) {
+          const detail = document.createElement('span');
+          detail.className = 'model-detail';
+          detail.textContent = line.detail;
+          item.append(detail);
+        }
+        status.append(item);
+      }
+      if (providerModelTest.running) {
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'button custom-provider-mini';
+        cancel.textContent = 'Cancelar teste';
+        cancel.addEventListener('click', () => void cancelProviderModelTest(provider.id));
+        status.append(cancel);
+      }
+      if (providerModelTest.backupPath) {
+        const restore = document.createElement('button');
+        restore.type = 'button';
+        restore.className = 'button secondary custom-provider-mini';
+        restore.textContent = 'Restaurar backup deste teste';
+        restore.addEventListener('click', () => void restoreProviderBackup(providerModelTest?.backupPath));
+        status.append(restore);
+      }
+      row.append(status);
+    }
 
     customProviderList.append(row);
   }
@@ -3331,14 +3483,76 @@ async function openProvidersFileFromUi(): Promise<void> {
   }
 }
 
+async function startProviderModelTest(provider: CustomProviderView): Promise<void> {
+  if (providerModelTest?.running) return;
+  providerModelTest = {
+    providerId: provider.id,
+    running: true,
+    lines: [],
+    summary: `Testando ${provider.modelCount} modelo(s)...`,
+  };
+  renderCustomProviders();
+  try {
+    const result = await api.testCustomProviderModels(provider.id, { apply: true });
+    if (!result.ok) {
+      providerModelTest = {
+        providerId: provider.id,
+        running: false,
+        lines: [],
+        summary: result.error ?? 'Falha ao testar modelos.',
+      };
+    } else {
+      providerModelTest = {
+        providerId: provider.id,
+        running: false,
+        lines: result.results,
+        summary: `${result.working.length} aprovado(s) · ${result.failed.length} reprovado(s)`
+          + (result.canceled ? ' · cancelado' : '')
+          + (result.backupPath ? ' · backup criado' : ''),
+        ...(result.backupPath ? { backupPath: result.backupPath } : {}),
+      };
+    }
+  } catch (error) {
+    providerModelTest = {
+      providerId: provider.id,
+      running: false,
+      lines: [],
+      summary: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    await reloadApiEditorLists();
+  }
+}
+
+async function cancelProviderModelTest(providerId: string): Promise<void> {
+  const result = await api.cancelCustomProviderModelsTest(providerId)
+    .catch(error => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+  if (!result.ok) toast(result.error ?? 'Não foi possível cancelar o teste.');
+}
+
+async function restoreProviderBackup(name?: string): Promise<void> {
+  const result = await api.restoreCustomProviderBackup(name)
+    .catch(error => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+  confirmingBackupRestore = false;
+  providerModelTest = null;
+  if (!result.ok) {
+    toast(result.error ?? 'Não foi possível restaurar o backup.');
+    return;
+  }
+  showToast('Backup do providers.json restaurado.');
+  await reloadApiEditorLists();
+}
+
 async function reloadApiEditorLists(): Promise<void> {
   try {
-    const [entries, providers] = await Promise.all([
+    const [entries, providers, backups] = await Promise.all([
       api.listApiKeys(),
       api.listCustomProviders().catch(() => customProviders),
+      api.listCustomProviderBackups().catch(() => customProviderBackups),
     ]);
     apiEntries = entries;
     customProviders = providers;
+    customProviderBackups = backups;
     if (!apiEditor.hidden) renderApiKeys();
   } catch {
     // O evento de provedores apenas atualiza a UI quando o modal está aberto.
@@ -4190,10 +4404,7 @@ async function revertMessage(): Promise<void> {
   const target = messageMenuTarget;
   closeMessageMenu();
   if (!target) return;
-  if (busy) {
-    toast('Aguarde ou pare a resposta atual para reverter.');
-    return;
-  }
+  if (busy) return;
   try {
     stopReadAloud();
     const result = await api.revertMessage(target.id);
@@ -4378,19 +4589,6 @@ function updateModelBadge(): void {
   modelBadge.textContent = modelBadgeLabel(model);
   modelBadge.classList.toggle('placeholder', empty);
   modelBadge.setAttribute('aria-label', empty ? 'Selecionar modelo' : `Modelo atual: ${model}`);
-}
-
-function updateCognitionToggle(): void {
-  const mode = info?.cognition ?? 'auto';
-  cognitionToggle.textContent = mode === 'deep' ? 'Deep Brain' : mode === 'off' ? 'Rápido' : 'Auto';
-  cognitionToggle.classList.toggle('active', mode === 'deep');
-  cognitionToggle.classList.toggle('fast', mode === 'off');
-  cognitionToggle.setAttribute('aria-pressed', mode === 'deep' ? 'true' : 'false');
-  cognitionToggle.setAttribute('aria-label', mode === 'deep'
-    ? 'Deep Brain ativo'
-    : mode === 'off'
-      ? 'Modo Rápido ativo'
-      : 'Modo cognitivo automático');
 }
 
 function modelMatches(): ModelOption[] {
@@ -4579,6 +4777,8 @@ async function loadModels(force = false): Promise<void> {
     toast(error instanceof Error ? error.message : String(error));
   } finally {
     modelLoading = false;
+    rememberModelWindows(modelOptions ?? []);
+    updateContextMeter(info?.context ?? null);
     if (modelPaletteOpen) renderModelPalette();
   }
 }
@@ -5300,20 +5500,6 @@ function resizeComposer(): void {
   if (!busy && !micActive) updateSendButton();
 }
 
-async function saveVoiceModelSetting(): Promise<void> {
-  const value = settingsVoiceModel.value === '__custom__'
-    ? settingsVoiceModelCustom.value.trim()
-    : settingsVoiceModel.value.trim();
-  try {
-    const next = await api.setVoiceModel(value);
-    applyInfo(next);
-    updateVoiceModelOptions();
-    toast(value ? `Modelo de transcrição: ${value}` : 'Transcrição automática ativada.');
-  } catch (error) {
-    toast(`Não foi possível salvar o modelo: ${errorDetail(error)}`);
-  }
-}
-
 function wireEvents(): void {
   wireOrchestratorEvents();
   resetOrchestratorStages();
@@ -5398,6 +5584,7 @@ function wireEvents(): void {
   });
   composer.addEventListener('input', () => {
     resizeComposer();
+    scheduleContextUpdate();
     const value = composer.value.trimStart();
     const filtering = value.startsWith('/') && !/\s/.test(value);
     if (filtering) {
@@ -5583,18 +5770,6 @@ function wireEvents(): void {
       .catch(error => toast(error instanceof Error ? error.message : 'Falha ao salvar servidor MCP.'));
   });
 
-  cognitionToggle.addEventListener('click', () => {
-    const current = info?.cognition ?? 'auto';
-    const next = current === 'auto' ? 'deep' : current === 'deep' ? 'off' : 'auto';
-    void api.runCommand(`/brain ${next}`)
-      .then(result => {
-        if (result.error) toast(result.text);
-      })
-      .catch(error => {
-        toast(error instanceof Error ? error.message : String(error));
-      });
-  });
-
   modelSearch.addEventListener('input', () => {
     modelPaletteIndex = 0;
     renderModelPalette();
@@ -5659,23 +5834,17 @@ function wireEvents(): void {
     zipError.textContent = '';
     void api.createSkill({ name, description, prompt, scope }).then(refreshSkillsModal);
   });
-  byId<HTMLButtonElement>('skill-zip-pick').addEventListener('click', () => {
-    byId<HTMLInputElement>('skill-zip-file').click();
-  });
-  byId<HTMLInputElement>('skill-zip-file').addEventListener('change', event => {
-    const file = (event.target as HTMLInputElement).files?.[0];
-    if (!file) return;
-    const viaApi = window.vaktor as unknown as { getPathForFile?: (f: File) => string };
-    const path = viaApi.getPathForFile?.(file) ?? '';
-    if (path) byId<HTMLInputElement>('skill-zip-path').value = path;
-  });
   byId<HTMLButtonElement>('skill-zip-import').addEventListener('click', () => {
-    const zipPath = byId<HTMLInputElement>('skill-zip-path').value.trim();
-    const scope = byId<HTMLSelectElement>('skill-zip-scope').value === 'global' ? 'global' : 'project';
-    if (!zipPath) return;
     const zipError = byId<HTMLElement>('skill-zip-error');
     zipError.hidden = true;
     zipError.textContent = '';
+    const zipPath = skillZipPath.trim();
+    if (!zipPath) {
+      zipError.textContent = 'Arraste um pacote .zip para o painel para importar.';
+      zipError.hidden = false;
+      return;
+    }
+    const scope = byId<HTMLSelectElement>('skill-zip-scope').value === 'global' ? 'global' : 'project';
     void api.importSkillZip(zipPath, scope).then(refreshSkillsModal).catch(error => {
       zipError.textContent = error instanceof Error ? error.message : String(error);
       zipError.hidden = false;
@@ -5688,7 +5857,7 @@ function wireEvents(): void {
     if (!file) return;
     const viaApi = window.vaktor as unknown as { getPathForFile?: (f: File) => string };
     const path = viaApi.getPathForFile?.(file) ?? '';
-    if (path) byId<HTMLInputElement>('skill-zip-path').value = path;
+    if (path) skillZipPath = path;
   });
   byId<HTMLButtonElement>('memory-close').addEventListener('click', closeMemoryModal);
   memoryOverlay.addEventListener('click', event => {
@@ -5851,9 +6020,6 @@ function wireEvents(): void {
     }
     closeApiPool();
   });
-  settingsReload.addEventListener('click', () => {
-    void reloadEngine();
-  });
   settingsSounds.addEventListener('click', () => {
     setSoundsEnabled(!getSoundsEnabled());
     updateSoundsButton();
@@ -5867,24 +6033,6 @@ function wireEvents(): void {
     event.stopPropagation();
     void refreshMicDevices();
     void startMicPreview();
-  });
-  settingsVoiceModel.addEventListener('change', () => {
-    const custom = settingsVoiceModel.value === '__custom__';
-    settingsVoiceModelCustom.hidden = !custom;
-    if (custom) {
-      settingsVoiceModelCustom.focus();
-      return;
-    }
-    void saveVoiceModelSetting();
-  });
-  settingsVoiceModelCustom.addEventListener('change', () => {
-    void saveVoiceModelSetting();
-  });
-  settingsVoiceModelCustom.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      settingsVoiceModelCustom.blur();
-    }
   });
   document.addEventListener('click', event => {
     const target = event.target as Node;
@@ -6086,21 +6234,6 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-async function reloadEngine(): Promise<void> {
-  settingsReload.disabled = true;
-  settingsReload.textContent = 'Recarregando...';
-  try {
-    const next = await api.reloadEngine();
-    applyInfo(next);
-    showToast(next.ready ? 'Núcleo recarregado.' : (next.engineError ?? 'Falha ao inicializar o núcleo.'));
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error));
-  } finally {
-    settingsReload.disabled = false;
-    settingsReload.textContent = 'Recarregar núcleo';
-  }
-}
-
 function subscribe(): void {
   api.onToken(handleToken);
   api.onAgent(handleAgent);
@@ -6114,6 +6247,23 @@ function subscribe(): void {
     modelOptions = null;
     if (event.error) toast(event.error);
     void reloadApiEditorLists();
+  });
+  api.onProviderModelsProgress(event => {
+    if (!providerModelTest?.running || providerModelTest.providerId !== event.providerId) return;
+    const lines = providerModelTest.lines.filter(line => line.model !== event.model);
+    lines.push({
+      model: event.model,
+      status: event.status,
+      ...(event.detail ? { detail: event.detail } : {}),
+    });
+    providerModelTest = {
+      providerId: providerModelTest.providerId,
+      running: true,
+      lines,
+      summary: `Testando ${event.index}/${event.total}: ${event.model}...`,
+      ...(providerModelTest.backupPath ? { backupPath: providerModelTest.backupPath } : {}),
+    };
+    if (!apiEditor.hidden) renderCustomProviders();
   });
   api.onPermissionsToggle(() => togglePermissions());
 }
@@ -6129,6 +6279,10 @@ async function boot(): Promise<void> {
     applyInfo(current);
     messages = Array.isArray(stored) ? stored : [];
     renderAll();
+    void api.listModels()
+      .then(rememberModelWindows)
+      .then(() => updateContextMeter(info?.context ?? null))
+      .catch(() => undefined);
     if (messages.length > 0) scrollToBottom(true);
     if (info?.ready) composer.focus();
   } catch (error) {

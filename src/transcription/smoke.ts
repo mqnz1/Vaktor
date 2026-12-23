@@ -1,6 +1,9 @@
 // Smoke do planejamento de transcricao.
 // Executar: npx tsx src/transcription/smoke.ts
-import { planTranscriptionTargets } from './index.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { planTranscriptionTargets, transcribeAudio } from './index.js';
 
 let failures = 0;
 
@@ -17,6 +20,7 @@ const saved = {
   groq: process.env['GROQ_API_KEY'],
   openai: process.env['OPENAI_API_KEY'],
   zro: process.env['ZRO_API_KEY'],
+  providersFile: process.env['VAKTOR_PROVIDERS_FILE'],
 };
 
 function restore(name: string, value: string | undefined): void {
@@ -61,6 +65,64 @@ try {
     explicit.targets.some(target => target.provider === 'proxygatellm'),
   );
 
+  const dir = mkdtempSync(join(tmpdir(), 'vaktor-stt-smoke-'));
+  const providersFile = join(dir, 'providers.json');
+  writeFileSync(
+    providersFile,
+    JSON.stringify({
+      providers: [
+        {
+          id: 1,
+          name: 'Audio Gateway',
+          providerApi: 'https://audio.example.com/v1',
+          apiKey: 'sk-audio-smoke',
+          models: ['openai/gpt-audio-mini'],
+        },
+        {
+          id: 3,
+          name: 'NVIDIA NIM',
+          providerApi: 'https://integrate.api.nvidia.com/v1',
+          apiKey: 'nvapi-smoke',
+        },
+      ],
+    }),
+    'utf8',
+  );
+  process.env['VAKTOR_PROVIDERS_FILE'] = providersFile;
+  const fromProviders = planTranscriptionTargets('custom:p3::nvidia/llama-3.1-nemotron', '');
+  check(
+    'provedor STT de providers.json tem prioridade',
+    fromProviders.targets[0]?.provider === 'custom:p1'
+      && fromProviders.targets[0]?.modelId === 'openai/gpt-audio-mini',
+  );
+  check(
+    'NVIDIA NIM (p3) nunca é usado para /audio/transcriptions',
+    !fromProviders.targets.some(target => target.provider === 'custom:p3'
+      || /nvidia/i.test(target.baseUrl)),
+  );
+
+  const tooShort = await transcribeAudio({
+    activeModel: 'custom:p3::nvidia/llama-3.1-nemotron',
+    model: '',
+    language: 'pt',
+    mimeType: 'audio/webm',
+    audio: new Uint8Array(4000),
+    durationMs: 200,
+  });
+  check('gravação curta é rejeitada antes de chamar a API', !tooShort.ok && /0,5s/.test(tooShort.error ?? ''));
+
+  const tooSmall = await transcribeAudio({
+    activeModel: 'custom:p3::nvidia/llama-3.1-nemotron',
+    model: '',
+    language: 'pt',
+    mimeType: 'audio/webm',
+    audio: new Uint8Array(200),
+  });
+  check('áudio silencioso/vazio é rejeitado antes de chamar a API', !tooSmall.ok && /silencioso/.test(tooSmall.error ?? ''));
+
+  delete process.env['VAKTOR_PROVIDERS_FILE'];
+  rmSync(dir, { recursive: true, force: true });
+
   delete process.env['GROQ_API_KEY'];
   delete process.env['OPENAI_API_KEY'];
   delete process.env['ZRO_API_KEY'];
@@ -73,6 +135,7 @@ try {
   restore('GROQ_API_KEY', saved.groq);
   restore('OPENAI_API_KEY', saved.openai);
   restore('ZRO_API_KEY', saved.zro);
+  restore('VAKTOR_PROVIDERS_FILE', saved.providersFile);
 }
 
 if (failures > 0) {

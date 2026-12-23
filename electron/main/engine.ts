@@ -57,6 +57,7 @@ import {
   type ToolPermissions,
 } from '../../src/tools/permissions.js';
 import { cmdExecTool } from './cmd-tool.js';
+import { DESKTOP_TOOLS } from './desktop-tools.js';
 import type {
   ApprovalRequest,
   ChatDone,
@@ -93,7 +94,6 @@ export interface EngineSnapshot {
   engineError?: string;
   model: string;
   agentEnabled: boolean;
-  cognition: 'auto' | 'deep' | 'off';
   credits: {
     percentUsed: number;
   };
@@ -226,7 +226,6 @@ export class VaktorEngine {
       ...(this.engineError ? { engineError: this.engineError } : {}),
       model: current?.activeModel ?? '—',
       agentEnabled: current?.agentEnabled ?? false,
-      cognition: this.cognitionMode,
       credits: {
         percentUsed: current?.credits?.percentUsed ?? 0,
       },
@@ -255,10 +254,6 @@ export class VaktorEngine {
   setCognitionMode(mode: CognitiveMode): void {
     this.cognitionMode = mode === 'deep' ? 'deep' : mode === 'off' ? 'off' : 'auto';
     this.emitSnapshot();
-  }
-
-  getCognitionMode(): 'auto' | 'deep' | 'off' {
-    return this.cognitionMode;
   }
 
   private lastUserText(): string {
@@ -299,6 +294,7 @@ export class VaktorEngine {
     mimeType: string,
     model: string,
     language: string,
+    durationMs?: number,
   ): Promise<TranscriptionResult> {
     const activeModel = this.controller?.getState().activeModel ?? '';
     return transcribeAudioFile({
@@ -307,6 +303,7 @@ export class VaktorEngine {
       language: language.trim() || 'pt',
       mimeType,
       audio,
+      ...(durationMs !== undefined ? { durationMs } : {}),
     });
   }
 
@@ -478,7 +475,7 @@ export class VaktorEngine {
           detail: pending.detail,
           ...(pending.path ? { path: pending.path } : {}),
         }),
-      extraTools: [cmdExecTool],
+      extraTools: [cmdExecTool, ...DESKTOP_TOOLS],
       terminalExec: this.terminalExec,
       ...(attachments.length > 0 ? { images: [...attachments] } : {}),
     };
@@ -677,7 +674,7 @@ export class VaktorEngine {
                 detail: pending.detail,
                 ...(pending.path ? { path: pending.path } : {}),
               }),
-            extraTools: [cmdExecTool],
+            extraTools: [cmdExecTool, ...DESKTOP_TOOLS],
             terminalExec: this.terminalExec,
           }),
         workdir,
@@ -703,7 +700,7 @@ export class VaktorEngine {
     const controller = this.controller;
 
     if (command === '/config' || command === '/settings' || command === '/configuracoes') {
-      return { text: 'Abrindo configurações...', action: 'open-settings' };
+      return { text: '', action: 'open-settings' };
     }
 
     if (command === '/new' || command === '/novo' || command === '/clear' || command === '/limpar') {
@@ -712,7 +709,7 @@ export class VaktorEngine {
     }
 
     if (command === '/sessions' || command === '/sessoes' || command === '/sessões') {
-      let text = 'Abrindo sessões de conversa...';
+      let text = '';
       try {
         const conversations = listConversations().slice(0, 12);
         if (conversations.length === 0) {
@@ -864,7 +861,7 @@ export class VaktorEngine {
         return { text: 'Skills: ' + (sub0 === 'on' ? 'ligadas' : 'desligadas') };
       }
       if (!restTokens[0]) {
-        return { text: 'Abrindo skills...', action: 'open-skills' };
+        return { text: '', action: 'open-skills' };
       }
 
       const sub = restTokens[0]?.toLowerCase();
@@ -1081,7 +1078,7 @@ export class VaktorEngine {
         const saved = appendMemory(workdir, 'Decisões', content);
         return { text: saved ? `Memória atualizada: ${path}` : 'Entrada idêntica ignorada.' };
       }
-      return { text: 'Abrindo memória aprendida...', action: 'open-memory' };
+      return { text: '', action: 'open-memory' };
     }
 
     if (command === '/remember' || command === '/learn' || command === '/lembrar') {

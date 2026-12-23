@@ -104,7 +104,6 @@ async function main(): Promise<void> {
   try {
     await ensurePromptTemplatesLoaded();
     writeFileSync(join(root, 'a.txt'), 'linha do arquivo\n', 'utf8');
-    writeFileSync(join(root, 'JAILBREAK.md'), 'regra persistente de teste\n', 'utf8');
 
     {
       const sanitized = sanitizeMarkdownText('A\n\n---\n\nB\n  ***  \nC\n___\nD\n\n\n\nE');
@@ -181,20 +180,12 @@ async function main(): Promise<void> {
       );
     }
 
-    // 0. prompt único, omissão de código e JAILBREAK.md
+    // 0. prompt único e omissão de código
     {
       const codePromptForOmission = buildCodeSystemPrompt({ workdir: root });
       check('0.3 prompt do code proíbe colar manualmente', codePromptForOmission.includes('colar manualmente'));
       check('0.3 prompt do code manda gravar no disco', codePromptForOmission.includes('write_file') && codePromptForOmission.includes('edit_file'));
       check('0.4 prompt único de chat delega ao de código', buildChatSystemPrompt({ workdir: root }) === codePromptForOmission);
-
-      let system = '';
-      const complete = async (messages: ChatMessage[], _options?: CompleteOptions): Promise<RouterResponse> => {
-        system = messages[0]?.content ?? '';
-        return response('ok');
-      };
-      await runAgent('leia o arquivo a.txt', [], complete, baseOptions(root, () => undefined));
-      check('0.5 injeta JAILBREAK.md no system prompt', system.includes('regra persistente de teste'));
     }
 
     // 1. resposta final sem tools

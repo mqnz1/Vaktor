@@ -15,6 +15,9 @@ import type {
   CmdResult,
   CommandResult,
   CustomProviderView,
+  ProviderBackupView,
+  ProviderModelsProgressEvent,
+  ProviderModelsTestResponse,
   ProvidersChangedEvent,
   HistoryConversation,
   ImageAttachment,
@@ -110,6 +113,19 @@ const api: VaktorApi = {
       invalid: Array<{ index: number; status: number }>;
       error?: string;
     }>,
+  testCustomProviderModels: (id, options) =>
+    ipcRenderer.invoke(IPC.providerModelsTest, id, options) as Promise<ProviderModelsTestResponse>,
+  cancelCustomProviderModelsTest: id =>
+    ipcRenderer.invoke(IPC.providerModelsCancel, id) as Promise<{ ok: boolean; error?: string }>,
+  listCustomProviderBackups: () =>
+    ipcRenderer.invoke(IPC.providerBackupList) as Promise<ProviderBackupView[]>,
+  restoreCustomProviderBackup: name =>
+    ipcRenderer.invoke(IPC.providerBackupRestore, name) as Promise<{
+      ok: boolean;
+      path?: string;
+      backup?: string;
+      error?: string;
+    }>,
   removeCustomProvider: id =>
     ipcRenderer.invoke(IPC.providerRemove, id) as Promise<{ ok: boolean; error?: string }>,
   setVoiceModel: model => ipcRenderer.invoke(IPC.voiceModelSet, model) as Promise<AppInfo>,
@@ -161,6 +177,8 @@ const api: VaktorApi = {
   onNotice: callback => on<ChatNoticeEvent>(IPC.eventNotice, callback),
   onOrchestrator: callback => on<OrchestrationEvent>(IPC.eventOrchestrator, callback),
   onProvidersChanged: callback => on<ProvidersChangedEvent>(IPC.eventProvidersChanged, callback),
+  onProviderModelsProgress: callback =>
+    on<ProviderModelsProgressEvent>(IPC.eventProviderModelsProgress, callback),
 };
 
 contextBridge.exposeInMainWorld('vaktor', api);

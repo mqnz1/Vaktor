@@ -138,29 +138,10 @@
               </div>
             </div>
           </section>
-          <section class="settings-section">
-            <div class="settings-label">Modelo de transcrição</div>
-            <select class="settings-value settings-input" id="settings-voice-model">
-              <option value="">Automático — usar modelo de transcrição do provedor</option>
-            </select>
-            <input
-              class="settings-value settings-input"
-              id="settings-voice-model-custom"
-              type="text"
-              placeholder="ID do modelo de transcrição"
-              autocomplete="off"
-              spellcheck="false"
-              hidden
-            />
-            <div class="settings-hint" id="settings-voice-hint">Modelos do provedor ativo e IDs personalizados são aceitos.</div>
-          </section>
           <div class="modal-actions settings-actions">
             <div class="settings-action-row">
               <button class="button secondary" id="open-api-keys" type="button">Abrir configurações de chaves API</button>
               <button class="button" id="settings-discord" type="button">Discord</button>
-            </div>
-            <div class="settings-action-row settings-action-row-secondary">
-              <button class="button" id="settings-reload" type="button">Recarregar núcleo</button>
             </div>
           </div>
           <div class="settings-version" id="settings-version">Version</div>
@@ -387,8 +368,10 @@
         <div class="composer-hint">
           <button class="link-button" id="workdir-button" type="button">Desktop</button>
           <button class="model-badge placeholder" id="model-badge" type="button" aria-label="Selecionar modelo" aria-haspopup="listbox">modelo</button>
-          <button class="cognition-toggle" id="cognition-toggle" type="button">Auto</button>
-          <span class="context-meter" id="context-meter" hidden>Contexto 0%</span>
+          <div class="context-meter" id="context-meter" role="status" aria-label="Uso de contexto" title="0 / 0 tokens · Livre">
+            <span class="context-meter-track" aria-hidden="true"><span class="context-meter-fill" id="context-meter-fill"></span></span>
+            <span class="context-meter-value" id="context-meter-value">0%</span>
+          </div>
           <span class="spacer"></span>
           <span><button class="link-button kbd-button" id="permissions-toggle" type="button"><span class="kbd">Ctrl+O</span> Permissões</button></span>
           <span><button class="link-button kbd-button" id="command-toggle" type="button"><span class="kbd">Ctrl+U</span> comandos</button></span>
@@ -450,15 +433,12 @@
         <section class="skill-import">
           <h3>Importar pacote .zip</h3>
           <div class="memory-add-row">
-            <input id="skill-zip-path" type="text" placeholder="Caminho do .zip ou arraste para cá..." />
             <select id="skill-zip-scope">
               <option value="project">Projeto atual</option>
               <option value="global">Global</option>
             </select>
             <button class="button secondary" id="skill-zip-import" type="button">Importar</button>
-            <button class="button secondary" id="skill-zip-pick" type="button">Selecionar...</button>
           </div>
-          <input id="skill-zip-file" type="file" accept=".zip" hidden />
           <div class="skill-error" id="skill-zip-error" role="alert" hidden></div>
         </section>
       </div>

@@ -5,9 +5,9 @@
 // (ou VAKTOR_PROVIDERS_FILE), com permissão restrita. O arquivo nunca é
 // logado e a chave não entra em mensagens enviadas ao modelo.
 // =============================================================
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { ChatMessage, RouterResponse } from '../types/index.js';
 import type { ThinkingOptions } from '../thinking/index.js';
 import { anthropicContent } from '../vision/multimodal.js';
@@ -566,6 +566,261 @@ export async function testCustomProviderPoolKeys(
     headers: { Authorization: `Bearer ${key}` },
     signal: AbortSignal.timeout(5_000),
   }));
+}
+
+export type ProviderModelTestStatus = 'ok' | 'error' | 'timeout' | 'canceled';
+
+export interface ProviderModelTestResult {
+  model: string;
+  status: ProviderModelTestStatus;
+  detail?: string;
+}
+
+export interface ProviderModelTestProgress extends ProviderModelTestResult {
+  providerId: string;
+  index: number;
+  total: number;
+}
+
+export interface ProviderModelTestOptions {
+  /** Tempo máximo por modelo (5s a 120s). Padrão: 20s. */
+  timeoutMs?: number;
+  /** Cancelamento externo (fechar a UI, Ctrl+C). */
+  signal?: AbortSignal;
+  /** Progresso por modelo, sem chaves ou segredos. */
+  onProgress?: (progress: ProviderModelTestProgress) => void;
+  /** Mantém no providers.json apenas os modelos aprovados (com backup). */
+  apply?: boolean;
+  /** Restringe o teste a estes modelos; padrão: todos do provedor. */
+  models?: readonly string[];
+}
+
+export interface ProviderModelTestOutcome {
+  provider: CustomProviderConfig;
+  results: ProviderModelTestResult[];
+  working: string[];
+  failed: string[];
+  canceled: boolean;
+  backupPath?: string;
+}
+
+const MIN_MODEL_TEST_TIMEOUT_MS = 5_000;
+const MAX_MODEL_TEST_TIMEOUT_MS = 120_000;
+const DEFAULT_MODEL_TEST_TIMEOUT_MS = 20_000;
+const MAX_PROVIDER_BACKUPS = 10;
+
+function classifyModelTestError(error: unknown): { status: ProviderModelTestStatus; detail: string } {
+  const detail = redactSecrets(error instanceof Error ? error.message : String(error))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'TimeoutError' || /timeout|timed out|tempo esgotado/i.test(detail)) {
+    return { status: 'timeout', detail: detail || 'tempo esgotado' };
+  }
+  if (name === 'AbortError' || /abort/i.test(detail)) {
+    return { status: 'canceled', detail: detail || 'cancelado' };
+  }
+  return { status: 'error', detail: detail || 'falha no provedor' };
+}
+
+/**
+ * Testa cada modelo configurado com um chat mínimo, respeitando timeout,
+ * cancelamento e a rotação de chaves já existente. Nunca inclui chaves no
+ * resultado ou no progresso.
+ */
+export async function testCustomProviderModels(
+  ref: string,
+  options: ProviderModelTestOptions = {},
+): Promise<ProviderModelTestOutcome> {
+  const provider = findCustomProviderByRef(loadCustomProviders(), ref);
+  if (!provider) throw new Error('Provedor personalizado não encontrado.');
+  if (provider.apiKeys.length === 0 && !provider.apiKey) {
+    throw new Error('Nenhuma chave configurada para este provedor.');
+  }
+  const models = normalizeModels(options.models ?? provider.models);
+  if (models.length === 0) throw new Error('Nenhum modelo configurado para este provedor.');
+  const timeoutMs = Math.max(
+    MIN_MODEL_TEST_TIMEOUT_MS,
+    Math.min(MAX_MODEL_TEST_TIMEOUT_MS, Math.round(options.timeoutMs ?? DEFAULT_MODEL_TEST_TIMEOUT_MS)),
+  );
+
+  const results: ProviderModelTestResult[] = [];
+  const working: string[] = [];
+  const failed: string[] = [];
+  let canceled = false;
+
+  for (let index = 0; index < models.length; index += 1) {
+    if (options.signal?.aborted) {
+      canceled = true;
+      break;
+    }
+    const model = models[index]!;
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = options.signal ? withTimeout(timeoutMs, options.signal) : timeoutSignal;
+    let result: ProviderModelTestResult;
+    try {
+      const response = await sendToCustomProvider(
+        [{ role: 'user', content: 'Responda apenas OK.', timestamp: Date.now() }],
+        model,
+        8,
+        undefined,
+        0,
+        { signal },
+        provider,
+      );
+      result = typeof response.text === 'string'
+        ? { model, status: 'ok' }
+        : { model, status: 'error', detail: 'payload inválido' };
+    } catch (error) {
+      if (options.signal?.aborted) {
+        canceled = true;
+        break;
+      }
+      const classified = classifyModelTestError(error);
+      if (timeoutSignal.aborted) classified.status = 'timeout';
+      result = {
+        model,
+        status: classified.status,
+        ...(classified.detail ? { detail: classified.detail } : {}),
+      };
+    }
+    results.push(result);
+    if (result.status === 'ok') working.push(model);
+    else failed.push(model);
+    options.onProgress?.({
+      providerId: provider.id,
+      index: index + 1,
+      total: models.length,
+      ...result,
+    });
+  }
+
+  let backupPath: string | undefined;
+  if (options.apply && working.length > 0 && !canceled) {
+    backupPath = updateCustomProviderModels(provider.id, working).backupPath;
+  }
+
+  return {
+    provider,
+    results,
+    working,
+    failed,
+    canceled,
+    ...(backupPath ? { backupPath } : {}),
+  };
+}
+
+export interface ProviderModelsUpdateResult {
+  provider: CustomProviderConfig;
+  models: string[];
+  backupPath: string;
+}
+
+/** Lista os backups locais do providers.json (mais recente primeiro). */
+export function listCustomProviderBackups(): Array<{ name: string; path: string; createdAt: number }> {
+  const file = customProvidersFile();
+  const dir = dirname(file);
+  const prefix = `${basename(file)}.bak-`;
+  try {
+    return readdirSync(dir)
+      .filter(name => name.startsWith(prefix))
+      .map(name => {
+        const path = join(dir, name);
+        let createdAt = Number(name.slice(prefix.length)) || 0;
+        try {
+          createdAt = statSync(path).mtimeMs;
+        } catch {
+          // mantém o timestamp do nome
+        }
+        return { name, path, createdAt };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  } catch {
+    return [];
+  }
+}
+
+function backupProvidersFile(file: string): string {
+  const backupPath = `${file}.bak-${Date.now()}`;
+  copyFileSync(file, backupPath);
+  try {
+    chmodSync(backupPath, 0o600);
+  } catch {
+    // melhor esforço em sistemas sem chmod POSIX
+  }
+  for (const old of listCustomProviderBackups().slice(MAX_PROVIDER_BACKUPS)) {
+    try {
+      unlinkSync(old.path);
+    } catch {
+      // backup antigo pode estar em uso; mantém
+    }
+  }
+  return backupPath;
+}
+
+function writeProvidersDocument(file: string, document: unknown): void {
+  const temp = `${file}.${process.pid}.${Date.now()}.models.tmp`;
+  writeFileSync(temp, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temp, file);
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // melhor esforço em sistemas sem chmod POSIX
+  }
+}
+
+/**
+ * Atualiza somente `models` do provedor no providers.json bruto: a estrutura
+ * original (array/objeto, campos extras e entradas de outros provedores) é
+ * preservada e um backup é criado antes da gravação atômica.
+ */
+export function updateCustomProviderModels(
+  ref: string,
+  models: readonly string[],
+): ProviderModelsUpdateResult {
+  const provider = findCustomProviderByRef(loadCustomProviders(), ref);
+  if (!provider) throw new Error('Provedor personalizado não encontrado.');
+  const normalized = normalizeModels([...models]);
+  const file = customProvidersFile();
+  const raw = readFileSync(file, 'utf8');
+  const parsed = JSON.parse(raw) as unknown;
+  const entries = Array.isArray(parsed) ? parsed : asRecord(parsed)['providers'];
+  if (!Array.isArray(entries)) {
+    throw new Error('providers.json inválido: esperado um array ou objeto com providers.');
+  }
+  const entry = entries
+    .map(item => asRecord(item))
+    .find(item => item['_vaktorId'] === provider.id
+      || (provider.externalId !== undefined && String(item['id']) === String(provider.externalId)));
+  if (!entry) throw new Error('Provedor não encontrado no providers.json.');
+  entry['models'] = normalized;
+  entry['updatedAt'] = Date.now();
+
+  const backupPath = backupProvidersFile(file);
+  writeProvidersDocument(file, parsed);
+  syncCustomProviderRegistry();
+  clearCustomProviderPoolCooldowns(provider.id);
+  const updated = findCustomProviderByRef(loadCustomProviders(), provider.id) ?? provider;
+  return { provider: updated, models: normalized, backupPath };
+}
+
+/** Restaura um backup do providers.json (o mais recente quando `name` é omitido). */
+export function restoreCustomProviderBackup(name?: string): { path: string; backup: string } {
+  const backups = listCustomProviderBackups();
+  const chosen = name?.trim() ? backups.find(backup => backup.name === name.trim()) : backups[0];
+  if (!chosen) throw new Error('Nenhum backup do providers.json encontrado.');
+  const file = customProvidersFile();
+  const temp = `${file}.${process.pid}.${Date.now()}.restore.tmp`;
+  copyFileSync(chosen.path, temp);
+  renameSync(temp, file);
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // melhor esforço em sistemas sem chmod POSIX
+  }
+  syncCustomProviderRegistry();
+  return { path: file, backup: chosen.path };
 }
 
 /** Remove o provedor pela ref (id `custom:...` ou id externo numérico). */

@@ -23,7 +23,7 @@ export interface ProviderCallOpts {
   onKeyRotation?: ((event: KeyRotationEvent) => void) | undefined;
 }
 
-export const FIRST_BYTE_TIMEOUT_MS = 30_000;
+export const FIRST_BYTE_TIMEOUT_MS = 90_000;
 
 function anySignal(signals: AbortSignal[]): AbortSignal {
   const statics = AbortSignal as unknown as { any?: (items: AbortSignal[]) => AbortSignal };

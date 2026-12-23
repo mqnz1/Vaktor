@@ -39,7 +39,6 @@ import {
 import { loadProjectInstructions } from '../memory/index.js';
 import { loadResources } from '../resources/index.js';
 import { loadSecurityProfile } from '../security/index.js';
-import { loadJailbreakProfile } from '../jailbreak/index.js';
 import { buildMcpContext, runMcpCall } from '../mcp/bridge.js';
 import { logSession } from '../dataset/index.js';
 import {
@@ -278,7 +277,7 @@ export async function runAgent(
   const emit = (event: AgentEvent): void => options.onEvent(event);
   const chatMode = options.chatMode === true && options.codeMode !== true;
   // Saudação/pergunta casual: payload enxuto (prompt mínimo, sem catálogo de
-  // tools, repo map, memória, jailbreak ou MCP) e max_tokens pequeno para não
+  // tools, repo map, memória ou MCP) e max_tokens pequeno para não
   // disparar pré-reserva de créditos.
   const casualLean = isCasualPrompt(input);
   const permissions = normalizeToolPermissions(options.permissions);
@@ -340,8 +339,6 @@ export async function runAgent(
   const security = !casualLean && !chatMode && options.securityEnabled
     ? loadSecurityProfile(workdir, Math.min(2500, contextBudget), options.securityFile ?? 'SECURITY.md')
     : '';
-  const jailbreak = casualLean || chatMode ? '' : loadJailbreakProfile(workdir);
-
   // Cliente MCP injetado pela sessão (o loop nunca cria o próprio).
   const mcpClient = !casualLean && !chatMode && options.mcpEnabled ? options.mcpClient : undefined;
 
@@ -374,19 +371,17 @@ export async function runAgent(
         ...(memory ? { memory } : {}),
         ...(resources ? { resources } : {}),
         ...(security ? { security } : {}),
-        ...(jailbreak ? { jailbreak } : {}),
         ...(options.systemPrompt ? { basePrompt: options.systemPrompt } : {}),
         pinnedUserFacts: pinnedFacts,
         ...(allowedTools !== undefined ? { allowedTools } : {}),
         ...(extraTools.length > 0 ? { extraTools } : {}),
         tools: toolset,
-        ...(!options.codeMode && (security || resources || jailbreak)
+        ...(!options.codeMode && (security || resources)
           ? {
               maxChars:
                 MAX_AGENT_SYSTEM_CHARS +
                 (security ? security.length + 256 : 0) +
-                (resources ? resources.length + 256 : 0) +
-                (jailbreak ? jailbreak.length + 512 : 0),
+                (resources ? resources.length + 256 : 0),
             }
           : {}),
         maxIterations,
@@ -409,6 +404,7 @@ export async function runAgent(
     allowGitWrite: allPermissions ? true : (options.allowGitWrite ?? false),
     allowedDomains: options.allowedDomains ?? [],
     permissions,
+    activeModel: options.model ?? '',
     readPaths: new Set<string>(),
     ...(mcpClient ? { mcpClient } : {}),
     ...(options.onConfirm ? { confirmAction: options.onConfirm } : {}),
@@ -1152,6 +1148,7 @@ export async function runAgent(
         timestamp: Date.now(),
         toolCallId: call.id,
         name: call.name,
+        ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
       });
       compactHistory();
     };

@@ -200,7 +200,6 @@ export interface AppInfo {
   engineError?: string;
   model: string;
   agentEnabled: boolean;
-  cognition: 'auto' | 'deep' | 'off';
   credits: CreditView;
   context?: {
     tokens: number;
@@ -448,11 +447,42 @@ export interface ProvidersChangedEvent {
   error?: string;
 }
 
+export type ProviderModelTestStatus = 'ok' | 'error' | 'timeout' | 'canceled';
+
+export interface ProviderModelTestResult {
+  model: string;
+  status: ProviderModelTestStatus;
+  detail?: string;
+}
+
+export interface ProviderModelsTestResponse {
+  ok: boolean;
+  results: ProviderModelTestResult[];
+  working: string[];
+  failed: string[];
+  canceled?: boolean;
+  backupPath?: string;
+  error?: string;
+}
+
+export interface ProviderModelsProgressEvent extends ProviderModelTestResult {
+  providerId: string;
+  index: number;
+  total: number;
+}
+
+export interface ProviderBackupView {
+  name: string;
+  path: string;
+  createdAt: number;
+}
+
 export interface TranscriptionRequest {
   audio: ArrayBuffer;
   mimeType: string;
   language?: string;
   model?: string;
+  durationMs?: number;
 }
 
 export interface TranscriptionResult {
@@ -521,6 +551,10 @@ export const IPC = {
   providerKeyUpdate: 'vaktor:provider-key-update',
   providerPoolUpdate: 'vaktor:provider-pool-update',
   providerPoolTest: 'vaktor:provider-pool-test',
+  providerModelsTest: 'vaktor:provider-models-test',
+  providerModelsCancel: 'vaktor:provider-models-cancel',
+  providerBackupList: 'vaktor:provider-backup-list',
+  providerBackupRestore: 'vaktor:provider-backup-restore',
   providerRemove: 'vaktor:provider-remove',
   voiceModelSet: 'vaktor:voice-model-set',
   transcribeAudio: 'vaktor:transcribe-audio',
@@ -556,6 +590,7 @@ export const IPC = {
   eventNotice: 'vaktor:event-notice',
   eventOrchestrator: 'vaktor:event-orchestrator',
   eventProvidersChanged: 'vaktor:event-providers-changed',
+  eventProviderModelsProgress: 'vaktor:event-provider-models-progress',
 } as const;
 
 export interface ChatTokenEvent {
@@ -629,6 +664,13 @@ export interface VaktorApi {
     invalid: Array<{ index: number; status: number }>;
     error?: string;
   }>;
+  testCustomProviderModels(
+    id: string,
+    options?: { timeoutMs?: number; apply?: boolean },
+  ): Promise<ProviderModelsTestResponse>;
+  cancelCustomProviderModelsTest(id: string): Promise<{ ok: boolean; error?: string }>;
+  listCustomProviderBackups(): Promise<ProviderBackupView[]>;
+  restoreCustomProviderBackup(name?: string): Promise<{ ok: boolean; path?: string; backup?: string; error?: string }>;
   removeCustomProvider(id: string): Promise<{ ok: boolean; error?: string }>;
   setVoiceModel(model: string): Promise<AppInfo>;
   transcribeAudio(request: TranscriptionRequest): Promise<TranscriptionResult>;
@@ -665,4 +707,5 @@ export interface VaktorApi {
   onNotice(cb: (event: ChatNoticeEvent) => void): () => void;
   onOrchestrator(cb: (event: OrchestrationEvent) => void): () => void;
   onProvidersChanged(cb: (event: ProvidersChangedEvent) => void): () => void;
+  onProviderModelsProgress(cb: (event: ProviderModelsProgressEvent) => void): () => void;
 }

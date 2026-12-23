@@ -6,13 +6,15 @@
 // em base64 no formato input_audio. A mesma lista de chaves do pool
 // e percorrida em ambos os caminhos.
 // =============================================================
-import { getCustomProvider } from '../providers/custom.js';
+import { getCustomProvider, loadCustomProviders } from '../providers/custom.js';
 import { redactSecrets } from '../providers/extract.js';
 import { withTimeout } from '../providers/http.js';
 import { PROVIDER_ENV_KEYS, isCustomProviderId, ownerOf, parseModelRef } from '../providers/registry.js';
 
 const REQUEST_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MIN_AUDIO_BYTES = 1_200;
+const MIN_DURATION_MS = 500;
 
 const PROVIDER_BASE_URLS: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -43,6 +45,14 @@ const PROVIDER_TRANSCRIPTION_MODELS: Record<string, string> = {
 };
 
 const AUDIO_MODEL_PATTERN = /(?:whisper|transcri|speech[-_ ]?to[-_ ]?text|\bstt\b|\baudio\b)/i;
+const UNSUPPORTED_STT_PROVIDER = /nvidia|integrate\.api\.nvidia|nim\b/i;
+const DEDICATED_STT_SIGNATURE = /whisper|transcri|\bstt\b|speech|audio|groq/i;
+const AUDIO_MODEL_CHOICES = [
+  'openai/gpt-audio-mini',
+  'openai/gpt-audio',
+  'gpt-4o-mini-transcribe',
+  'gpt-4o-transcribe',
+];
 
 export interface TranscriptionInput {
   activeModel: string;
@@ -50,6 +60,7 @@ export interface TranscriptionInput {
   language: string;
   mimeType: string;
   audio: Uint8Array;
+  durationMs?: number;
 }
 
 export interface TranscriptionResult {
@@ -174,6 +185,27 @@ function isAudioModel(modelId: string): boolean {
   return AUDIO_MODEL_PATTERN.test(modelId);
 }
 
+function customProviderTargets(dedicatedOnly: boolean): TranscriptionTarget[] {
+  const targets: TranscriptionTarget[] = [];
+  for (const provider of loadCustomProviders()) {
+    if (provider.type !== 'openai' || provider.apiKeys.length === 0) continue;
+    const signature = `${provider.name} ${provider.baseUrl} ${provider.chatApi ?? ''}`;
+    if (UNSUPPORTED_STT_PROVIDER.test(signature)) continue;
+    const model = AUDIO_MODEL_CHOICES.find(item => provider.models.includes(item))
+      ?? provider.models.find(item => isAudioModel(item))
+      ?? (!dedicatedOnly && /groq/i.test(signature) ? 'whisper-large-v3-turbo' : '');
+    if (!model) continue;
+    if (dedicatedOnly && !DEDICATED_STT_SIGNATURE.test(`${signature} ${model}`)) continue;
+    targets.push({
+      provider: provider.id,
+      baseUrl: normalizeBaseUrl(provider.baseUrl),
+      keys: provider.apiKeys,
+      modelId: model,
+    });
+  }
+  return targets;
+}
+
 /**
  * Monta a fila de provedores para transcricao.
  *
@@ -211,14 +243,22 @@ export function planTranscriptionTargets(
       if (provider !== activeProvider) add(provider, explicitModel);
     }
   } else {
+    const custom = isCustomProviderId(activeProvider) ? getCustomProvider(activeProvider) : undefined;
+    const activeSignature = `${custom?.name ?? ''} ${custom?.baseUrl ?? ''} ${activeModelId}`;
+    const activeIsAudio = isAudioModel(activeModelId) && !UNSUPPORTED_STT_PROVIDER.test(activeSignature);
+
+    for (const target of customProviderTargets(true)) {
+      if (!targets.some(item => item.provider === target.provider)) targets.push(target);
+    }
+    for (const target of customProviderTargets(false)) {
+      if (!targets.some(item => item.provider === target.provider)) targets.push(target);
+    }
+
     const activeDefault = PROVIDER_TRANSCRIPTION_MODELS[activeProvider];
-    const activeIsAudio = isAudioModel(activeModelId);
     if (activeIsAudio) {
       add(activeProvider, activeModelId);
     } else if (activeDefault) {
       add(activeProvider, activeDefault);
-    } else if (isCustomProviderId(activeProvider)) {
-      add(activeProvider, activeModelId);
     }
 
     for (const provider of FALLBACK_PROVIDERS) {
@@ -231,8 +271,8 @@ export function planTranscriptionTargets(
     return {
       targets,
       error: explicitModel
-        ? lastError || 'Nenhum provedor configurado para transcricao.'
-        : 'Nenhum provedor de transcricao configurado. Use uma chave da Groq ou OpenAI, ou escolha um modelo de transcricao nas configuracoes.',
+        ? lastError || 'Nenhum provedor de transcrição disponível.'
+        : 'Nenhum provedor de áudio/STT disponível. Configure um provedor de transcrição ou uma chave da Groq ou OpenAI.',
     };
   }
 
@@ -413,17 +453,35 @@ async function tryChatFallback(
   return { ok: true, text };
 }
 
+function friendlyError(raw: string): string {
+  const value = raw.trim();
+  if (!value) return 'Não foi possível transcrever o áudio.';
+  if (/HTTP 404|HTTP 405/i.test(value)) return 'Este provedor não oferece transcrição de áudio.';
+  if (/HTTP 422/i.test(value)) return 'Áudio rejeitado. Fale por mais de 0,5s e tente novamente.';
+  if (/HTTP 401|HTTP 403/i.test(value)) return 'Chave de transcrição inválida.';
+  if (/HTTP 429/i.test(value)) return 'Limite do provedor atingido. Tente novamente em instantes.';
+  if (/Falha de rede/i.test(value)) return 'Sem conexão com o serviço de transcrição.';
+  if (/HTTP \d{3}/i.test(value)) return 'O serviço de transcrição falhou. Tente novamente.';
+  return value.replace(/HTTP \d+:[^\n]*/gi, 'Falha ao transcrever o áudio.').slice(0, 160);
+}
+
 export async function transcribeAudio(input: TranscriptionInput): Promise<TranscriptionResult> {
   if (input.audio.length === 0) {
-    return { ok: false, text: '', error: 'O audio gravado esta vazio.' };
+    return { ok: false, text: '', error: 'O áudio gravado está vazio.' };
+  }
+  if (input.durationMs !== undefined && input.durationMs < MIN_DURATION_MS) {
+    return { ok: false, text: '', error: 'Gravação muito curta. Fale por mais de 0,5s.' };
+  }
+  if (input.audio.length < MIN_AUDIO_BYTES) {
+    return { ok: false, text: '', error: 'Áudio vazio ou silencioso. Verifique o microfone.' };
   }
   if (input.audio.length > MAX_AUDIO_BYTES) {
-    return { ok: false, text: '', error: 'O audio excede o limite de 25 MB.' };
+    return { ok: false, text: '', error: 'O áudio excede o limite de 25 MB.' };
   }
 
   const { targets, error: planError } = planTranscriptionTargets(input.activeModel, input.model);
   if (targets.length === 0) {
-    return { ok: false, text: '', error: planError };
+    return { ok: false, text: '', error: friendlyError(planError) };
   }
 
   let lastError = planError;
@@ -450,7 +508,7 @@ export async function transcribeAudio(input: TranscriptionInput): Promise<Transc
   return {
     ok: false,
     text: '',
-    error: lastError || 'Falha ao transcrever o audio.',
+    error: friendlyError(lastError || 'Falha ao transcrever o áudio.'),
     provider: lastProvider,
   };
 }

@@ -19,7 +19,13 @@ export const AGENT_NATIVE_TOOLS: readonly ToolSpec[] = [...AGENT_WEB_TOOLS];
 
 // Ferramentas liberadas no Modo Chat: pesquisa e geração de imagens.
 // Escrita de código continua restrita ao Modo Code.
-export const CHAT_TOOL_NAMES = ['web_search', 'web_fetch'] as const;
+export const CHAT_TOOL_NAMES = [
+  'web_search',
+  'web_fetch',
+  'open_app',
+  'list_windows',
+  'capture_window',
+] as const;
 
 export function isChatTool(name: string): boolean {
   return (CHAT_TOOL_NAMES as readonly string[]).includes(name);

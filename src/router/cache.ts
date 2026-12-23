@@ -117,7 +117,7 @@ export function isTrivialPrompt(text: string): boolean {
 }
 
 // Conversa comum (saudação, pergunta curta, pedido simples) que não precisa
-// de prompt de agente, catálogo de tools, repo map, memória ou jailbreak.
+// de prompt de agente, catálogo de tools, repo map ou memória.
 const CASUAL_GREETING = /^(bom dia|boa tarde|boa noite|e a[ií]|eae|opa|salve|beleza|tranquilo|blz)[\s!?.,]*$/i;
 const CASUAL_TECH_HINT = /\b(arquivo|arquivos|pasta|pastas|diret[oó]rio|c[oó]digo|script|fun[cç][aã]o|classe|m[eé]todo|bug|erro|exce[cç][aã]o|stack|traceback|git|npm|yarn|pnpm|node|python|powershell|cmd|terminal|comando|projeto|repo|reposit[oó]rio|workspace|compilar|build|teste|testes|refator\w*|corrig\w*|implement\w*|editar|ler|leia|execute|executar|rode|rodar|deploy|api|servidor|banco de dados|sql|docker|instalar|commit|push|pull|merge|branch|electron|react|typescript|javascript|html|css|json|xml|regex|log|logs|crash)\b/i;
 const CASUAL_FILE_HINT = /\b[\w-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|json|md|exe|ps1|sh|bat|cmd|html|css|sql|yml|yaml|toml|lock)\b|[A-Za-z]:\\|(?:^|\s)[\w.-]+[\\/][\w.-]+/i;

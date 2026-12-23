@@ -29,10 +29,13 @@ import {
   customProvidersFile,
   deleteCustomProviderByRef,
   ensureCustomProvidersTemplate,
+  listCustomProviderBackups,
   loadCustomProviders,
   readCustomProvidersFile,
   refreshCustomProviderModels,
+  restoreCustomProviderBackup,
   syncCustomProviderRegistry,
+  testCustomProviderModels,
   testCustomProviderPoolKeys,
   updateCustomProviderApiKey,
   updateCustomProviderPool,
@@ -541,6 +544,7 @@ function customProviderView(provider: CustomProviderConfig): CustomProviderView 
 let providersWatcher: FSWatcher | null = null;
 let providersWatchTimer: ReturnType<typeof setTimeout> | null = null;
 let providersReloading = false;
+const activeModelTests = new Map<string, AbortController>();
 
 async function reloadCustomProviders(): Promise<void> {
   if (providersReloading) return;
@@ -989,7 +993,6 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
       const rect = panel?.getBoundingClientRect();
       const styles = overlay ? getComputedStyle(overlay) : null;
       const firstActionRow = document.querySelector('.settings-action-row:first-child');
-      const secondActionRow = document.querySelector('.settings-action-row-secondary');
       const actionRowStyle = firstActionRow ? getComputedStyle(firstActionRow) : null;
       return {
         open: panel?.hidden === false && overlay?.hidden === false,
@@ -998,8 +1001,8 @@ async function runSmoke(target: BrowserWindow): Promise<void> {
         hasApiEditorButton: Boolean(document.getElementById('open-api-keys')),
         settingsActionsPaired: Boolean(firstActionRow?.querySelector('#open-api-keys')
           && firstActionRow.querySelector('#settings-discord')
-          && secondActionRow?.querySelector('#settings-reload')
-          && !secondActionRow.querySelector('#settings-discord')
+          && !document.getElementById('settings-reload')
+          && !document.querySelector('.settings-action-row-secondary')
           && actionRowStyle?.display === 'flex'
           && actionRowStyle.flexWrap === 'wrap'
           && actionRowStyle.alignItems === 'center'),
@@ -2248,6 +2251,88 @@ function registerIpc(): void {
     }
   });
 
+  ipcMain.handle(IPC.providerModelsTest, async (event, ref: unknown, options: unknown) => {
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
+    const provider = refText
+      ? loadCustomProviders().find(item =>
+        item.id === refText || (item.externalId !== undefined && String(item.externalId) === refText))
+      : undefined;
+    if (!provider) {
+      return { ok: false, results: [], working: [], failed: [], error: 'Provedor personalizado não encontrado.' };
+    }
+    if (activeModelTests.has(provider.id)) {
+      return { ok: false, results: [], working: [], failed: [], error: 'Já existe um teste de modelos em andamento.' };
+    }
+    const raw = options && typeof options === 'object'
+      ? options as { timeoutMs?: unknown; apply?: unknown }
+      : {};
+    const timeoutMs = typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
+      ? raw.timeoutMs
+      : undefined;
+    const apply = raw.apply === true;
+    const controller = new AbortController();
+    activeModelTests.set(provider.id, controller);
+    const abortOnDestroy = (): void => controller.abort();
+    event.sender.once('destroyed', abortOnDestroy);
+    try {
+      const outcome = await testCustomProviderModels(provider.id, {
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        apply,
+        signal: controller.signal,
+        onProgress: progress => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC.eventProviderModelsProgress, progress);
+          }
+        },
+      });
+      if (apply && outcome.working.length > 0) sendInfo();
+      return {
+        ok: true,
+        results: outcome.results,
+        working: outcome.working,
+        failed: outcome.failed,
+        canceled: outcome.canceled,
+        ...(outcome.backupPath ? { backupPath: outcome.backupPath } : {}),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        results: [],
+        working: [],
+        failed: [],
+        error: redactSecrets(error instanceof Error ? error.message : String(error)),
+      };
+    } finally {
+      activeModelTests.delete(provider.id);
+      event.sender.removeListener('destroyed', abortOnDestroy);
+    }
+  });
+
+  ipcMain.handle(IPC.providerModelsCancel, (_event, ref: unknown) => {
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
+    const provider = refText
+      ? loadCustomProviders().find(item =>
+        item.id === refText || (item.externalId !== undefined && String(item.externalId) === refText))
+      : undefined;
+    if (!provider) return { ok: false, error: 'Provedor personalizado não encontrado.' };
+    const controller = activeModelTests.get(provider.id);
+    if (!controller) return { ok: false, error: 'Nenhum teste em andamento.' };
+    controller.abort();
+    return { ok: true };
+  });
+
+  ipcMain.handle(IPC.providerBackupList, () => listCustomProviderBackups());
+
+  ipcMain.handle(IPC.providerBackupRestore, (_event, name: unknown) => {
+    try {
+      const result = restoreCustomProviderBackup(typeof name === 'string' ? name : undefined);
+      sendInfo();
+      return { ok: true, path: result.path, backup: result.backup };
+    } catch (error) {
+      return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+    }
+  });
+
   ipcMain.handle(IPC.providerRemove, (_event, ref: unknown) => {
     if (typeof ref !== 'string') {
       return { ok: false, error: 'Requisição inválida.' };
@@ -2339,14 +2424,16 @@ function registerIpc(): void {
     if (!request || typeof request !== 'object') {
       return { ok: false, text: '', error: 'Pedido de transcricao invalido.' };
     }
-    const raw = request as { audio?: unknown; mimeType?: unknown; language?: unknown; model?: unknown };
+    const raw = request as {
+      audio?: unknown; mimeType?: unknown; language?: unknown; model?: unknown; durationMs?: unknown;
+    };
     const audio = raw.audio instanceof ArrayBuffer
       ? new Uint8Array(raw.audio)
       : raw.audio instanceof Uint8Array
         ? raw.audio
         : null;
     if (!audio || audio.length === 0) {
-      return { ok: false, text: '', error: 'O audio gravado esta vazio.' };
+      return { ok: false, text: '', error: 'O áudio gravado está vazio.' };
     }
     const mimeType = typeof raw.mimeType === 'string' && raw.mimeType.trim()
       ? raw.mimeType.trim()
@@ -2354,11 +2441,10 @@ function registerIpc(): void {
     const language = typeof raw.language === 'string' && raw.language.trim()
       ? raw.language.trim()
       : 'pt';
-    const requestedModel = typeof raw.model === 'string' ? raw.model.trim().slice(0, 80) : '';
-    const requestModel = requestedModel.toLowerCase() === 'auto' ? '' : requestedModel;
-    const storedModel = settings.getSetting('VOICE_TRANSCRIPTION_MODEL')?.trim() ?? '';
-    const model = requestModel || (storedModel.toLowerCase() === 'auto' ? '' : storedModel);
-    return engine.transcribeAudio(audio, mimeType, model, language);
+    const durationMs = typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs)
+      ? raw.durationMs
+      : undefined;
+    return engine.transcribeAudio(audio, mimeType, '', language, durationMs);
   });
 
   ipcMain.handle(IPC.documentExtract, async (_event, filePath: unknown) => {
