@@ -10,6 +10,7 @@ opencode.exe
 
 # Estado local
 .local/
+.worktrees/
 *.db
 *.db-journal
 *.bin

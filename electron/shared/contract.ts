@@ -448,10 +448,19 @@ export interface ProvidersChangedEvent {
 }
 
 export type ProviderModelTestStatus = 'ok' | 'error' | 'timeout' | 'canceled';
+export type ProviderModelTestReason =
+  | 'ok'
+  | 'auth'
+  | 'unavailable'
+  | 'rate_limit'
+  | 'timeout'
+  | 'canceled'
+  | 'error';
 
 export interface ProviderModelTestResult {
   model: string;
   status: ProviderModelTestStatus;
+  reason?: ProviderModelTestReason;
   detail?: string;
 }
 

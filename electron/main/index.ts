@@ -33,6 +33,7 @@ import {
   loadCustomProviders,
   readCustomProvidersFile,
   refreshCustomProviderModels,
+  resolveCustomProviderForModelTest,
   restoreCustomProviderBackup,
   syncCustomProviderRegistry,
   testCustomProviderModels,
@@ -2272,10 +2273,17 @@ function registerIpc(): void {
       });
       const results: ProviderModelTestResult[] = candidates.map((_key, index) => {
         const invalid = test.invalid.find(item => item.index === index);
-        if (!invalid) return { model: `Echo Free · chave #${index + 1}`, status: 'ok' };
+        if (!invalid) return { model: `Echo Free · chave #${index + 1}`, status: 'ok', reason: 'ok' };
         return {
           model: `Echo Free · chave #${index + 1}`,
           status: invalid.status === 0 ? 'timeout' : 'error',
+          reason: invalid.status === 0
+            ? 'timeout'
+            : invalid.status === 401 || invalid.status === 403
+              ? 'auth'
+              : invalid.status === 429
+                ? 'rate_limit'
+                : 'error',
           ...(invalid.status === 0
             ? { detail: 'timeout/rede' }
             : { detail: `HTTP ${invalid.status}` }),
@@ -2299,16 +2307,17 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.providerModelsTest, async (event, ref: unknown, options: unknown) => {
-    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
-    const provider = refText
-      ? loadCustomProviders().find(item =>
-        item.id === refText || (item.externalId !== undefined && String(item.externalId) === refText))
-      : undefined;
-    if (!provider) {
-      return { ok: false, results: [], working: [], failed: [], error: 'Provedor personalizado não encontrado.' };
+    const fail = (message: string) => ({ ok: false, results: [], working: [], failed: [], error: message });
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref).trim() : '';
+    if (!refText) return fail('Informe um provedor cadastrado no providers.json.');
+    let provider: CustomProviderConfig;
+    try {
+      provider = resolveCustomProviderForModelTest(refText);
+    } catch (error) {
+      return fail(redactSecrets(error instanceof Error ? error.message : String(error)));
     }
     if (activeModelTests.has(provider.id)) {
-      return { ok: false, results: [], working: [], failed: [], error: 'Já existe um teste de modelos em andamento.' };
+      return fail('Já existe um teste de modelos em andamento.');
     }
     const raw = options && typeof options === 'object'
       ? options as { timeoutMs?: unknown; apply?: unknown }
@@ -2356,14 +2365,21 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.providerModelsCancel, (_event, ref: unknown) => {
-    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : '';
+    const refText = typeof ref === 'string' || typeof ref === 'number' ? String(ref).trim() : '';
     const provider = refText
       ? loadCustomProviders().find(item =>
         item.id === refText || (item.externalId !== undefined && String(item.externalId) === refText))
       : undefined;
-    if (!provider) return { ok: false, error: 'Provedor personalizado não encontrado.' };
-    const controller = activeModelTests.get(provider.id);
-    if (!controller) return { ok: false, error: 'Nenhum teste em andamento.' };
+    const controller = (provider ? activeModelTests.get(provider.id) : undefined)
+      ?? (refText ? activeModelTests.get(refText) : undefined);
+    if (!controller) {
+      return {
+        ok: false,
+        error: provider || refText
+          ? 'Nenhum teste em andamento.'
+          : 'Provedor personalizado não encontrado.',
+      };
+    }
     controller.abort();
     return { ok: true };
   });

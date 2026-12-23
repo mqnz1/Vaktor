@@ -3265,6 +3265,16 @@ function renderApiKeys(): void {
   renderCustomProviders();
 }
 
+function modelTestStatusLabel(line: ProviderModelTestResult): string {
+  if (line.status === 'ok') return 'ok';
+  if (line.status === 'timeout') return 'timeout';
+  if (line.status === 'canceled') return 'cancelado';
+  if (line.reason === 'auth') return 'auth';
+  if (line.reason === 'unavailable') return 'indisponível';
+  if (line.reason === 'rate_limit') return 'rate limit';
+  return 'falha';
+}
+
 function renderEchoTestPanel(row: HTMLElement): void {
   const next = row.nextElementSibling;
   const existing = next?.classList.contains('echo-model-test') ? next : null;
@@ -3288,13 +3298,7 @@ function renderEchoTestPanel(row: HTMLElement): void {
     modelName.textContent = line.model;
     const state = document.createElement('span');
     state.className = 'model-status';
-    state.textContent = line.status === 'ok'
-      ? 'ok'
-      : line.status === 'timeout'
-        ? 'timeout'
-        : line.status === 'canceled'
-          ? 'cancelado'
-          : 'falha';
+    state.textContent = modelTestStatusLabel(line);
     item.append(modelName, state);
     if (line.detail) {
       const detail = document.createElement('span');
@@ -3508,13 +3512,7 @@ function renderCustomProviders(): void {
         modelName.textContent = line.model;
         const state = document.createElement('span');
         state.className = 'model-status';
-        state.textContent = line.status === 'ok'
-          ? 'ok'
-          : line.status === 'timeout'
-            ? 'timeout'
-            : line.status === 'canceled'
-              ? 'cancelado'
-              : 'falha';
+        state.textContent = modelTestStatusLabel(line);
         item.append(modelName, state);
         if (line.detail) {
           const detail = document.createElement('span');
@@ -3578,6 +3576,10 @@ async function openProvidersFileFromUi(): Promise<void> {
 
 async function startProviderModelTest(provider: CustomProviderView): Promise<void> {
   if (providerModelTest?.running) return;
+  if (!provider.hasApiKey) {
+    toast('Provedor sem apiKey preenchida no providers.json. Adicione uma chave antes de testar.');
+    return;
+  }
   providerModelTest = {
     providerId: provider.id,
     running: true,
@@ -3588,12 +3590,14 @@ async function startProviderModelTest(provider: CustomProviderView): Promise<voi
   try {
     const result = await api.testCustomProviderModels(provider.id, { apply: true });
     if (!result.ok) {
+      const message = result.error ?? 'Falha ao testar modelos.';
       providerModelTest = {
         providerId: provider.id,
         running: false,
         lines: [],
-        summary: result.error ?? 'Falha ao testar modelos.',
+        summary: message,
       };
+      toast(message);
     } else {
       providerModelTest = {
         providerId: provider.id,
@@ -3606,12 +3610,14 @@ async function startProviderModelTest(provider: CustomProviderView): Promise<voi
       };
     }
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     providerModelTest = {
       providerId: provider.id,
       running: false,
       lines: [],
-      summary: error instanceof Error ? error.message : String(error),
+      summary: message,
     };
+    toast(message);
   } finally {
     await reloadApiEditorLists();
   }
@@ -6367,6 +6373,7 @@ function subscribe(): void {
     lines.push({
       model: event.model,
       status: event.status,
+      ...(event.reason ? { reason: event.reason } : {}),
       ...(event.detail ? { detail: event.detail } : {}),
     });
     providerModelTest = {

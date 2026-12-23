@@ -137,6 +137,16 @@ function normalizeApiKeys(raw: unknown): string[] {
   return keys;
 }
 
+function providerApiKeysFromRecord(record: Record<string, unknown>): string[] {
+  const keys: string[] = [];
+  for (const candidate of [record['apiKey'], record['apiKeys'], record['key']]) {
+    for (const key of normalizeApiKeys(candidate)) {
+      if (!keys.includes(key)) keys.push(key);
+    }
+  }
+  return keys;
+}
+
 function numericExternalId(raw: unknown): number | undefined {
   const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
   return Number.isInteger(value) && value > 0 ? value : undefined;
@@ -165,7 +175,7 @@ function parseConfig(
   const baseUrlRaw = typeof value['baseUrl'] === 'string' ? value['baseUrl'] : providerApi;
   const chatApi = typeof value['chatApi'] === 'string' ? value['chatApi'].trim() : '';
   const baseUrl = deriveBaseUrl(baseUrlRaw, chatApi);
-  const apiKeys = normalizeApiKeys(value['apiKey'] ?? value['apiKeys'] ?? value['key'])
+  const apiKeys = providerApiKeysFromRecord(value)
     .map(key => decryptProviderSecret(key));
   const apiKey = apiKeys[0] ?? '';
   if (!name || !baseUrl || !apiKey) return null;
@@ -569,10 +579,19 @@ export async function testCustomProviderPoolKeys(
 }
 
 export type ProviderModelTestStatus = 'ok' | 'error' | 'timeout' | 'canceled';
+export type ProviderModelTestReason =
+  | 'ok'
+  | 'auth'
+  | 'unavailable'
+  | 'rate_limit'
+  | 'timeout'
+  | 'canceled'
+  | 'error';
 
 export interface ProviderModelTestResult {
   model: string;
   status: ProviderModelTestStatus;
+  reason?: ProviderModelTestReason;
   detail?: string;
 }
 
@@ -591,8 +610,6 @@ export interface ProviderModelTestOptions {
   onProgress?: (progress: ProviderModelTestProgress) => void;
   /** Mantém no providers.json apenas os modelos aprovados (com backup). */
   apply?: boolean;
-  /** Restringe o teste a estes modelos; padrão: todos do provedor. */
-  models?: readonly string[];
 }
 
 export interface ProviderModelTestOutcome {
@@ -609,37 +626,130 @@ const MAX_MODEL_TEST_TIMEOUT_MS = 120_000;
 const DEFAULT_MODEL_TEST_TIMEOUT_MS = 20_000;
 const MAX_PROVIDER_BACKUPS = 10;
 
-function classifyModelTestError(error: unknown): { status: ProviderModelTestStatus; detail: string } {
+function classifyModelTestError(
+  error: unknown,
+): { status: ProviderModelTestStatus; reason: ProviderModelTestReason; detail: string } {
   const detail = redactSecrets(error instanceof Error ? error.message : String(error))
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 240);
   const name = error instanceof Error ? error.name : '';
   if (name === 'TimeoutError' || /timeout|timed out|tempo esgotado/i.test(detail)) {
-    return { status: 'timeout', detail: detail || 'tempo esgotado' };
+    return { status: 'timeout', reason: 'timeout', detail: detail || 'tempo esgotado' };
   }
   if (name === 'AbortError' || /abort/i.test(detail)) {
-    return { status: 'canceled', detail: detail || 'cancelado' };
+    return { status: 'canceled', reason: 'canceled', detail: detail || 'cancelado' };
   }
-  return { status: 'error', detail: detail || 'falha no provedor' };
+  const statuses: number[] = [];
+  if (error instanceof OpenAiCompatError && error.status !== undefined) statuses.push(error.status);
+  for (const match of detail.matchAll(/HTTP\s+(\d{3})/gi)) statuses.push(Number(match[1]));
+  const hasStatus = (...codes: number[]): boolean => statuses.some(status => codes.includes(status));
+  if (hasStatus(401, 403)) {
+    return { status: 'error', reason: 'auth', detail: detail || 'falha de autenticação' };
+  }
+  if (hasStatus(429)) {
+    return { status: 'error', reason: 'rate_limit', detail: detail || 'limite de requisições atingido' };
+  }
+  if (
+    hasStatus(404)
+    || (hasStatus(400, 422) && /model|modelo/i.test(detail))
+    || /model[^.:]{0,60}(not found|does not exist|unavailable|unsupported|not supported)|modelo[^.:]{0,60}(não encontrado|indisponível|inexistente)|unknown model|no such model/i.test(detail)
+  ) {
+    return { status: 'error', reason: 'unavailable', detail: detail || 'modelo indisponível' };
+  }
+  return { status: 'error', reason: 'error', detail: detail || 'falha no provedor' };
+}
+
+function rawEntryMatchesRef(entry: unknown, ref: string): boolean {
+  const record = asRecord(entry);
+  const storedId = typeof record['_vaktorId'] === 'string' ? record['_vaktorId'].trim() : '';
+  if (storedId && storedId === ref) return true;
+  const rawId = record['id'];
+  if (typeof rawId === 'string' || typeof rawId === 'number') {
+    const idText = String(rawId).trim();
+    if (!idText) return false;
+    if (idText === ref) return true;
+    const match = /^custom:p(\d+)(?:-\d+)?$/.exec(ref);
+    if (match && idText === match[1]) return true;
+  }
+  return false;
 }
 
 /**
- * Testa cada modelo configurado com um chat mínimo, respeitando timeout,
- * cancelamento e a rotação de chaves já existente. Nunca inclui chaves no
- * resultado ou no progresso.
+ * Lê o providers.json real e devolve apenas o provedor cadastrado nele, com
+ * baseUrl/providerApi e apiKey preenchidas. Nunca usa outra fonte de chave.
+ */
+export function resolveCustomProviderForModelTest(ref: string): CustomProviderConfig {
+  const cleanRef = ref.trim();
+  if (!cleanRef) throw new Error('Informe um provedor cadastrado no providers.json.');
+  const file = customProvidersFile();
+  if (!existsSync(file)) {
+    throw new Error('providers.json não encontrado. Cadastre o provedor antes de testar.');
+  }
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch {
+    throw new Error('Não foi possível ler o providers.json.');
+  }
+  if (!raw.trim()) throw new Error('providers.json está vazio. Cadastre o provedor antes de testar.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('providers.json inválido: corrija o JSON e salve novamente.');
+  }
+  const entries = Array.isArray(parsed) ? parsed : asRecord(parsed)['providers'];
+  if (!Array.isArray(entries)) {
+    throw new Error('providers.json inválido: esperado um array ou objeto com providers.');
+  }
+  const rawEntry = entries.find(entry => rawEntryMatchesRef(entry, cleanRef));
+  if (!rawEntry) {
+    throw new Error('Provedor não encontrado no providers.json. Cadastre o provedor antes de testar.');
+  }
+  const record = asRecord(rawEntry);
+  const providerApi = typeof record['providerApi'] === 'string' ? record['providerApi'].trim() : '';
+  const baseUrl = typeof record['baseUrl'] === 'string' ? record['baseUrl'].trim() : '';
+  if (!providerApi && !baseUrl) {
+    throw new Error('Provedor sem baseUrl/providerApi preenchido no providers.json.');
+  }
+  const rawKeys = providerApiKeysFromRecord(record);
+  if (rawKeys.length === 0) {
+    throw new Error('Provedor sem apiKey preenchida no providers.json. Adicione uma chave antes de testar.');
+  }
+  const providers = loadCustomProviders();
+  const provider = findCustomProviderByRef(providers, cleanRef)
+    ?? (typeof record['_vaktorId'] === 'string' ? findCustomProviderByRef(providers, record['_vaktorId']) : undefined)
+    ?? (record['id'] !== undefined ? findCustomProviderByRef(providers, String(record['id'])) : undefined);
+  if (!provider) {
+    throw new Error('Provedor inválido no providers.json: confira nome, baseUrl/providerApi e apiKey.');
+  }
+  if (provider.apiKeys.length === 0 && !provider.apiKey) {
+    throw new Error('Provedor sem apiKey válida no providers.json.');
+  }
+  return provider;
+}
+
+/**
+ * Testa cada modelo configurado no provedor cadastrado, via `/chat/completions`,
+ * usando exclusivamente a apiKey/headers/rotação daquele provedor no
+ * providers.json. Respeita timeout, cancelamento e nunca expõe chaves.
  */
 export async function testCustomProviderModels(
   ref: string,
   options: ProviderModelTestOptions = {},
 ): Promise<ProviderModelTestOutcome> {
-  const provider = findCustomProviderByRef(loadCustomProviders(), ref);
-  if (!provider) throw new Error('Provedor personalizado não encontrado.');
-  if (provider.apiKeys.length === 0 && !provider.apiKey) {
-    throw new Error('Nenhuma chave configurada para este provedor.');
-  }
-  const models = normalizeModels(options.models ?? provider.models);
-  if (models.length === 0) throw new Error('Nenhum modelo configurado para este provedor.');
+  const provider = resolveCustomProviderForModelTest(ref);
+  const models = normalizeModels(provider.models);
+  if (models.length === 0) throw new Error('Nenhum modelo configurado em models para este provedor.');
+  const chatApi = provider.chatApi && /\/chat\/completions\/?$/i.test(provider.chatApi)
+    ? provider.chatApi
+    : `${provider.baseUrl}/chat/completions`;
+  const probeProvider: CustomProviderConfig = {
+    ...provider,
+    type: 'openai',
+    chatApi,
+  };
   const timeoutMs = Math.max(
     MIN_MODEL_TEST_TIMEOUT_MS,
     Math.min(MAX_MODEL_TEST_TIMEOUT_MS, Math.round(options.timeoutMs ?? DEFAULT_MODEL_TEST_TIMEOUT_MS)),
@@ -667,21 +777,25 @@ export async function testCustomProviderModels(
         undefined,
         0,
         { signal },
-        provider,
+        probeProvider,
       );
       result = typeof response.text === 'string'
-        ? { model, status: 'ok' }
-        : { model, status: 'error', detail: 'payload inválido' };
+        ? { model, status: 'ok', reason: 'ok' }
+        : { model, status: 'error', reason: 'error', detail: 'payload inválido' };
     } catch (error) {
       if (options.signal?.aborted) {
         canceled = true;
         break;
       }
       const classified = classifyModelTestError(error);
-      if (timeoutSignal.aborted) classified.status = 'timeout';
+      if (timeoutSignal.aborted) {
+        classified.status = 'timeout';
+        classified.reason = 'timeout';
+      }
       result = {
         model,
         status: classified.status,
+        reason: classified.reason,
         ...(classified.detail ? { detail: classified.detail } : {}),
       };
     }
@@ -791,11 +905,10 @@ export function updateCustomProviderModels(
   }
   const entry = entries
     .map(item => asRecord(item))
-    .find(item => item['_vaktorId'] === provider.id
+    .find(item => rawEntryMatchesRef(item, provider.id)
       || (provider.externalId !== undefined && String(item['id']) === String(provider.externalId)));
   if (!entry) throw new Error('Provedor não encontrado no providers.json.');
   entry['models'] = normalized;
-  entry['updatedAt'] = Date.now();
 
   const backupPath = backupProvidersFile(file);
   writeProvidersDocument(file, parsed);
