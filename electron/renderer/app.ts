@@ -310,6 +310,11 @@ let providerModelTest: {
   summary: string;
   backupPath?: string;
 } | null = null;
+let echoModelTest: {
+  running: boolean;
+  lines: ProviderModelTestResult[];
+  summary: string;
+} | null = null;
 let confirmingCustomProviderId: string | null = null;
 let apiPoolRow: HTMLElement | null = null;
 let apiPoolTrigger: HTMLElement | null = null;
@@ -3215,6 +3220,7 @@ function openSettings(): void {
 async function openApiEditor(): Promise<void> {
   settingsMain.hidden = true;
   apiEditor.hidden = false;
+  echoModelTest = null;
   apiKeyList.replaceChildren();
   const loading = document.createElement('div');
   loading.className = 'settings-hint';
@@ -3252,9 +3258,96 @@ function renderApiKeys(): void {
     apiKeyList.append(empty);
   }
   for (const entry of apiEntries) {
-    apiKeyList.append(apiRow(entry));
+    const row = apiRow(entry);
+    apiKeyList.append(row);
+    if (entry.key === 'ECHO_API_KEY' && echoModelTest) renderEchoTestPanel(row);
   }
   renderCustomProviders();
+}
+
+function renderEchoTestPanel(row: HTMLElement): void {
+  const next = row.nextElementSibling;
+  const existing = next?.classList.contains('echo-model-test') ? next : null;
+  if (!echoModelTest) {
+    existing?.remove();
+    return;
+  }
+  const panel = existing ?? document.createElement('div');
+  panel.className = 'custom-provider-models echo-model-test';
+  panel.replaceChildren();
+  const summary = document.createElement('div');
+  summary.className = 'custom-provider-models-summary';
+  summary.textContent = echoModelTest.summary;
+  panel.append(summary);
+  for (const line of echoModelTest.lines) {
+    const item = document.createElement('div');
+    item.className = 'custom-provider-model-line';
+    item.dataset.status = line.status;
+    const modelName = document.createElement('span');
+    modelName.className = 'model-name';
+    modelName.textContent = line.model;
+    const state = document.createElement('span');
+    state.className = 'model-status';
+    state.textContent = line.status === 'ok'
+      ? 'ok'
+      : line.status === 'timeout'
+        ? 'timeout'
+        : line.status === 'canceled'
+          ? 'cancelado'
+          : 'falha';
+    item.append(modelName, state);
+    if (line.detail) {
+      const detail = document.createElement('span');
+      detail.className = 'model-detail';
+      detail.textContent = line.detail;
+      item.append(detail);
+    }
+    panel.append(item);
+  }
+  if (existing) existing.replaceWith(panel);
+  else row.after(panel);
+}
+
+async function startEchoFreeModelTest(row: HTMLElement, entry: ApiKeyEntry): Promise<void> {
+  if (echoModelTest?.running) return;
+  const keys = [
+    ...(entry.value.trim() ? [entry.value.trim()] : []),
+    ...(entry.pool ?? '').split(/[,;\r\n]+/).map(value => value.trim()).filter(Boolean),
+  ];
+  if (keys.length === 0) {
+    toast('Configure uma chave Echo Free antes de testar.');
+    return;
+  }
+  echoModelTest = { running: true, lines: [], summary: 'Testando modelos (Echo Free)...' };
+  const testButton = row.querySelector<HTMLButtonElement>('.api-key-test');
+  if (testButton) testButton.disabled = true;
+  renderEchoTestPanel(row);
+  try {
+    const result = await api.testEchoModels(keys);
+    echoModelTest = result.ok
+      ? {
+          running: false,
+          lines: result.results,
+          summary: `${result.working.length} aprovado(s) · ${result.failed.length} reprovado(s)`,
+        }
+      : {
+          running: false,
+          lines: [],
+          summary: result.error ?? 'Falha ao testar modelos Echo Free.',
+        };
+  } catch (error) {
+    echoModelTest = {
+      running: false,
+      lines: [],
+      summary: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    renderEchoTestPanel(row);
+    if (testButton) {
+      const current = apiEntries.find(item => item.key === entry.key);
+      testButton.disabled = echoModelTest.running || (!current?.value.trim() && !(current?.pool ?? '').trim());
+    }
+  }
 }
 
 function renderCustomProviders(): void {
@@ -3599,6 +3692,25 @@ function apiRow(entry: ApiKeyEntry): HTMLElement {
   pool.className = 'api-key-pool';
   pool.value = entry.pool ?? '';
 
+  const actions = document.createElement('div');
+  actions.className = 'api-key-actions';
+
+  if (entry.key === 'ECHO_API_KEY') {
+    const testButton = document.createElement('button');
+    testButton.className = 'icon-button api-key-test';
+    testButton.type = 'button';
+    const hasKey = Boolean(entry.value.trim() || (entry.pool ?? '').trim());
+    testButton.disabled = echoModelTest?.running === true || !hasKey;
+    testButton.title = hasKey ? 'Testar modelos (Echo Free)' : 'Configure uma chave Echo Free para testar';
+    testButton.setAttribute('aria-label', testButton.title);
+    testButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 3h6M10 3v5l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7 15h10"/></svg>';
+    testButton.addEventListener('click', () => {
+      if (testButton.disabled) return;
+      void startEchoFreeModelTest(row, entry);
+    });
+    actions.append(testButton);
+  }
+
   const poolButton = document.createElement('button');
   poolButton.className = 'icon-button api-pool';
   poolButton.type = 'button';
@@ -3615,7 +3727,8 @@ function apiRow(entry: ApiKeyEntry): HTMLElement {
     row.remove();
   });
 
-  row.append(meta, input, pool, poolButton, remove);
+  actions.append(poolButton, remove);
+  row.append(meta, input, pool, actions);
   return row;
 }
 

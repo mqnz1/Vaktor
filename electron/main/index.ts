@@ -40,7 +40,9 @@ import {
   updateCustomProviderApiKey,
   updateCustomProviderPool,
   type CustomProviderConfig,
+  type ProviderModelTestResult,
 } from '../../src/providers/custom.js';
+import { ECHO_BASE_URL } from '../../src/providers/echo.js';
 import { setProviderSecretCipher } from '../../src/providers/secretCipher.js';
 import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import { preloadPromptTemplates } from '../../src/agent/prompt.js';
@@ -2246,6 +2248,51 @@ function registerIpc(): void {
         ok: false,
         validIndexes: [],
         invalid: [],
+        error: redactSecrets(error instanceof Error ? error.message : String(error)),
+      };
+    }
+  });
+
+  ipcMain.handle(IPC.echoModelsTest, async (_event, keys: unknown) => {
+    const list = Array.isArray(keys) ? keys : [];
+    if (
+      list.length > 1000
+      || !list.every(item => typeof item === 'string' && item.length <= 512)
+    ) {
+      return { ok: false, results: [], working: [], failed: [], error: 'Requisição inválida.' };
+    }
+    const candidates = [...new Set(list.map(item => item.trim()).filter(Boolean))];
+    if (candidates.length === 0) {
+      return { ok: false, results: [], working: [], failed: [], error: 'Nenhuma chave Echo Free configurada.' };
+    }
+    try {
+      const test = await testCustomProviderPoolKeys(ECHO_BASE_URL, candidates, {
+        model: 'gpt-3.5-turbo',
+        chatUrl: `${ECHO_BASE_URL}/chat/completions`,
+      });
+      const results: ProviderModelTestResult[] = candidates.map((_key, index) => {
+        const invalid = test.invalid.find(item => item.index === index);
+        if (!invalid) return { model: `Echo Free · chave #${index + 1}`, status: 'ok' };
+        return {
+          model: `Echo Free · chave #${index + 1}`,
+          status: invalid.status === 0 ? 'timeout' : 'error',
+          ...(invalid.status === 0
+            ? { detail: 'timeout/rede' }
+            : { detail: `HTTP ${invalid.status}` }),
+        };
+      });
+      return {
+        ok: true,
+        results,
+        working: results.filter(item => item.status === 'ok').map(item => item.model),
+        failed: results.filter(item => item.status !== 'ok').map(item => item.model),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        results: [],
+        working: [],
+        failed: [],
         error: redactSecrets(error instanceof Error ? error.message : String(error)),
       };
     }

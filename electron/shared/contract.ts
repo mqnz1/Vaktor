@@ -551,6 +551,7 @@ export const IPC = {
   providerKeyUpdate: 'vaktor:provider-key-update',
   providerPoolUpdate: 'vaktor:provider-pool-update',
   providerPoolTest: 'vaktor:provider-pool-test',
+  echoModelsTest: 'vaktor:echo-models-test',
   providerModelsTest: 'vaktor:provider-models-test',
   providerModelsCancel: 'vaktor:provider-models-cancel',
   providerBackupList: 'vaktor:provider-backup-list',
@@ -664,6 +665,7 @@ export interface VaktorApi {
     invalid: Array<{ index: number; status: number }>;
     error?: string;
   }>;
+  testEchoModels(keys: string[]): Promise<ProviderModelsTestResponse>;
   testCustomProviderModels(
     id: string,
     options?: { timeoutMs?: number; apply?: boolean },

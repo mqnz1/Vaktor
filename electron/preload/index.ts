@@ -113,6 +113,8 @@ const api: VaktorApi = {
       invalid: Array<{ index: number; status: number }>;
       error?: string;
     }>,
+  testEchoModels: keys =>
+    ipcRenderer.invoke(IPC.echoModelsTest, keys) as Promise<ProviderModelsTestResponse>,
   testCustomProviderModels: (id, options) =>
     ipcRenderer.invoke(IPC.providerModelsTest, id, options) as Promise<ProviderModelsTestResponse>,
   cancelCustomProviderModelsTest: id =>

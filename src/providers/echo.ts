@@ -31,7 +31,7 @@ import { fetchWithTimeouts, type ProviderCallOpts } from './http.js';
 
 type ThinkingArg = boolean | ThinkingOptions | undefined;
 
-const ECHO_BASE_URL = 'https://echo.router.merit.systems';
+export const ECHO_BASE_URL = 'https://echo.router.merit.systems';
 
 function positiveEnvMs(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
