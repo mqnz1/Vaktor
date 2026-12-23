@@ -2,6 +2,7 @@
   color-scheme: dark;
   --bg: #0a0a0a;
   --titlebar: #080808;
+  --titlebar-height: 48px;
   --surface: #121214;
   --surface-raised: #161618;
   --surface-user: #141416;
@@ -97,9 +98,9 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0 8px 0 14px;
+  height: var(--titlebar-height);
+  min-height: var(--titlebar-height);
+  padding: 4px 8px 4px 14px;
   background: var(--titlebar);
   -webkit-app-region: drag;
   user-select: none;
@@ -115,9 +116,9 @@ textarea:focus-visible {
 .brand-logo {
   display: block;
   width: auto;
-  height: 22px;
-  max-width: min(180px, 42vw);
-  max-height: calc(100% - 6px);
+  height: 40px;
+  max-width: min(260px, 48vw);
+  max-height: 100%;
   aspect-ratio: 1774 / 887;
   object-fit: contain;
   user-select: none;
@@ -407,9 +408,10 @@ html[data-platform="win32"] .titlebar {
 .msg.assistant {
   width: 100%;
   padding: 14px 16px 15px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 14px 14px 14px 4px;
+  background: linear-gradient(180deg, #131519 0%, #0f1013 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 10px 28px rgba(0, 0, 0, 0.24);
 }
 
 .msg.assistant.error {
@@ -551,10 +553,10 @@ html[data-platform="win32"] .titlebar {
 
 .msg-body code.inline {
   padding: 1.5px 5px;
-  border: 1px solid #28282c;
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 5px;
-  background: #18181b;
-  color: #e7e7e5;
+  background: #191b20;
+  color: #eef0f2;
   font-family: var(--mono);
   font-size: 0.9em;
 }
@@ -562,9 +564,9 @@ html[data-platform="win32"] .titlebar {
 .code-block {
   position: relative;
   margin: 10px 0;
-  border: 1px solid #242428;
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 9px;
-  background: #0e0e10;
+  background: #0a0b0d;
   overflow: hidden;
 }
 
@@ -574,9 +576,9 @@ html[data-platform="win32"] .titlebar {
   justify-content: space-between;
   height: 28px;
   padding: 0 8px 0 11px;
-  border-bottom: 1px solid #1e1e21;
-  background: #111113;
-  color: #6f6f74;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: #101216;
+  color: #8f9096;
   font-family: var(--mono);
   font-size: 10px;
 }
@@ -586,20 +588,20 @@ html[data-platform="win32"] .titlebar {
   border-radius: 4px;
   padding: 3px 7px;
   background: transparent;
-  color: #79797e;
+  color: #9b9ca1;
   font-size: 10px;
 }
 
 .code-copy:hover {
-  background: #1d1d20;
-  color: #d8d8d6;
+  background: #1a1c21;
+  color: #f0f0ee;
 }
 
 .code-block pre {
   margin: 0;
   padding: 11px 12px;
   overflow-x: auto;
-  color: #d6d6d4;
+  color: #e6e7e4;
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1.6;
@@ -1904,7 +1906,7 @@ html[data-platform="win32"] .titlebar {
 .side-panel {
   position: fixed;
   z-index: 25;
-  top: 34px;
+  top: var(--titlebar-height);
   right: 0;
   bottom: 0;
   display: flex;
@@ -3504,6 +3506,7 @@ select.settings-value {
   padding: 0;
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
 }
 
 .msg.assistant.streaming.is-thinking .msg-head {
