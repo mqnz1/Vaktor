@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +49,7 @@ import { sanitizeMarkdownText } from '../../src/text/sanitize.js';
 import { preloadPromptTemplates } from '../../src/agent/prompt.js';
 import { redactSecrets } from '../../src/mcp/security.js';
 import { CmdRunner } from '../services/cmd.js';
-import { SettingsStore } from '../services/settings.js';
+import { SettingsStore, decryptSafeStorageString, safeStorageEncryptionAvailable } from '../services/settings.js';
 import { McpManager, type McpServerInput } from '../services/mcp-manager.js';
 import {
   detectAdminStatus,
@@ -138,18 +138,155 @@ const dataDir = process.env.VAKTOR_USER_DATA?.trim() || defaultDataDir();
 const learnedMemoryStore = new MemoryStore(join(dataDir, 'memory-store.json'));
 const settings = new SettingsStore(dataDir);
 
-// Chaves do providers.json em repouso via safeStorage quando disponível;
-// fora disso (testes/smoke) o cipher fica desligado e vale o texto puro.
-try {
-  if (safeStorage.isEncryptionAvailable()) {
-    setProviderSecretCipher({
-      encrypt: value => `safe:${safeStorage.encryptString(value).toString('base64')}`,
-      decrypt: value => safeStorage.decryptString(Buffer.from(value.replace(/^safe:/, ''), 'base64')),
-    });
-  }
-} catch {
-  setProviderSecretCipher(null);
+const PROVIDER_SECRET_PREFIX = 'safe:v2:';
+const PROVIDER_SECRET_KEY_FILE = 'provider-secrets.key';
+
+function encryptProviderSecretV2(key: Buffer, value: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Uint8Array.from(key), Uint8Array.from(iv));
+  const encrypted = Buffer.concat([
+    Uint8Array.from(cipher.update(value, 'utf8')),
+    Uint8Array.from(cipher.final()),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `${PROVIDER_SECRET_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
 }
+
+function decryptProviderSecretV2(key: Buffer, value: string): string {
+  if (!value.startsWith(PROVIDER_SECRET_PREFIX)) throw new Error('Formato de segredo inválido.');
+  const parts = value.slice(PROVIDER_SECRET_PREFIX.length).split(':');
+  if (parts.length !== 3) throw new Error('Segredo criptografado incompleto.');
+  const [ivB64, tagB64, dataB64] = parts;
+  if (!ivB64 || !tagB64 || !dataB64) throw new Error('Segredo criptografado incompleto.');
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    Uint8Array.from(key),
+    Uint8Array.from(Buffer.from(ivB64, 'base64')),
+  );
+  decipher.setAuthTag(Uint8Array.from(Buffer.from(tagB64, 'base64')));
+  const decrypted = Buffer.concat([
+    Uint8Array.from(decipher.update(Uint8Array.from(Buffer.from(dataB64, 'base64')))),
+    Uint8Array.from(decipher.final()),
+  ]);
+  return decrypted.toString('utf8');
+}
+
+function writeAtomicPrivate(path: string, data: string | Uint8Array): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temp, data, { mode: 0o600 });
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  try { chmodSync(path, 0o600); } catch { /* Windows não aplica chmod POSIX */ }
+}
+
+async function decryptLegacyProviderSecret(value: string, cache: Map<string, string>): Promise<string> {
+  const cached = cache.get(value);
+  if (cached !== undefined) return cached;
+  const payload = value.slice('safe:'.length);
+  if (!payload || payload.includes(':')) throw new Error('Segredo legado inválido.');
+  const decrypted = await decryptSafeStorageString(Buffer.from(payload, 'base64'));
+  cache.set(value, decrypted);
+  return decrypted;
+}
+
+async function migrateLegacyProviderSecrets(
+  filePath: string,
+  key: Buffer,
+  legacyCache: Map<string, string>,
+): Promise<void> {
+  if (!existsSync(filePath)) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return;
+  }
+  const document = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown>
+    : null;
+  const records = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(document?.['providers'])
+      ? document['providers'] as unknown[]
+      : null;
+  if (!records) return;
+  let changed = false;
+  const migrateString = async (value: string): Promise<string> => {
+    if (!value.includes('safe:')) return value;
+    const pieces = value.split(',');
+    let pieceChanged = false;
+    const output: string[] = [];
+    for (const rawPiece of pieces) {
+      const piece = rawPiece.trim();
+      if (piece.startsWith('safe:') && !piece.startsWith(PROVIDER_SECRET_PREFIX)) {
+        try {
+          const plain = await decryptLegacyProviderSecret(piece, legacyCache);
+          output.push(encryptProviderSecretV2(key, plain));
+          pieceChanged = true;
+        } catch {
+          output.push(rawPiece);
+        }
+      } else {
+        output.push(rawPiece);
+      }
+    }
+    if (pieceChanged) changed = true;
+    return pieceChanged ? output.join(',') : value;
+  };
+  const migrateField = async (value: unknown): Promise<unknown> => {
+    if (typeof value === 'string') return migrateString(value);
+    if (!Array.isArray(value)) return value;
+    const output: unknown[] = [];
+    for (const item of value) {
+      output.push(typeof item === 'string' ? await migrateString(item) : item);
+    }
+    return output;
+  };
+  for (const item of records) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    for (const field of ['apiKey', 'apiKeys', 'key']) {
+      if (field in record) record[field] = await migrateField(record[field]);
+    }
+  }
+  if (changed) writeAtomicPrivate(filePath, `${JSON.stringify(parsed, null, 2)}\n`);
+}
+
+async function initializeProviderSecretCipher(dataDir: string): Promise<void> {
+  if (!(await safeStorageEncryptionAvailable())) {
+    setProviderSecretCipher(null);
+    return;
+  }
+  const keyPath = join(dataDir, PROVIDER_SECRET_KEY_FILE);
+  let key: Buffer;
+  if (existsSync(keyPath)) {
+    const keyHex = (await decryptSafeStorageString(readFileSync(keyPath))).trim();
+    key = Buffer.from(keyHex, 'hex');
+    if (key.length !== 32) throw new Error('Chave de segredos de providers inválida.');
+  } else {
+    key = randomBytes(32);
+    const encrypted = await safeStorage.encryptStringAsync(key.toString('hex'));
+    writeAtomicPrivate(keyPath, Uint8Array.from(encrypted));
+  }
+  const legacyCache = new Map<string, string>();
+  const providersPath = process.env['VAKTOR_PROVIDERS_FILE']?.trim() || join(dataDir, 'providers.json');
+  await migrateLegacyProviderSecrets(providersPath, key, legacyCache);
+  setProviderSecretCipher({
+    encrypt: value => encryptProviderSecretV2(key, value),
+    decrypt: value => {
+      if (value.startsWith(PROVIDER_SECRET_PREFIX)) return decryptProviderSecretV2(key, value);
+      const cached = legacyCache.get(value);
+      if (cached !== undefined) return cached;
+      throw new Error('Segredo legado indisponível.');
+    },
+  });
+}
+
 // Frames temporários de análises interrompidas por fechamento do app.
 cleanupStaleVideoTempDirs();
 const configPath = settings.settingsPath;
@@ -204,8 +341,8 @@ function resolveWorkdir(candidate?: string): string {
   return desktopDir();
 }
 
-function configHasKey(): boolean {
-  for (const value of Object.values(settings.readSecrets())) {
+async function configHasKey(): Promise<boolean> {
+  for (const value of Object.values(await settings.readSecrets())) {
     if (value.trim()) return true;
   }
   for (const entry of settings.readSettings()) {
@@ -669,7 +806,7 @@ function handleEngineEvent(event: EngineEvent): void {
 
 async function initEngine(): Promise<void> {
   const workdir = cmd?.getCwd() ?? resolveWorkdir(settings.getSetting('WORKDIR'));
-  mcpManager?.setWorkdir(workdir);
+  await mcpManager?.setWorkdir(workdir);
   if (engine) engine.dispose();
   engine = new VaktorEngine(handleEngineEvent, requestApproval, cmdExec, next => {
     settings.setSetting('WORKDIR', next);
@@ -686,7 +823,7 @@ async function initEngine(): Promise<void> {
   engine.setMemoryStore(learnedMemoryStore);
   engine.setSkillsDataDir(dataDir);
   engine.setMcpClient(mcpManager?.getClient());
-  const snapshot = await engine.init(configPath, workdir, configHasKey());
+  const snapshot = await engine.init(configPath, workdir, await configHasKey());
   // Restaura exatamente o último modelo salvo (o snapshot pós-init pode
   // divergir se a sincronização de catálogos resetou a escolha).
   const savedModel = settings.getSetting('DEFAULT_MODEL')?.trim();
@@ -1744,7 +1881,7 @@ function registerIpc(): void {
     const selected = result.filePaths[0];
     settings.setSetting('WORKDIR', selected);
     engine?.setWorkdir(selected);
-    mcpManager?.setWorkdir(selected);
+    await mcpManager?.setWorkdir(selected);
     engine?.setMcpClient(mcpManager?.getClient());
     cmd?.setCwd(selected);
     sendInfo();
@@ -2051,7 +2188,7 @@ function registerIpc(): void {
     return listConversations();
   });
 
-  ipcMain.handle(IPC.apiKeysList, (): ApiKeyEntry[] => settings.listApiKeys());
+  ipcMain.handle(IPC.apiKeysList, async (): Promise<ApiKeyEntry[]> => settings.listApiKeys());
 
   ipcMain.handle(IPC.apiKeysSave, async (_event, entries: unknown) => {
     if (!Array.isArray(entries)) throw new Error('lista de chaves inválida');
@@ -2066,7 +2203,7 @@ function registerIpc(): void {
         ...(entry.custom ? { custom: true } : {}),
         ...(typeof entry.pool === 'string' ? { pool: entry.pool } : {}),
       }));
-    settings.saveApiKeys(sanitized);
+    await settings.saveApiKeys(sanitized);
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     await initEngine();
     return currentInfo();
@@ -2074,7 +2211,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.apiKeysRestoreDefault, async () => {
     if (!engine) throw new Error('Núcleo do Vaktor não inicializado');
-    settings.restoreDefaultApiKeys();
+    await settings.restoreDefaultApiKeys();
     process.env.VAKTOR_ENV_OVERRIDE = '1';
     await initEngine();
     return currentInfo();
@@ -2650,7 +2787,7 @@ if (!app.requestSingleInstanceLock()) {
       join(process.cwd(), 'scripts', 'installer.ps1'),
     ].find(candidate => existsSync(candidate)) ?? '';
     if (installerScript) {
-      await ensureRuntimeInstalled(dataDir, installerScript);
+      await ensureRuntimeInstalled(dataDir, installerScript, message => settings.appendLog('error', message));
     }
     settings.ensureLayout([
       join(process.resourcesPath, 'defaults', '.env.example'),
@@ -2663,7 +2800,13 @@ if (!app.requestSingleInstanceLock()) {
     }
     process.env.VAKTOR_ENV_FILE = configPath;
     process.env.VAKTOR_ENV_OVERRIDE = '1';
-    settings.applyStoredSecrets();
+    try {
+      await initializeProviderSecretCipher(dataDir);
+    } catch (error) {
+      setProviderSecretCipher(null);
+      settings.appendLog('error', `segredos de providers: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    await settings.applyStoredSecrets();
     await initializeDatabase();
 
     adminStatus = await detectAdminStatus();
@@ -2677,16 +2820,24 @@ if (!app.requestSingleInstanceLock()) {
     cmd = new CmdRunner(workdir, settings, next => {
       settings.setSetting('WORKDIR', next);
       engine?.setWorkdir(next);
-      mcpManager?.setWorkdir(next);
-      engine?.setMcpClient(mcpManager?.getClient());
+      const targetManager = mcpManager;
+      if (targetManager) {
+        void targetManager.setWorkdir(next)
+          .then(() => {
+            if (mcpManager === targetManager) engine?.setMcpClient(targetManager.getClient());
+          })
+          .catch(error => settings.appendLog('error', `MCP workdir: ${error instanceof Error ? error.message : String(error)}`));
+      }
+      engine?.setMcpClient(targetManager?.getClient());
       sendInfo();
     });
-    mcpManager = new McpManager(dataDir, safeStorage.isEncryptionAvailable() ? {
-      encrypt: value => safeStorage.encryptString(value),
-      decrypt: value => safeStorage.decryptString(value),
-    } : undefined);
-    mcpManager.setWorkdir(workdir);
-    void mcpManager.reload();
+    const mcpSecrets = (await safeStorageEncryptionAvailable()) ? {
+      encrypt: (value: string) => safeStorage.encryptStringAsync(value),
+      decrypt: (value: Buffer) => decryptSafeStorageString(value),
+    } : undefined;
+    mcpManager = new McpManager(dataDir, mcpSecrets);
+    await mcpManager.setWorkdir(workdir);
+    void mcpManager.connectEnabled();
 
     settings.appendLog('vaktor', `iniciando ${app.getVersion()} data=${dataDir} workdir=${workdir}`);
     registerIpc();

@@ -6,8 +6,8 @@ import { redactSecrets, SERVER_NAME_RE } from '../../src/mcp/security.js';
 import type { McpServerConfig } from '../../src/mcp/types.js';
 
 export interface McpSecretStorage {
-  encrypt(value: string): Buffer;
-  decrypt(value: Buffer): string;
+  encrypt(value: string): Promise<Buffer>;
+  decrypt(value: Buffer): Promise<string>;
 }
 
 export interface McpServerInput {
@@ -30,14 +30,13 @@ export class McpManager {
 
   constructor(private readonly dataDir: string, private readonly secrets?: McpSecretStorage) {
     mkdirSync(dataDir, { recursive: true });
-    this.load();
   }
 
-  setWorkdir(path: string): void {
+  async setWorkdir(path: string, load = true): Promise<void> {
     const next = resolve(path);
     if (next === this.workdir) return;
     this.workdir = next;
-    this.load();
+    if (load) await this.load();
   }
 
   private configPath(): string {
@@ -48,10 +47,12 @@ export class McpManager {
     return join(this.dataDir, 'mcp-secrets.bin');
   }
 
-  private load(): void {
-    void this.client.closeAllAsync();
+  private async load(): Promise<void> {
+    await this.client.closeAllAsync();
     this.client = new McpClient({ clientInfo: { name: 'Vaktor', version: '4.1.0' } });
-    const files = [this.configPath(), ...(this.workdir ? [join(this.workdir, '.vaktor', 'mcp.json')] : [])];
+    const projectFile = this.workdir ? join(this.workdir, '.vaktor', 'mcp.json') : '';
+    const files = [this.configPath(), ...(projectFile ? [projectFile] : [])];
+    const secretMap = await this.readSecrets();
     const all: McpServerConfig[] = [];
     for (const file of files) {
       if (!existsSync(file)) continue;
@@ -59,7 +60,7 @@ export class McpManager {
         const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
         if (!Array.isArray(parsed)) continue;
         for (const raw of parsed) {
-          const config = this.validate(raw as McpServerInput, file.startsWith(this.workdir));
+          const config = this.validate(raw as McpServerInput, file === projectFile, secretMap);
           const index = all.findIndex(item => item.name === config.name);
           if (index >= 0) all[index] = config;
           else all.push(config);
@@ -74,17 +75,25 @@ export class McpManager {
     }
   }
 
-  private readSecrets(): Record<string, Record<string, string>> {
+  private async readSecrets(): Promise<Record<string, Record<string, string>>> {
     if (!this.secrets || !existsSync(this.secretPath())) return {};
     try {
-      return JSON.parse(this.secrets.decrypt(readFileSync(this.secretPath()))) as Record<string, Record<string, string>>;
+      const decrypted = await this.secrets.decrypt(readFileSync(this.secretPath()));
+      const parsed = JSON.parse(decrypted) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, Record<string, string>>
+        : {};
     } catch { return {}; }
   }
 
-  private validate(raw: McpServerInput, workspace: boolean): McpServerConfig {
+  private validate(
+    raw: McpServerInput,
+    workspace: boolean,
+    secretMap: Record<string, Record<string, string>>,
+  ): McpServerConfig {
     if (!raw || typeof raw !== 'object' || !SERVER_NAME_RE.test(raw.name)) throw new Error('Nome de servidor inválido.');
     if (!['stdio', 'http', 'sse'].includes(raw.transport)) throw new Error('Transporte inválido.');
-    const secrets = this.readSecrets()[`${workspace ? 'workspace' : 'global'}:${raw.name}`] ?? {};
+    const secrets = secretMap[`${workspace ? 'workspace' : 'global'}:${raw.name}`] ?? {};
     const enabled = raw.enabled !== false;
     const timeoutMs = Number.isInteger(raw.timeoutMs) ? Math.max(1000, Math.min(120000, raw.timeoutMs!)) : 15000;
     if (raw.transport === 'stdio') {
@@ -127,18 +136,22 @@ export class McpManager {
 
   async disconnect(name: string): Promise<void> { await this.client.closeAsync(name); }
 
-  async reload(): Promise<void> {
-    await this.client.closeAllAsync();
-    this.load();
+  async connectEnabled(): Promise<void> {
     for (const config of this.configs.filter(item => item.enabled)) {
       try { await this.connect(config.name); } catch { /* status is available to the UI */ }
     }
   }
 
+  async reload(): Promise<void> {
+    await this.client.closeAllAsync();
+    await this.load();
+    await this.connectEnabled();
+  }
+
   async save(input: McpServerInput, secretValues: Record<string, string> = {}): Promise<void> {
     const existing = this.configs.find(item => item.name === input.name);
     const cleanSecrets = Object.fromEntries(Object.entries(secretValues).filter(([key, value]) => /^[A-Za-z0-9_-]{1,80}$/.test(key) && typeof value === 'string' && value.length <= 8192));
-    const secretMap = this.readSecrets();
+    const secretMap = await this.readSecrets();
     const scope = this.workdir ? 'workspace' : 'global';
     const key = `${scope}:${input.name}`;
     const providedSecrets = { ...(input.transport === 'stdio' ? input.env : input.headers), ...cleanSecrets };
@@ -146,7 +159,7 @@ export class McpManager {
     const safeInput = { ...input };
     delete safeInput.env;
     delete safeInput.headers;
-    this.validate(safeInput, scope === 'workspace');
+    this.validate(safeInput, scope === 'workspace', secretMap);
     const path = scope === 'workspace' ? join(this.workdir, '.vaktor', 'mcp.json') : this.configPath();
     mkdirSync(join(path, '..'), { recursive: true });
     let rows: McpServerInput[] = [];
@@ -158,10 +171,11 @@ export class McpManager {
     writeFileSync(path, `${JSON.stringify(serializable, null, 2)}\n`, 'utf8');
     if (Object.keys(secretMap).length) {
       if (!this.secrets) throw new Error('Armazenamento seguro de segredos indisponível.');
-      writeFileSync(this.secretPath(), Uint8Array.from(this.secrets.encrypt(JSON.stringify(secretMap))));
+      const encrypted = await this.secrets.encrypt(JSON.stringify(secretMap));
+      writeFileSync(this.secretPath(), Uint8Array.from(encrypted));
     }
     if (existing) await this.client.removeServer(input.name);
-    this.load();
+    await this.load();
   }
 
   async remove(name: string): Promise<void> {
@@ -174,11 +188,14 @@ export class McpManager {
         writeFileSync(file, `${JSON.stringify(rows.filter(row => row.name !== name), null, 2)}\n`, 'utf8');
       } catch { /* preserve malformed file */ }
     }
-    const secretMap = this.readSecrets();
+    const secretMap = await this.readSecrets();
     delete secretMap[`global:${name}`];
     delete secretMap[`workspace:${name}`];
-    if (this.secrets) writeFileSync(this.secretPath(), Uint8Array.from(this.secrets.encrypt(JSON.stringify(secretMap))));
-    this.load();
+    if (this.secrets) {
+      const encrypted = await this.secrets.encrypt(JSON.stringify(secretMap));
+      writeFileSync(this.secretPath(), Uint8Array.from(encrypted));
+    }
+    await this.load();
   }
 
   async close(): Promise<void> { await this.client.closeAllAsync(); }

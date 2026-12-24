@@ -72,7 +72,7 @@ Os executáveis são gerados em `release\electron\`. Certificados de assinatura,
 
 <!-- VAKTOR:AUTO_CHANGELOG:START -->
 
-Atualizado em 2026-12-24T20:59:53.133Z — Vaktor v4.1.0 (HEAD f39259d, 0 alteracoes na arvore).
+Atualizado em 2026-12-24T22:13:36.337Z — Vaktor v4.1.0 (HEAD 6475dcc, 6 alteracoes na arvore).
 
 - Teste de modelos por provedor com timeout/cancelamento, backup e restauracao do providers.json.
 - Teste de chaves/modelos do Echo Free e pool de chaves com rotacao e cooldown.

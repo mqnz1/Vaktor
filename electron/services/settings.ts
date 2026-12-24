@@ -19,6 +19,22 @@ import type { ApiKeyEntry } from '../shared/contract.js';
 const SECRET_SUFFIX = /(?:_API_KEY|_API_KEYS|_API_KEY_POOL|_TOKEN|_COOKIE)$/;
 const ENV_KEY = /^[A-Z][A-Z0-9_]*$/;
 
+export async function safeStorageEncryptionAvailable(): Promise<boolean> {
+  try {
+    return await safeStorage.isAsyncEncryptionAvailable();
+  } catch {
+    return false;
+  }
+}
+
+export async function decryptSafeStorageString(encrypted: Buffer): Promise<string> {
+  let decrypted = await safeStorage.decryptStringAsync(encrypted);
+  if (decrypted.shouldReEncrypt) {
+    decrypted = await safeStorage.decryptStringAsync(encrypted);
+  }
+  return decrypted.result;
+}
+
 const KNOWN_KEYS: ReadonlyArray<{ key: string; label: string; group: string }> = [
   { key: 'OPENROUTER_API_KEY', label: 'OpenRouter', group: 'Roteadores' },
   { key: 'GEMINI_API_KEY', label: 'Google Gemini', group: 'Provedores' },
@@ -269,12 +285,12 @@ export class SettingsStore {
     return map;
   }
 
-  readSecrets(): Record<string, string> {
+  async readSecrets(): Promise<Record<string, string>> {
     if (existsSync(this.secretsPath)) {
       try {
         const encrypted = readFileSync(this.secretsPath);
-        if (safeStorage.isEncryptionAvailable()) {
-          const raw = safeStorage.decryptString(encrypted);
+        if (await safeStorageEncryptionAvailable()) {
+          const raw = await decryptSafeStorageString(encrypted);
           const parsed = JSON.parse(raw) as Record<string, unknown>;
           return Object.fromEntries(
             Object.entries(parsed)
@@ -311,15 +327,15 @@ export class SettingsStore {
     writeAtomic(this.settingsPath, `${output.join('\n').replace(/\n+$/, '')}\n`);
   }
 
-  saveSecrets(secrets: Record<string, string>): void {
+  async saveSecrets(secrets: Record<string, string>): Promise<void> {
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(secrets)) {
       if (!ENV_KEY.test(key)) continue;
       const trimmed = String(value).trim();
       if (trimmed) clean[key] = trimmed;
     }
-    if (safeStorage.isEncryptionAvailable()) {
-      const encrypted = safeStorage.encryptString(JSON.stringify(clean));
+    if (await safeStorageEncryptionAvailable()) {
+      const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(clean));
       writeAtomic(this.secretsPath, encrypted);
       rmSync(this.legacySecretsPath, { force: true });
     } else {
@@ -341,14 +357,14 @@ export class SettingsStore {
     appliedSecretKeys = next;
   }
 
-  applyStoredSecrets(): Record<string, string> {
-    const secrets = this.readSecrets();
+  async applyStoredSecrets(): Promise<Record<string, string>> {
+    const secrets = await this.readSecrets();
     this.applySecrets(secrets);
     return secrets;
   }
 
-  listApiKeys(): ApiKeyEntry[] {
-    const secrets = this.readSecrets();
+  async listApiKeys(): Promise<ApiKeyEntry[]> {
+    const secrets = await this.readSecrets();
     const cleared = this.getSetting('API_KEYS_CLEARED') === '1' && Object.keys(secrets).length === 0;
     if (cleared) return [];
     const custom = Object.keys(secrets)
@@ -377,7 +393,7 @@ export class SettingsStore {
     return [...configured, ...custom];
   }
 
-  restoreDefaultApiKeys(): ApiKeyEntry[] {
+  async restoreDefaultApiKeys(): Promise<ApiKeyEntry[]> {
     rmSync(this.secretsPath, { force: true });
     rmSync(this.legacySecretsPath, { force: true });
     this.removeSecretLines();
@@ -386,7 +402,7 @@ export class SettingsStore {
     return this.listApiKeys();
   }
 
-  saveApiKeys(input: ApiKeyEntry[]): void {
+  async saveApiKeys(input: ApiKeyEntry[]): Promise<void> {
     const secrets: Record<string, string> = {};
     for (const entry of input) {
       const key = entry.key.trim().toUpperCase();
@@ -396,7 +412,7 @@ export class SettingsStore {
       const pool = normalizePool(entry.pool ?? '');
       if (pool) secrets[poolKeyFor(key)] = pool;
     }
-    this.saveSecrets(secrets);
+    await this.saveSecrets(secrets);
     this.setSetting('API_KEYS_CLEARED', Object.keys(secrets).length === 0 ? '1' : null);
   }
 
