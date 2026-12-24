@@ -24,7 +24,7 @@ export interface McpServerInput {
 }
 
 export class McpManager {
-  private client = new McpClient({ clientInfo: { name: 'Vaktor', version: '3.3.32' } });
+  private client = new McpClient({ clientInfo: { name: 'Vaktor', version: '4.1.0' } });
   private configs: McpServerConfig[] = [];
   private workdir = '';
 
@@ -50,7 +50,7 @@ export class McpManager {
 
   private load(): void {
     void this.client.closeAllAsync();
-    this.client = new McpClient({ clientInfo: { name: 'Vaktor', version: '3.3.32' } });
+    this.client = new McpClient({ clientInfo: { name: 'Vaktor', version: '4.1.0' } });
     const files = [this.configPath(), ...(this.workdir ? [join(this.workdir, '.vaktor', 'mcp.json')] : [])];
     const all: McpServerConfig[] = [];
     for (const file of files) {

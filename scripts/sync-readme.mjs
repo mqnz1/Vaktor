@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readmePath = join(root, 'README.md');
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const startMarker = '<!-- VAKTOR:AUTO_CHANGELOG:START -->';
 const endMarker = '<!-- VAKTOR:AUTO_CHANGELOG:END -->';
 
@@ -40,7 +41,7 @@ const now = new Date().toISOString();
 const block = [
   startMarker,
   '',
-  `Atualizado em ${now} (HEAD ${gitHead()}, ${changedFiles()} alteracoes na arvore).`,
+  `Atualizado em ${now} — Vaktor v${pkg.version} (HEAD ${gitHead()}, ${changedFiles()} alteracoes na arvore).`,
   '',
   '- Teste de modelos por provedor com timeout/cancelamento, backup e restauracao do providers.json.',
   '- Teste de chaves/modelos do Echo Free e pool de chaves com rotacao e cooldown.',

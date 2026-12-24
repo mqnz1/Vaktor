@@ -1,5 +1,7 @@
 # Vaktor
 
+![Versão](https://img.shields.io/badge/vers%C3%A3o-4.1.0-blue)
+
 O Vaktor é um cliente de IA para desktop (Electron + TypeScript) com TUI, chat, agente de código, orquestrador em etapas, catálogo unificado de modelos e gestão local de provedores.
 
 O código-fonte é público no modelo **source-available**: você pode ler, auditar, estudar e contribuir, mas revenda, redistribuição comercial ou oferta como produto/serviço concorrente exigem licença comercial. Veja `LICENSE`.
@@ -69,7 +71,7 @@ Os executáveis são gerados em `release\electron\`. Certificados de assinatura,
 
 <!-- VAKTOR:AUTO_CHANGELOG:START -->
 
-Atualizado em 2026-12-23T20:43:06.619Z (HEAD 8684ce3, 20 alteracoes na arvore).
+Atualizado em 2026-12-24T16:06:19.380Z — Vaktor v4.1.0 (HEAD 8ff6271, 7 alteracoes na arvore).
 
 - Teste de modelos por provedor com timeout/cancelamento, backup e restauracao do providers.json.
 - Teste de chaves/modelos do Echo Free e pool de chaves com rotacao e cooldown.

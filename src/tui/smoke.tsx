@@ -294,7 +294,7 @@ try {
   const frame0 = setup.captureCharFrame();
   check('logo V visível', frame0.includes('██      ██') && frame0.includes('▀██▀'));
   check('wordmark aktor visível', frame0.includes('aktor'));
-  check('versão pequena no header', frame0.includes('v3.3.32'));
+  check('versão pequena no header', frame0.includes('v4.1.0'));
   check('sombra quadrada removida do V', !frame0.includes('▄▄▄▄'));
   const echoModels = listAllModels().filter(model => model.provider === 'echo');
   check('catálogo Echo completo no menu', echoModels.length === ECHO_MODELS.length);
