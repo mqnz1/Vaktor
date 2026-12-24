@@ -9,7 +9,8 @@ O código-fonte é público no modelo **source-available**: você pode ler, audi
 ## Assets de marca
 
 - `logo.png` (2048×2048): ícone/símbolo quadrado, usado no Electron (janela), favicon, ícones de empacotamento e avatares.
-- `logo2.png` (1774×887): logo completa com o nome Vaktor, usada na barra superior da interface.
+- `logo2.png` (1774×887): logo completa com o nome Vaktor, mantida como original de referência.
+- `logo2-topbar.png` (1449×280): recorte lossless exato de `logo2.png` sem as margens transparentes, usado na barra superior.
 
 ## Desenvolvimento local
 

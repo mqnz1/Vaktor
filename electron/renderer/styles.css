@@ -115,14 +115,12 @@ textarea:focus-visible {
 
 .brand-logo {
   display: block;
+  height: 16px;
+  max-height: 16px;
   width: auto;
-  height: 15px;
-  max-width: 105px;
-  max-height: 100%;
-  flex-shrink: 0;
-  aspect-ratio: 1449 / 280;
+  max-width: 110px;
   object-fit: contain;
-  object-view-box: inset(37.66% 8.00% 30.78% 10.32%);
+  flex-shrink: 0;
   user-select: none;
   -webkit-user-drag: none;
 }

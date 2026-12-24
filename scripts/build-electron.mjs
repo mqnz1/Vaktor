@@ -70,6 +70,7 @@ export async function buildElectron({ dev = false } = {}) {
 
   await cp(join(root, 'logo.png'), join(rendererOut, 'logo.png'));
   await cp(join(root, 'logo2.png'), join(rendererOut, 'logo2.png'));
+  await cp(join(root, 'logo2-topbar.png'), join(rendererOut, 'logo2-topbar.png'));
 
   console.log(`Electron build concluído em ${Date.now() - started} ms`);
   await printSize(join(outDir, 'main.mjs'));
@@ -78,6 +79,7 @@ export async function buildElectron({ dev = false } = {}) {
   await printSize(join(rendererOut, 'app.css'));
   await printSize(join(rendererOut, 'logo.png'));
   await printSize(join(rendererOut, 'logo2.png'));
+  await printSize(join(rendererOut, 'logo2-topbar.png'));
   await printSize(join(rendererOut, 'index.html'));
 }
 
