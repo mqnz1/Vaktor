@@ -719,7 +719,7 @@ async function createWindow(): Promise<void> {
       ? {
           frame: false,
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 16, y: 18 },
+          trafficLightPosition: { x: 16, y: 12 },
         }
       : process.platform === 'win32'
         ? {
@@ -727,7 +727,7 @@ async function createWindow(): Promise<void> {
             titleBarOverlay: {
               color: '#080808',
               symbolColor: '#e4e4e7',
-              height: 48,
+              height: 34,
             },
           }
         : { frame: false }),

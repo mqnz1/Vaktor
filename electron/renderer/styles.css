@@ -2,7 +2,7 @@
   color-scheme: dark;
   --bg: #0a0a0a;
   --titlebar: #080808;
-  --titlebar-height: 48px;
+  --titlebar-height: 34px;
   --surface: #121214;
   --surface-raised: #161618;
   --surface-user: #141416;
@@ -100,7 +100,7 @@ textarea:focus-visible {
   gap: 10px;
   height: var(--titlebar-height);
   min-height: var(--titlebar-height);
-  padding: 4px 8px 4px 14px;
+  padding: 0 8px 0 14px;
   background: var(--titlebar);
   -webkit-app-region: drag;
   user-select: none;
@@ -116,11 +116,13 @@ textarea:focus-visible {
 .brand-logo {
   display: block;
   width: auto;
-  height: 40px;
-  max-width: min(260px, 48vw);
+  height: 20px;
+  max-width: 120px;
   max-height: 100%;
-  aspect-ratio: 1774 / 887;
+  flex-shrink: 0;
+  aspect-ratio: 1449 / 280;
   object-fit: contain;
+  object-view-box: inset(37.66% 8.00% 30.78% 10.32%);
   user-select: none;
   -webkit-user-drag: none;
 }
